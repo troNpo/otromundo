@@ -25,6 +25,7 @@ const RoutePlanner = {
     profile: "hiking-mountain",
     maxAlternatives: 0,
     applyOnlyToFuture: false,
+    snapMaxMeters: 25,
     points: [],
     markers: [],
     routesList: [],
@@ -37,11 +38,10 @@ const RoutePlanner = {
     segments: [],
     isDraggingMarker: false,
     _cursorMarker: null,
-       _segmentMarkers: [],
+    _segmentMarkers: [],
     _minMaxMarkers: [],
     circularManager: null,
     actionsManager: null,
-
 
     init() {
         this.syncSavedMapUI();
@@ -54,10 +54,9 @@ const RoutePlanner = {
         this.updateDefaultProfileStatus();
         this.setupAndroidBackButton();
 
-               this.circularManager = new CircularRouteManager(this);
+        this.circularManager = new CircularRouteManager(this);
         this.actionsManager = new RouteActionsManager(this);
         this.actionsManager.init();
-
 
         setTimeout(() => {
             if (map && typeof map.resize === 'function') map.resize();
@@ -109,6 +108,122 @@ const RoutePlanner = {
         }
     },
 
+    getOsrmNearestProfile(profile) {
+        if (["mtb", "gravel", "fastbike"].includes(profile)) {
+            return "bike";
+        }
+        return "foot";
+    },
+
+    isManualStraightProfile(profile) {
+        return profile === "manual-straight";
+    },
+
+    shouldSnapForPointIndex(index, fallbackProfile = this.profile) {
+        if (this.isManualStraightProfile(fallbackProfile)) return false;
+
+        if (Array.isArray(this.segments) && this.segments.length > 0 && typeof index === "number") {
+            const prevSeg = this.segments[index - 1];
+            const nextSeg = this.segments[index];
+            if (
+                (prevSeg && this.isManualStraightProfile(prevSeg.profile)) ||
+                (nextSeg && this.isManualStraightProfile(nextSeg.profile))
+            ) {
+                return false;
+            }
+        }
+        return true;
+    },
+
+    async snapToRoadResult(lngLat, profile = this.profile, maxMeters = this.snapMaxMeters) {
+        const lng = Array.isArray(lngLat) ? lngLat[0] : lngLat.lng;
+        const lat = Array.isArray(lngLat) ? lngLat[1] : lngLat.lat;
+        const fallback = [lng, lat];
+
+        if (this.isManualStraightProfile(profile)) {
+            return {
+                coords: fallback,
+                snapped: false,
+                skippedManual: true,
+                outOfRange: false,
+                distanceMeters: null
+            };
+        }
+
+        try {
+            const osrmProfile = this.getOsrmNearestProfile(profile);
+            const url = `https://router.project-osrm.org/nearest/v1/${osrmProfile}/${lng},${lat}?number=1`;
+            const res = await fetch(url);
+            if (!res.ok) {
+                return {
+                    coords: fallback,
+                    snapped: false,
+                    skippedManual: false,
+                    outOfRange: false,
+                    distanceMeters: null
+                };
+            }
+
+            const data = await res.json();
+            const wp = data?.waypoints?.[0];
+            if (!wp || !Array.isArray(wp.location) || wp.location.length < 2) {
+                return {
+                    coords: fallback,
+                    snapped: false,
+                    skippedManual: false,
+                    outOfRange: true,
+                    distanceMeters: null
+                };
+            }
+
+            const distMeters = typeof wp.distance === "number"
+                ? wp.distance
+                : this.haversine(lat, lng, wp.location[1], wp.location[0]);
+
+            if (distMeters <= maxMeters) {
+                return {
+                    coords: [wp.location[0], wp.location[1]],
+                    snapped: true,
+                    skippedManual: false,
+                    outOfRange: false,
+                    distanceMeters: Math.round(distMeters)
+                };
+            }
+
+            return {
+                coords: fallback,
+                snapped: false,
+                skippedManual: false,
+                outOfRange: true,
+                distanceMeters: Math.round(distMeters)
+            };
+        } catch (e) {
+            return {
+                coords: fallback,
+                snapped: false,
+                skippedManual: false,
+                outOfRange: false,
+                distanceMeters: null
+            };
+        }
+    },
+
+    async snapToRoad(lngLat, profile = this.profile, maxMeters = this.snapMaxMeters) {
+        const result = await this.snapToRoadResult(lngLat, profile, maxMeters);
+        return result.coords;
+    },
+
+    refreshPointsOutOfRangeState() {
+        if (!Array.isArray(this.points)) return;
+
+        this.points.forEach((pt, idx) => {
+            const segProfile = this.segments[idx]?.profile || this.segments[idx - 1]?.profile || this.profile;
+            if (!this.shouldSnapForPointIndex(idx, segProfile)) {
+                pt.outOfRange = false;
+            }
+        });
+    },
+
     syncSavedMapUI() {
         const currentSavedStyle = localStorage.getItem('otromundo_style') || 'styles/otromundo.json';
         const radioToSelect = document.querySelector(`input[name="basemap"][value="${currentSavedStyle}"]`);
@@ -155,38 +270,42 @@ const RoutePlanner = {
         const closeProfiles = document.getElementById("btn-close-profiles-drawer");
         const validateProfiles = document.getElementById("btn-validate-profiles-drawer");
         const warningBox = document.getElementById("profile-overwrite-warning");
-        
+
         const updateProfileWarningVisibility = () => {
             if (!warningBox) return;
             warningBox.style.display = this.applyOnlyToFuture ? "none" : "block";
         };
-        
+
         btnProfiles?.addEventListener("click", () => {
             const currentRadio = document.querySelector(`input[name="brouter-profile"][value="${this.profile}"]`);
             if (currentRadio) currentRadio.checked = true;
             updateProfileWarningVisibility();
             profilesDrawer?.classList.add("active");
         });
-        
+
         closeProfiles?.addEventListener("click", () => {
             const currentRadio = document.querySelector(`input[name="brouter-profile"][value="${this.profile}"]`);
             if (currentRadio) currentRadio.checked = true;
             profilesDrawer?.classList.remove("active");
         });
-        
+
         validateProfiles?.addEventListener("click", () => {
             const selectedRadio = document.querySelector('input[name="brouter-profile"]:checked');
             const newProfile = selectedRadio ? selectedRadio.value : this.profile;
-            
+
             this.profile = newProfile;
             this.updateDefaultProfileStatus();
-            
+
             if (this.applyOnlyToFuture) {
+                this.refreshPointsOutOfRangeState();
+                this.renderMarkers();
                 this.showToast(`Próximo tramo: ${newProfile}`);
             } else {
                 this.segments.forEach(seg => {
                     seg.profile = this.profile;
                 });
+                this.refreshPointsOutOfRangeState();
+                this.renderMarkers();
                 if (this.points.length >= 2) {
                     this.showToast("Recalculando ruta con nuevo perfil...");
                     this.calcularRutaBRouter();
@@ -194,10 +313,10 @@ const RoutePlanner = {
                     this.showToast(`Perfil activo: ${newProfile}`);
                 }
             }
-            
+
             profilesDrawer?.classList.remove("active");
         });
-        
+
         const optFuture = document.getElementById("opt-btn-apply-future");
         const toggleFuture = document.getElementById("toggle-apply-future-mode");
         optFuture?.addEventListener("click", () => {
@@ -298,7 +417,7 @@ const RoutePlanner = {
         document.getElementById("btn-planner-zoomin")?.addEventListener("click", () => map?.zoomIn());
         document.getElementById("btn-planner-zoomout")?.addEventListener("click", () => map?.zoomOut());
 
-               const btnTouchLock = document.getElementById("planner-btn-touch-lock");
+        const btnTouchLock = document.getElementById("planner-btn-touch-lock");
         const lockIcon = document.getElementById("planner-lock-icon");
 
         btnTouchLock?.addEventListener("click", () => {
@@ -319,7 +438,6 @@ const RoutePlanner = {
             this.updateMarkersDraggableState();
         });
     },
-
 
     setupGuideModalEvents() {
         const card = document.getElementById("planner-quick-guide-card");
@@ -368,36 +486,36 @@ const RoutePlanner = {
         const openBtn = document.getElementById("btn-open-changelog");
         const closeBtn = document.getElementById("btn-close-changelog-modal");
         const optionsDrawer = document.getElementById("side-panel-planner-options");
-        
+
         openBtn?.addEventListener("click", () => {
             this.loadChangelogContent();
             if (modal) modal.style.display = "flex";
             if (optionsDrawer) optionsDrawer.classList.remove("active");
         });
-        
+
         closeBtn?.addEventListener("click", () => {
             if (modal) modal.style.display = "none";
         });
-        
+
         modal?.addEventListener("click", (e) => {
             if (e.target === modal) modal.style.display = "none";
         });
     },
-    
+
     loadChangelogContent() {
         const contentContainer = document.getElementById("changelog-modal-content");
         const titleEl = document.getElementById("changelog-modal-title");
         if (!contentContainer) return;
-        
+
         const data = window.PLANNER_CHANGELOG_DATA;
         if (!data) return;
-        
+
         if (titleEl && data.title) titleEl.innerText = `${data.title} (${data.version})`;
-        
+
         contentContainer.innerHTML = "";
         data.sections.forEach(sec => {
             const item = document.createElement("div");
-            
+
             if (sec.isHeader) {
                 item.style.cssText = `
                     font-weight: bold; color: #00e5ff; font-size: 0.95rem; 
@@ -428,11 +546,11 @@ const RoutePlanner = {
             contentContainer.appendChild(item);
         });
     },
-    
+
     checkAndShowChangelog() {
         const data = window.PLANNER_CHANGELOG_DATA;
         if (!data) return;
-        
+
         const lastSeenVersion = localStorage.getItem('otromundo_last_seen_version');
         if (lastSeenVersion !== data.version) {
             this.loadChangelogContent();
@@ -556,14 +674,14 @@ const RoutePlanner = {
 
     activateMapInteractions() {
         if (!map || typeof map.on !== 'function') return;
-        
+
         const isDesktopPointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
         const mapContainer = map.getContainer();
-        
+
         if (isDesktopPointer && mapContainer) {
             mapContainer.style.cursor = 'crosshair';
         }
-        
+
         let lastMouseLngLat = null;
         map.on('mousemove', (e) => {
             lastMouseLngLat = e.lngLat;
@@ -571,43 +689,43 @@ const RoutePlanner = {
         mapContainer.addEventListener('mouseleave', () => {
             lastMouseLngLat = null;
         });
-        
+
         map.on('click', (e) => {
             if (this.circularManager && this.circularManager.isSelectingStart) {
                 this.circularManager.handleMapClick(e.lngLat);
                 return;
             }
-            
+
             if (this.isDraggingMarker) return;
-            
+
             const canAddPoint = isDesktopPointer ? true : this.isTouchAddEnabled;
             if (!canAddPoint) return;
-            
+
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none") return;
-            
+
             this.addPoint([e.lngLat.lng, e.lngLat.lat], "Punto");
         });
-        
+
         map.on('contextmenu', (e) => {
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none") return;
             this.insertIntermediatePoint(e.lngLat);
         });
-        
+
         document.addEventListener('keydown', (e) => {
             const activeTag = document.activeElement?.tagName;
             if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
-            
+
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none") return;
-            
+
             if (e.code === 'Space') {
                 e.preventDefault();
                 const targetCoords = lastMouseLngLat ?
                     [lastMouseLngLat.lng, lastMouseLngLat.lat] :
                     [map.getCenter().lng, map.getCenter().lat];
-                
+
                 if (this.circularManager && this.circularManager.isSelectingStart) {
                     this.circularManager.handleMapClick({ lng: targetCoords[0], lat: targetCoords[1] });
                 } else {
@@ -618,30 +736,30 @@ const RoutePlanner = {
                 if (this.points.length > 0) this.removePoint(this.points.length - 1);
             }
         });
-        
+
         let touchTimer = null;
         let startTouchCoord = null;
-        
+
         mapContainer.addEventListener('touchstart', (e) => {
             if (!this.isTouchAddEnabled) return;
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none" || e.touches.length !== 1) return;
-            
+
             const touch = e.touches[0];
             startTouchCoord = { x: touch.clientX, y: touch.clientY };
-            
+
             clearTimeout(touchTimer);
             touchTimer = setTimeout(() => {
                 const rect = mapContainer.getBoundingClientRect();
                 const point = [startTouchCoord.x - rect.left, startTouchCoord.y - rect.top];
                 const lngLat = map.unproject(point);
-                
+
                 if (navigator.vibrate) navigator.vibrate(50);
                 this.insertIntermediatePoint(lngLat);
                 startTouchCoord = null;
             }, 600);
         }, { passive: true });
-        
+
         mapContainer.addEventListener('touchmove', (e) => {
             if (!startTouchCoord || e.touches.length !== 1) return;
             const touch = e.touches[0];
@@ -652,14 +770,14 @@ const RoutePlanner = {
                 startTouchCoord = null;
             }
         }, { passive: true });
-        
+
         mapContainer.addEventListener('touchend', () => {
             clearTimeout(touchTimer);
             startTouchCoord = null;
         }, { passive: true });
     },
 
-    insertIntermediatePoint(lngLat) {
+    async insertIntermediatePoint(lngLat) {
         if (this.points.length < 2) {
             this.addPoint([lngLat.lng, lngLat.lat], "Punto");
             return;
@@ -681,15 +799,21 @@ const RoutePlanner = {
             }
         }
 
-        this.points.splice(insertIndex, 0, {
-            coords: [lngLat.lng, lngLat.lat],
-            name: "",
-            isCustomName: false
-        });
-
-        const inheritedProfile = (this.segments[insertIndex - 1] && this.segments[insertIndex - 1].profile) 
-            ? this.segments[insertIndex - 1].profile 
+        const inheritedProfile = (this.segments[insertIndex - 1] && this.segments[insertIndex - 1].profile)
+            ? this.segments[insertIndex - 1].profile
             : this.profile;
+
+        const rawCoords = [lngLat.lng, lngLat.lat];
+        const snapRes = this.isManualStraightProfile(inheritedProfile)
+            ? { coords: rawCoords, snapped: false, skippedManual: true, outOfRange: false }
+            : await this.snapToRoadResult(rawCoords, inheritedProfile);
+
+        this.points.splice(insertIndex, 0, {
+            coords: snapRes.coords,
+            name: "",
+            isCustomName: false,
+            outOfRange: Boolean(snapRes.outOfRange)
+        });
 
         this.segments.splice(insertIndex - 1, 0, {
             name: `Tramo ${insertIndex}`,
@@ -699,16 +823,17 @@ const RoutePlanner = {
 
         this.syncSegmentsArray();
         this.refreshAutoPointNames();
+        this.refreshPointsOutOfRangeState();
         this.renderMarkers();
         this.renderActiveDrawerTab();
 
-        this.showToast("Punto intermedio insertado");
+        this.showToast(snapRes.outOfRange ? "Punto fuera del camino" : "Punto intermedio insertado");
         this.calcularRutaBRouter();
     },
 
     syncSegmentsArray() {
         const expectedCount = Math.max(0, this.points.length - 1);
-        
+
         while (this.segments.length < expectedCount) {
             const idx = this.segments.length + 1;
             const lastColor = this.segments.length > 0 ? this.segments[this.segments.length - 1].color : '#00e5ff';
@@ -718,7 +843,7 @@ const RoutePlanner = {
                 profile: this.profile
             });
         }
-        
+
         if (this.segments.length > expectedCount) {
             this.segments = this.segments.slice(0, expectedCount);
         }
@@ -743,19 +868,29 @@ const RoutePlanner = {
         });
     },
 
-    addPoint(lngLat, defaultName = "Punto") {
-        this.points.push({ coords: lngLat, name: "", isCustomName: false });
+    async addPoint(lngLat, defaultName = "Punto") {
+        const rawCoords = Array.isArray(lngLat) ? [lngLat[0], lngLat[1]] : [lngLat.lng, lngLat.lat];
+        const snapRes = this.isManualStraightProfile(this.profile)
+            ? { coords: rawCoords, snapped: false, skippedManual: true, outOfRange: false }
+            : await this.snapToRoadResult(rawCoords, this.profile);
+
+        this.points.push({
+            coords: snapRes.coords,
+            name: "",
+            isCustomName: false,
+            outOfRange: Boolean(snapRes.outOfRange)
+        });
         this.syncSegmentsArray();
         this.refreshAutoPointNames();
-        
+
         this.renderMarkers();
         this.renderActiveDrawerTab();
 
         if (this.points.length >= 2) {
-            this.showToast("Calculando...");
+            this.showToast(snapRes.outOfRange ? "Punto fuera del camino" : "Calculando...");
             this.calcularRutaBRouter();
         } else {
-            this.showToast("Punto inicial fijado.");
+            this.showToast(snapRes.outOfRange ? "Punto fuera del camino" : "Punto inicial fijado.");
         }
         this.updateDynamicCursorLine();
     },
@@ -765,6 +900,7 @@ const RoutePlanner = {
             this.points.splice(index, 1);
             this.syncSegmentsArray();
             this.refreshAutoPointNames();
+            this.refreshPointsOutOfRangeState();
             this.renderActiveDrawerTab();
 
             if (this.points.length >= 2) {
@@ -781,8 +917,7 @@ const RoutePlanner = {
                 this.hideGraph();
                 this.updateAltButtonVisibility();
 
-                if (this._minMaxMarkers
-) {
+                if (this._minMaxMarkers) {
                     this._minMaxMarkers.forEach(m => m.remove());
                     this._minMaxMarkers = [];
                 }
@@ -806,6 +941,7 @@ const RoutePlanner = {
         this.points[newIndex] = temp;
 
         this.refreshAutoPointNames();
+        this.refreshPointsOutOfRangeState();
         this.renderMarkers();
         this.renderActiveDrawerTab();
         if (this.points.length >= 2) {
@@ -936,7 +1072,7 @@ const RoutePlanner = {
                     const straightCoords = [];
                     const distanceMeters = this.haversine(p1[1], p1[0], p2[1], p2[0]);
                     const steps = Math.max(2, Math.floor(distanceMeters / 100));
-                    
+
                     for (let s = 0; s <= steps; s++) {
                         const t = s / steps;
                         const lng = p1[0] + (p2[0] - p1[0]) * t;
@@ -944,7 +1080,7 @@ const RoutePlanner = {
                         const ele1 = p1[2] !== undefined ? p1[2] : 0;
                         const ele2 = p2[2] !== undefined ? p2[2] : 0;
                         const ele = ele1 + (ele2 - ele1) * t;
-                        
+
                         straightCoords.push([lng, lat, ele]);
                     }
 
@@ -959,7 +1095,7 @@ const RoutePlanner = {
                     );
                 } else {
                     const url = `https://brouter.de/brouter?lonlats=${p1[0]},${p1[1]}|${p2[0]},${p2[1]}&profile=${segProfile}&alternativeidx=0&turnInstructionMode=6&format=geojson`;
-                    
+
                     segmentFetchPromises.push(
                         fetch(url)
                             .then(res => res.json())
@@ -968,7 +1104,7 @@ const RoutePlanner = {
                                 const coords = feature?.geometry?.coordinates || [p1, p2];
                                 const props = feature?.properties || {};
                                 const travelTime = parseFloat(props['total-time'] || props.time || props.traveltime || 0);
-                                
+
                                 const voiceHints = Array.isArray(props.voicehints) ? props.voicehints : [];
 
                                 return {
@@ -1107,8 +1243,8 @@ const RoutePlanner = {
         const R = 6371e3;
         const dLat = (lat2 - lat1) * Math.PI / 180;
         const dLon = (lon2 - lon1) * Math.PI / 180;
-        const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180) * Math.cos(lat2*Math.PI/180) * Math.sin(dLon/2)**2;
-        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     },
 
     updateStats(dist, time, asc, desc) {
@@ -1198,10 +1334,10 @@ const RoutePlanner = {
         }
 
         const coords = this.currentRouteData.coordinates;
-        
+
         for (let i = 0; i < this.points.length - 1; i++) {
             const pStart = this.points[i].coords;
-            const pEnd = this.points[i+1].coords;
+            const pEnd = this.points[i + 1].coords;
 
             const midTargetLng = (pStart[0] + pEnd[0]) / 2;
             const midTargetLat = (pStart[1] + pEnd[1]) / 2;
@@ -1214,7 +1350,7 @@ const RoutePlanner = {
 
             for (let j = 0; j < coords.length; j++) {
                 const c = coords[j];
-                
+
                 if (!isCollecting && this.haversine(c[1], c[0], pStart[1], pStart[0]) < 50) {
                     isCollecting = true;
                 }
@@ -1340,15 +1476,15 @@ const RoutePlanner = {
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 580" width="580" height="580">
                     <path d="m 30,261 286,0 0,-72.5 234,101.85 -234,101.15 0,-72.5 -286,0 z" fill="#ffffff" stroke="#121212" stroke-width="28" stroke-linejoin="round"/>
                 </svg>`;
-            
+
             const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
             const URL = window.URL || window.webkitURL || window;
             const blobURL = URL.createObjectURL(blob);
-            
+
             const img = new Image();
             img.onload = () => {
                 if (map && !map.hasImage('route-svg-arrow')) {
-                    try { map.addImage('route-svg-arrow', img); } catch(e){}
+                    try { map.addImage('route-svg-arrow', img); } catch (e) {}
                 }
                 this._executeLayerPainting();
             };
@@ -1358,7 +1494,7 @@ const RoutePlanner = {
         }
     },
 
-       _executeLayerPainting() {
+    _executeLayerPainting() {
         if (!map || this.routesList.length === 0) return;
 
         this.clearRoute();
@@ -1502,10 +1638,7 @@ const RoutePlanner = {
         }
     },
 
-
-       
-
-       clearRoute() {
+    clearRoute() {
         if (!map) return;
         try {
             if (map.getLayer('planned-route-arrows')) map.removeLayer('planned-route-arrows');
@@ -1542,7 +1675,7 @@ const RoutePlanner = {
         this.renderActiveDrawerTab();
         this.hideGraph();
         this.updateAltButtonVisibility();
-        
+
         const sourceId = 'cursor-helper-source';
         const layerId = 'cursor-helper-layer';
         if (map && map.getSource(sourceId)) {
@@ -1573,7 +1706,7 @@ const RoutePlanner = {
         const btnGraph = document.getElementById("btn-planner-graph");
 
         if (graphContainer) graphContainer.style.display = this.isGraphOpen ? "flex" : "none";
-        
+
         const targetBottom = this.isGraphOpen ? "320px" : "140px";
         if (zoomControls) zoomControls.style.bottom = targetBottom;
         if (touchLockBtn) touchLockBtn.style.bottom = targetBottom;
@@ -1593,10 +1726,10 @@ const RoutePlanner = {
         this.isGraphOpen = false;
         const graphContainer = document.getElementById("planner-graph-container");
         if (graphContainer) graphContainer.style.display = "none";
-        
+
         const zoomControls = document.getElementById("planner-zoom-controls");
         const touchLockBtn = document.getElementById("planner-btn-touch-lock");
-        
+
         if (zoomControls) zoomControls.style.bottom = "140px";
         if (touchLockBtn) touchLockBtn.style.bottom = "140px";
     },
@@ -1633,7 +1766,7 @@ const RoutePlanner = {
         statusTextEl.style.color = "var(--primary-cyan)";
     },
 
-       isPointDraggingAllowed() {
+    isPointDraggingAllowed() {
         const isDesktopPointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
         return isDesktopPointer ? true : Boolean(this.isTouchAddEnabled);
     },
@@ -1659,10 +1792,13 @@ const RoutePlanner = {
         const canDrag = this.isPointDraggingAllowed();
 
         this.points.forEach((point, index) => {
+            const isOut = Boolean(point.outOfRange);
+            const accentColor = isOut ? '#ff9800' : '#00e5ff';
+
             const el = document.createElement('div');
             el.className = 'planner-numbered-marker';
             el.style.cssText = `
-                background-color: #121212; color: #00e5ff; border: 2px solid #00e5ff;
+                background-color: #121212; color: ${accentColor}; border: 2px solid ${accentColor};
                 border-radius: 50%; width: 30px; height: 30px; display: flex;
                 align-items: center; justify-content: center; font-weight: bold;
                 font-size: 13px; font-family: sans-serif; cursor: ${canDrag ? 'grab' : 'pointer'};
@@ -1695,15 +1831,31 @@ const RoutePlanner = {
                 this.updateDynamicCursorLine();
             });
 
-            marker.on('dragend', () => {
+            marker.on('dragend', async () => {
                 el.style.borderWidth = "2px";
                 const lngLat = marker.getLngLat();
-                this.points[index].coords = [lngLat.lng, lngLat.lat];
+                let finalCoords = [lngLat.lng, lngLat.lat];
+                let isOutOfRoadRange = false;
+
+                const segProfile = this.segments[index]?.profile || this.segments[index - 1]?.profile || this.profile;
+                if (this.shouldSnapForPointIndex(index, segProfile)) {
+                    const snapRes = await this.snapToRoadResult(finalCoords, segProfile);
+                    finalCoords = snapRes.coords;
+                    isOutOfRoadRange = Boolean(snapRes.outOfRange);
+                    marker.setLngLat(finalCoords);
+                }
+
+                this.points[index].coords = finalCoords;
+                this.points[index].outOfRange = isOutOfRoadRange;
+                this.renderMarkers();
 
                 if (this.points.length >= 2) {
-                    this.showToast("Recalculando...");
+                    this.showToast(isOutOfRoadRange ? "Punto fuera del camino" : "Recalculando...");
                     this.calcularRutaBRouter();
                 } else {
+                    if (isOutOfRoadRange) {
+                        this.showToast("Punto fuera del camino");
+                    }
                     this.clearRoute();
                     this.routesList = [];
                     this.currentRouteIndex = 0;
@@ -1723,7 +1875,6 @@ const RoutePlanner = {
             this.markers.push(marker);
         });
     },
-
 
     renderPointsListDrawer() {
         const container = document.getElementById("planner-points-items-container");
@@ -1905,7 +2056,7 @@ const RoutePlanner = {
                 background: rgba(18,18,20,0.9); color: #00e5ff; border: 1px solid rgba(0,229,255,0.3);
                 border-radius: 6px; padding: 2px 6px; font-size: 0.75rem; outline: none; cursor: pointer;
             `;
-            
+
             profileOptions.forEach(opt => {
                 const optEl = document.createElement("option");
                 optEl.value = opt.value;
@@ -1922,6 +2073,8 @@ const RoutePlanner = {
 
             profileSelect.addEventListener("change", (e) => {
                 this.segments[index].profile = e.target.value;
+                this.refreshPointsOutOfRangeState();
+                this.renderMarkers();
                 this.showToast(`Tramo ${index + 1} actualizado`);
                 if (this.points.length >= 2) {
                     this.calcularRutaBRouter();
@@ -1941,18 +2094,18 @@ const RoutePlanner = {
         const wrapper = document.getElementById("elevation-svg-wrapper");
         const rangeLabel = document.getElementById("graph-elevation-range");
         if (!wrapper || !coordinates || coordinates.length === 0) return;
-        
+
         const elevations = coordinates.map(c => c[2] !== undefined ? c[2] : 0);
         const minEleRaw = Math.min(...elevations);
         const maxEleRaw = Math.max(...elevations);
-        
+
         const paddingEle = Math.max(5, (maxEleRaw - minEleRaw) * 0.1);
         const minEle = Math.floor(minEleRaw - paddingEle);
         const maxEle = Math.ceil(maxEleRaw + paddingEle);
         const rangeEle = maxEle - minEle || 1;
-        
+
         if (rangeLabel) rangeLabel.innerText = `${Math.round(minEleRaw)} m / ${Math.round(maxEleRaw)} m`;
-        
+
         let totalDistM = 0;
         const distances = [0];
         for (let i = 0; i < coordinates.length - 1; i++) {
@@ -1962,62 +2115,62 @@ const RoutePlanner = {
             totalDistM += d;
             distances.push(totalDistM);
         }
-        
+
         const width = wrapper.clientWidth || 350;
         const height = 110;
         const marginLeft = 40;
         const marginBottom = 20;
         const effectiveWidth = width - marginLeft - 10;
         const effectiveHeight = height - marginBottom - 10;
-        
+
         let polylinePoints = "";
         let polygonPoints = `${marginLeft},${height - marginBottom} `;
-        
+
         coordinates.forEach((c, i) => {
             const distRatio = totalDistM > 0 ? distances[i] / totalDistM : 0;
             const x = marginLeft + distRatio * effectiveWidth;
             const ele = elevations[i];
             const y = (height - marginBottom) - ((ele - minEle) / rangeEle) * effectiveHeight;
-            
+
             polylinePoints += `${x.toFixed(1)},${y.toFixed(1)} `;
             polygonPoints += `${x.toFixed(1)},${y.toFixed(1)} `;
         });
         polygonPoints += `${marginLeft + effectiveWidth},${height - marginBottom}`;
-        
+
         let gridLinesY = "";
         let labelsY = "";
         const stepsY = 4;
         for (let i = 0; i <= stepsY; i++) {
             const val = minEle + (rangeEle / stepsY) * i;
             const y = (height - marginBottom) - (i / stepsY) * effectiveHeight;
-            
+
             gridLinesY += `<line x1="${marginLeft}" y1="${y}" x2="${width - 10}" y2="${y}" stroke="rgba(255,255,255,0.1)" stroke-dasharray="3,3" />`;
             labelsY += `<text x="${marginLeft - 6}" y="${y + 3}" fill="#888" font-size="9" text-anchor="end" font-family="sans-serif">${Math.round(val)}</text>`;
         }
-        
+
         let gridLinesX = "";
         let labelsX = "";
         const stepsX = 3;
         for (let i = 0; i <= stepsX; i++) {
             const distVal = (totalDistM / stepsX) * i;
             const x = marginLeft + (i / stepsX) * effectiveWidth;
-            
+
             if (i > 0 && i < stepsX) {
                 gridLinesX += `<line x1="${x}" y1="10" x2="${x}" y2="${height - marginBottom}" stroke="rgba(255,255,255,0.1)" stroke-dasharray="3,3" />`;
             }
-            
+
             let distStr = "";
             if (totalDistM < 1000) {
                 distStr = `${Math.round(distVal)} m`;
             } else {
                 distStr = `${(distVal / 1000).toFixed(1).replace('.', ',')} km`;
             }
-            
+
             if (i > 0) {
                 labelsX += `<text x="${x}" y="${height - 4}" fill="#888" font-size="9" text-anchor="middle" font-family="sans-serif">${distStr}</text>`;
             }
         }
-        
+
         wrapper.innerHTML = `
             <svg width="100%" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="overflow: visible;">
                 <defs>
@@ -2026,7 +2179,7 @@ const RoutePlanner = {
                         <stop offset="100%" stop-color="#00e5ff" stop-opacity="0.0"/>
                     </linearGradient>
                 </defs>
-                
+
                 ${gridLinesY}
                 ${gridLinesX}
                 <line x1="${marginLeft}" y1="${height - marginBottom}" x2="${width - 10}" y2="${height - marginBottom}" stroke="rgba(255,255,255,0.2)" />

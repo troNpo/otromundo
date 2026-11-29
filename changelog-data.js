@@ -1,7 +1,17 @@
 window.PLANNER_CHANGELOG_DATA = {
-    "version": "V1.4",
+    "version": "V1.4.1",
     "title": "Novedades en OtroMundo",
     "sections": [
+        {
+            "isHeader": true,
+            "title": "V1.4.1 (29/11/26) - Mejoras",
+            "icon": "ui-icons/fi-rr-tools.svg"
+        },
+        {
+            "title": "Ajuste automático al camino y aviso visual de puntos",
+            "desc": "Ajuste automático de puntos al camino más cercano en un radio de 25 metros  (excepto en tramos Punto a punto), con aviso en el banner y borde naranja en marcadores que queden fuera de rango.",
+            "icon": "ui-icons/fi-rr-route.svg"
+        },
         {
             "isHeader": true,
             "title": "V1.4 (27/11/26) - Novedades",
@@ -43,15 +53,15 @@ window.PLANNER_CHANGELOG_DATA = {
             "icon": "ui-icons/fi-rr-mountains.svg"
         },
         {
-    "isHeader": true,
-    "title": "V1.3.3 - Mejoras",
-    "icon": "ui-icons/fi-rr-tools.svg"
-},
-{
-    "title": "OtroMundo,Etiquetas de rutas",
-    "desc": "Se añaden las etiquetas de rutas de senderismo a los senderos registrados para  estilo OtroMundo .",
-    "icon": "ui-icons/fi-rr-map.svg"
-},
+            "isHeader": true,
+            "title": "V1.3.3 - Mejoras",
+            "icon": "ui-icons/fi-rr-tools.svg"
+        },
+        {
+            "title": "OtroMundo,Etiquetas de rutas",
+            "desc": "Se añaden las etiquetas de rutas de senderismo a los senderos registrados para  estilo OtroMundo .",
+            "icon": "ui-icons/fi-rr-map.svg"
+        },
         {
             "title": "Opción Compartir en exportación de rutas para PC",
             "desc": "Se incorpora el botón Compartir junto a la descarga del archivo para enviar directamente el track generado (KML o GPX)  aplicaciones de mensajería o gestor de archivos mediante el menú nativo del dispositivo.",
@@ -62,7 +72,6 @@ window.PLANNER_CHANGELOG_DATA = {
             "desc": "Al importar un track GPX o KML, los waypoint ya no se interpretan como puntos de ruta ahora se dibujan como marcadores  junto con el trazado original como referencia visual mientras adaptas o editas la ruta.",
             "icon": "ui-icons/fi-rr-route.svg"
         },
-        
         {
             "isHeader": true,
             "title": "V1.3.2 (23/11/26) - Novedades",
