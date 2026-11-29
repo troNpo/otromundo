@@ -108,13 +108,6 @@ const RoutePlanner = {
         }
     },
 
-    getOsrmNearestProfile(profile) {
-        if (["mtb", "gravel", "fastbike"].includes(profile)) {
-            return "bike";
-        }
-        return "foot";
-    },
-
     isManualStraightProfile(profile) {
         return profile === "manual-straight";
     },
@@ -135,7 +128,46 @@ const RoutePlanner = {
         return true;
     },
 
-    async snapToRoadResult(lngLat, profile = this.profile, maxMeters = this.snapMaxMeters) {
+    findClosestCoordOnTrack(lng, lat, coordinates) {
+        if (!Array.isArray(coordinates) || coordinates.length === 0) return null;
+
+        let bestCoord = null;
+        let bestDist = Infinity;
+
+        for (let i = 0; i < coordinates.length; i++) {
+            const pt = coordinates[i];
+            if (!Array.isArray(pt) || pt.length < 2) continue;
+
+            const d = this.haversine(lat, lng, pt[1], pt[0]);
+            if (d < bestDist) {
+                bestDist = d;
+                bestCoord = pt;
+            }
+        }
+
+        if (!bestCoord) return null;
+
+        return {
+            coords: bestCoord.length >= 3 ? [bestCoord[0], bestCoord[1], bestCoord[2]] : [bestCoord[0], bestCoord[1]],
+            distanceMeters: Math.round(bestDist)
+        };
+    },
+
+    async queryBRouterShortProbe(lng, lat, profile) {
+        // Pequeño desplazamiento (~0.00015 deg ≈ 15-17 m) para forzar un cálculo rápido de tramo en BRouter
+        const offsetLng = lng + 0.00015;
+        const offsetLat = lat + 0.0001;
+        const url = `https://brouter.de/brouter?lonlats=${lng},${lat}|${offsetLng},${offsetLat}&profile=${profile}&alternativeidx=0&turnInstructionMode=6&format=geojson`;
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const data = await res.json();
+        const feature = data?.features?.[0];
+        const coords = feature?.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) return null;
+        return coords;
+    },
+
+    async snapToRoadResult(lngLat, profile = this.profile, maxMeters = this.snapMaxMeters, referenceCoords = null) {
         const lng = Array.isArray(lngLat) ? lngLat[0] : lngLat.lng;
         const lat = Array.isArray(lngLat) ? lngLat[1] : lngLat.lat;
         const fallback = [lng, lat];
@@ -151,10 +183,15 @@ const RoutePlanner = {
         }
 
         try {
-            const osrmProfile = this.getOsrmNearestProfile(profile);
-            const url = `https://router.project-osrm.org/nearest/v1/${osrmProfile}/${lng},${lat}?number=1`;
-            const res = await fetch(url);
-            if (!res.ok) {
+            let trackCoords = Array.isArray(referenceCoords) && referenceCoords.length >= 2
+                ? referenceCoords
+                : null;
+
+            if (!trackCoords) {
+                trackCoords = await this.queryBRouterShortProbe(lng, lat, profile);
+            }
+
+            if (!trackCoords || trackCoords.length < 2) {
                 return {
                     coords: fallback,
                     snapped: false,
@@ -164,29 +201,24 @@ const RoutePlanner = {
                 };
             }
 
-            const data = await res.json();
-            const wp = data?.waypoints?.[0];
-            if (!wp || !Array.isArray(wp.location) || wp.location.length < 2) {
+            const closest = this.findClosestCoordOnTrack(lng, lat, trackCoords);
+            if (!closest) {
                 return {
                     coords: fallback,
                     snapped: false,
                     skippedManual: false,
-                    outOfRange: true,
+                    outOfRange: false,
                     distanceMeters: null
                 };
             }
 
-            const distMeters = typeof wp.distance === "number"
-                ? wp.distance
-                : this.haversine(lat, lng, wp.location[1], wp.location[0]);
-
-            if (distMeters <= maxMeters) {
+            if (closest.distanceMeters <= maxMeters) {
                 return {
-                    coords: [wp.location[0], wp.location[1]],
+                    coords: closest.coords,
                     snapped: true,
                     skippedManual: false,
                     outOfRange: false,
-                    distanceMeters: Math.round(distMeters)
+                    distanceMeters: closest.distanceMeters
                 };
             }
 
@@ -195,7 +227,7 @@ const RoutePlanner = {
                 snapped: false,
                 skippedManual: false,
                 outOfRange: true,
-                distanceMeters: Math.round(distMeters)
+                distanceMeters: closest.distanceMeters
             };
         } catch (e) {
             return {
@@ -208,8 +240,8 @@ const RoutePlanner = {
         }
     },
 
-    async snapToRoad(lngLat, profile = this.profile, maxMeters = this.snapMaxMeters) {
-        const result = await this.snapToRoadResult(lngLat, profile, maxMeters);
+    async snapToRoad(lngLat, profile = this.profile, maxMeters = this.snapMaxMeters, referenceCoords = null) {
+        const result = await this.snapToRoadResult(lngLat, profile, maxMeters, referenceCoords);
         return result.coords;
     },
 
@@ -1178,6 +1210,21 @@ const RoutePlanner = {
                 }
             });
 
+            // Revalidar estado de proximidad contra la geometría real calculada por BRouter
+            let anyOutOfRange = false;
+            this.points.forEach((pt, pIdx) => {
+                const segProfile = this.segments[pIdx]?.profile || this.segments[pIdx - 1]?.profile || this.profile;
+                if (!this.shouldSnapForPointIndex(pIdx, segProfile)) {
+                    pt.outOfRange = false;
+                    return;
+                }
+                const closest = this.findClosestCoordOnTrack(pt.coords[0], pt.coords[1], combinedCoordinates);
+                if (closest) {
+                    pt.outOfRange = closest.distanceMeters > this.snapMaxMeters;
+                    if (pt.outOfRange) anyOutOfRange = true;
+                }
+            });
+
             const distKm = (totalDistM / 1000).toFixed(2);
             const timeStr = this.formatBRouterTime(totalSeconds, totalDistM, this.profile);
 
@@ -1194,6 +1241,10 @@ const RoutePlanner = {
             this.currentRouteIndex = 0;
             this.activateRouteVariant(0);
             this.updateAltButtonVisibility();
+
+            if (anyOutOfRange) {
+                this.showToast("Punto fuera del camino");
+            }
 
         } catch (e) {
             console.error("Error al calcular la ruta:", e);
