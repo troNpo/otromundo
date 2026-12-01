@@ -1,8 +1,58 @@
 // ==========================================
 // SLOPE-LAYER.JS - Mapa de Pendientes (Slope) en tiempo real usando Mapterhorn DEM (Terrarium)
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este módulo calcula y renderiza en el navegador un mapa ráster de pendientes del terreno
+// en grados (°) a partir de teselas de elevación DEM (Mapterhorn, formato Terrarium).
+//
+// Flujo de funcionamiento:
+//   1. Al arrancar (init), recupera el estado activo y los ajustes desde localStorage.
+//   2. Registra en MapLibre GL el protocolo personalizado 'otromundo-slope://' (registerSlopeProtocol).
+//      Cada vez que MapLibre solicita una tesela 'otromundo-slope://{z}/{x}/{y}?min=...&scheme=...':
+//        a) Comprueba si ya existe en la caché LRU en memoria ('tileCache', máx. 120 teselas).
+//        b) Descarga la tesela DEM correspondiente desde Mapterhorn, extrae las cotas en metros
+//           decodificando RGB Terrarium y calcula la inclinación en grados mediante el operador
+//           de gradiente de Horn (ventana 3×3).
+//        c) Colorea los píxeles que superan el umbral 'minAngle' según la paleta elegida ('ates' o 'thermal'),
+//           deja transparentes los demás y devuelve el PNG resultante como ArrayBuffer.
+//   3. Inyecta la tarjeta desplegable ('otromundo-slope-card') en el panel lateral de mapas base
+//      ('#side-panel-maps .side-drawer-body'), justo debajo de 'otromundo-contour-card' si existe.
+//   4. Escucha el evento 'style.load' de 'window.map' (setupMapListeners) para volver a inyectar
+//      la capa cada vez que el usuario cambia de mapa base.
+//
+// Dependencias externas:
+//   - maplibregl / window.map: librería MapLibre GL (requiere addProtocol) e instancia global del mapa.
+//   - window.RoutePlanner.showToast (opcional): notificaciones breves en el banner superior.
+//   - HTML (index.html): '#side-panel-maps .side-drawer-body' y clases CSS '.switch', '.slider-round'.
+//   - Icono: 'ui-icons/fi-rr-grow-graphs-box.svg'.
+//
+// Almacenamiento local (localStorage):
+//   - otromundo_slope_enabled ... 'true' / 'false' (si la capa estaba activada).
+//   - otromundo_slope_settings .. JSON con { opacity, minAngle, scheme }.
+//
+// Puntos críticos / detalles técnicos:
+//   - Fórmulas cartográficas en registerSlopeProtocol():
+//       * Decodificación Terrarium: elevación = (R * 256 + G + B / 256) - 32768.
+//       * Resolución en m/píxel según latitud del centro de la tesela (y + 0.5) y zoom z.
+//       * Gradiente de Horn (dz/dx, dz/dy) dividido por 8 * metersPerPixel para obtener grados.
+//   - Orden de capas (getBeforeLayerId): inserta la capa ráster por debajo de curvas de nivel,
+//     tracks importados de referencia y rutas planificadas.
+//   - Caché LRU ('tileCache'): indexada por `${z}/${x}/${y}_${minAngle}_${scheme}`, por lo que
+//     cambiar el ángulo mínimo o la paleta genera nuevas teselas sin colisionar con las anteriores.
+// ------------------------------------------------------------------
 
 const SlopeLayerManager = {
+    // ESTADO, IDENTIFICADORES, CACHÉ Y CONFIGURACIÓN POR DEFECTO:
+    //   isEnabled ........ si la capa de pendientes está visible en el mapa.
+    //   protocolRegistered evita registrar dos veces el protocolo 'otromundo-slope' en MapLibre.
+    //   sourceId / layerId identificadores de fuente y capa ráster en MapLibre GL.
+    //   protocolName ..... esquema URL del protocolo personalizado ('otromundo-slope://').
+    //   demUrlTemplate ... plantilla de teselas DEM Terrarium de Mapterhorn (hasta zoom 14).
+    //   tileCache ........ caché LRU en memoria con los ArrayBuffer PNG ya renderizados.
+    //   maxCacheEntries .. límite máximo de teselas almacenadas en memoria (120).
+    //   settings ......... opacidad, ángulo mínimo filtrado (grados) y esquema de color.
     isEnabled: false,
     protocolRegistered: false,
     sourceId: "otromundo-slope-source",
@@ -17,6 +67,10 @@ const SlopeLayerManager = {
         scheme: "ates"      // "ates" (Montaña / Avalanchas) | "thermal" (Térmico continuo)
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN A: Arranque y persistencia en localStorage
+    // ------------------------------------------------------------------
+    // init(): punto de entrada. Carga preferencias, registra el protocolo DEM, crea la UI y engancha el mapa.
     init() {
         this.loadSavedSettings();
         this.registerSlopeProtocol();
@@ -24,6 +78,7 @@ const SlopeLayerManager = {
         this.setupMapListeners();
     },
 
+    // Recupera de localStorage si la capa estaba activa y mezcla los ajustes guardados con los por defecto.
     loadSavedSettings() {
         try {
             const savedEnabled = localStorage.getItem("otromundo_slope_enabled");
@@ -40,6 +95,7 @@ const SlopeLayerManager = {
         }
     },
 
+    // Persiste en localStorage el estado activo y la configuración de la capa.
     saveSettings() {
         try {
             localStorage.setItem("otromundo_slope_settings", JSON.stringify(this.settings));
@@ -47,9 +103,19 @@ const SlopeLayerManager = {
         } catch (e) {}
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN B: Protocolo personalizado de cálculo de pendientes (GPU/Canvas)
+    // ------------------------------------------------------------------
     // ==========================================
     // 1. PROTOCOLO CUSTOM MAPLIBRE PARA CÁLCULO DE PENDIENTES EN GRADOS
     // ==========================================
+    // Registra 'otromundo-slope://' en MapLibre GL. Para cada tesela solicitada:
+    //   1. Extrae z, x, y y los parámetros 'min' y 'scheme' de la URL interna.
+    //   2. Devuelve una copia desde 'tileCache' si ya fue calculada.
+    //   3. Descarga la tesela WebP de Mapterhorn, lee sus píxeles y decodifica alturas Terrarium.
+    //   4. Calcula la pendiente en grados píxel a píxel mediante el gradiente de Horn (ventana 3×3)
+    //      ajustado a la resolución métrica real en la latitud de la tesela.
+    //   5. Codifica el resultado en PNG, lo guarda en caché LRU (máx. 120) y devuelve su ArrayBuffer.
     registerSlopeProtocol() {
         if (this.protocolRegistered || typeof maplibregl === "undefined" || typeof maplibregl.addProtocol !== "function") {
             return;
@@ -181,6 +247,7 @@ const SlopeLayerManager = {
         });
     },
 
+    // Genera un PNG transparente de 1×1 px como respaldo cuando una tesela DEM no está disponible.
     async createTransparentTileBuffer() {
         const c = document.createElement("canvas");
         c.width = 1;
@@ -206,9 +273,14 @@ const SlopeLayerManager = {
         return [181, 92, 255, 225];                     // > 45°: Violeta / Pared vertical
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN C: Interfaz de usuario (tarjeta y leyenda en panel de mapas)
+    // ------------------------------------------------------------------
     // ==========================================
     // 2. INYECTAR TARJETA + LEYENDA EN EL PANEL DE MAPAS BASE
     // ==========================================
+    // Inserta 'otromundo-slope-card' en '#side-panel-maps .side-drawer-body' (bajo curvas de nivel
+    // si ya existe) con interruptor, leyenda dinámica, selector de ángulo mínimo, paleta y opacidad.
     injectUIControls() {
         const mapsDrawerBody = document.querySelector("#side-panel-maps .side-drawer-body");
         if (!mapsDrawerBody || document.getElementById("otromundo-slope-card")) return;
@@ -298,6 +370,7 @@ const SlopeLayerManager = {
             mapsDrawerBody.appendChild(card);
         }
 
+        // Referencias DOM y listeners de controles
         const checkbox = document.getElementById("toggle-slope-layer");
         const toggleRow = document.getElementById("slope-toggle-row");
         const settingsBtn = document.getElementById("btn-toggle-slope-settings");
@@ -343,6 +416,7 @@ const SlopeLayerManager = {
             handleActivationChange(e.target.checked);
         });
 
+        // Cambiar ángulo mínimo o esquema regenera la fuente ráster con nuevos query params en la URL
         minAngleSelect?.addEventListener("change", (e) => {
             this.settings.minAngle = parseFloat(e.target.value);
             this.saveSettings();
@@ -357,6 +431,7 @@ const SlopeLayerManager = {
             if (this.isEnabled) this.applySlopeLayer();
         });
 
+        // Cambiar opacidad actualiza directamente la propiedad de pintura sin regenerar teselas
         opacitySlider?.addEventListener("input", (e) => {
             this.settings.opacity = parseFloat(e.target.value);
             if (opacityVal) opacityVal.innerText = `${Math.round(this.settings.opacity * 100)}%`;
@@ -365,6 +440,7 @@ const SlopeLayerManager = {
         });
     },
 
+    // Construye la barra visual de rangos angulares filtrada según el 'minAngle' y 'scheme' activos.
     buildLegendHTML() {
         const items = this.settings.scheme === "thermal"
             ? [
@@ -395,9 +471,13 @@ const SlopeLayerManager = {
         `;
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN D: Gestión de la capa ráster en MapLibre GL JS
+    // ------------------------------------------------------------------
     // ==========================================
     // 3. GESTIÓN DE LA CAPA RÁSTER EN MAPLIBRE GL JS
     // ==========================================
+    // Espera a que exista 'window.map' (polling cada 150 ms) y reaplica la capa tras cada 'style.load'.
     setupMapListeners() {
         const waitForMap = setInterval(() => {
             const mapObj = window.map;
@@ -420,6 +500,8 @@ const SlopeLayerManager = {
         }, 150);
     },
 
+    // Localiza la primera capa vectorial/de ruta (curvas de nivel, tracks importados, ruta planificada)
+    // para insertar el mapa de pendientes justo debajo y mantener legibles líneas y etiquetas.
     getBeforeLayerId(mapObj) {
         const layers = mapObj.getStyle()?.layers || [];
         for (const layer of layers) {
@@ -438,6 +520,8 @@ const SlopeLayerManager = {
         return undefined;
     },
 
+    // Crea la fuente ráster 'otromundo-slope-source' apuntando al protocolo 'otromundo-slope://'
+    // y añade la capa 'otromundo-slope-layer' al mapa.
     applySlopeLayer() {
         const mapObj = window.map;
         if (!mapObj) return;
@@ -469,12 +553,14 @@ const SlopeLayerManager = {
         );
     },
 
+    // Actualiza en vivo la opacidad ('raster-opacity') de la capa de pendientes.
     updateLayerOpacity() {
         const mapObj = window.map;
         if (!mapObj || !mapObj.getLayer(this.layerId)) return;
         mapObj.setPaintProperty(this.layerId, "raster-opacity", this.settings.opacity);
     },
 
+    // Elimina la capa y la fuente ráster de pendientes del mapa.
     removeSlopeLayer() {
         const mapObj = window.map;
         if (!mapObj) return;
@@ -485,6 +571,7 @@ const SlopeLayerManager = {
     }
 };
 
+// Se expone globalmente y se inicializa cuando el DOM esté listo.
 window.SlopeLayerManager = SlopeLayerManager;
 if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => SlopeLayerManager.init());

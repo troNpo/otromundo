@@ -1,13 +1,52 @@
 // ==========================================
 // ORUX-INTEGRATION.JS - Sincronización Avanzada con OruxMaps (Intents + Mapas Estilizados)
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este archivo conecta OtroMundo con OruxMaps desde el panel lateral de opciones
+// ('#side-panel-planner-options'), ofreciendo dos herramientas dentro de un modal:
+//   1. Copia rápida de la URL de GeoIntent ('https://tronpo.github.io/otromundo/?lat=[lat]&lon=[lon]')
+//      para abrir posiciones compartidas desde OruxMaps directamente en el planificador.
+//   2. Descarga del estilo vectorial 'OtroMundo.map.json' (basado en 'styles/otromundo.json'),
+//      inyectando la MapTiler API Key introducida por el usuario o dejando '{{API_KEY}}' como plantilla.
+//
+// Flujo de funcionamiento:
+//   1. Al cargar el DOM (init), inyecta la tarjeta roja 'planner-orux-integration-card' como
+//      primer elemento dentro de '#side-panel-planner-options .side-drawer-body'.
+//   2. Al pulsar la tarjeta, cierra el panel lateral y abre el modal 'orux-integration-modal'.
+//   3. En la sección 1, copia la URL de GeoIntent al portapapeles y muestra un aviso temporal (2,5 s).
+//   4. En la sección 2, descarga vía fetch('styles/otromundo.json'), sustituye o limpia la clave
+//      de MapTiler y dispara la descarga del Blob como 'OtroMundo.map.json'.
+//
+// Dependencias externas:
+//   - HTML (index.html): contenedor '#side-panel-planner-options .side-drawer-body'.
+//   - Archivo de estilo: 'styles/otromundo.json' (ruta relativa en el repositorio).
+//   - window.RoutePlanner.showToast (opcional): notificaciones en el banner superior.
+//   - Iconos: 'ui-icons/logo_rojo.png' y 'ui-icons/fi-rr-file-download.svg'.
+//
+// Puntos críticos / detalles técnicos:
+//   - La URL de GeoIntent en '#orux-intent-url-input' apunta a 'https://tronpo.github.io/otromundo/'.
+//     Si cambia el dominio de despliegue, actualizar ese atributo 'value'.
+//   - La sustitución de API Key en openModal() contempla dos casos:
+//       * Si hay clave escrita: reemplaza '{{API_KEY}}'.
+//       * Si se deja vacío: reemplaza cualquier '?key=...' o '&key=...' existente por '{{API_KEY}}'
+//         para no exponer claves de producción en la plantilla descargada.
+//   - Relación con 'orux_intent_handler.js': este archivo entrega la URL de configuración al usuario,
+//     mientras que 'orux_intent_handler.js' procesa los parámetros '?lat=...&lon=...' al abrir la web.
+// ------------------------------------------------------------------
 
 const OruxIntegrationManager = {
+    // ------------------------------------------------------------------
+    // SECCIÓN A: Inicialización e inyección de tarjeta en el panel lateral
+    // ------------------------------------------------------------------
+    // init(): punto de entrada. Se ejecuta al cargarse el DOM e inserta la tarjeta de acceso.
     init() {
         this.injectIntegrationCard();
     },
     
-    // Inyecta la tarjeta de integración arriba del todo en el panel lateral de opciones
+    // Inyecta la tarjeta de integración arriba del todo en el panel lateral de opciones.
+    // Evita duplicados comprobando si ya existe '#planner-orux-integration-card'.
     injectIntegrationCard() {
         const optionsDrawerBody = document.querySelector("#side-panel-planner-options .side-drawer-body");
         if (!optionsDrawerBody || document.getElementById("planner-orux-integration-card")) return;
@@ -39,6 +78,7 @@ const OruxIntegrationManager = {
             <div style="color: #ff3b30; font-size: 1rem; font-weight: bold;">›</div>
         `;
         
+        // Abre el modal de integración y cierra el panel lateral de opciones
         card.addEventListener("click", () => {
             this.openModal();
             document.getElementById("side-panel-planner-options")?.classList.remove("active");
@@ -47,7 +87,12 @@ const OruxIntegrationManager = {
         optionsDrawerBody.insertBefore(card, optionsDrawerBody.firstChild);
     },
     
-    // Construye y abre el modal desplegable con las dos herramientas
+    // ------------------------------------------------------------------
+    // SECCIÓN B: Modal de GeoIntents y exportación de OtroMundo.map.json
+    // ------------------------------------------------------------------
+    // Construye y abre el modal desplegable con las dos herramientas:
+    //   1. Botón de copiado al portapapeles de la URL de GeoIntent para OruxMaps.
+    //   2. Generador y descarga de 'OtroMundo.map.json' a partir de 'styles/otromundo.json'.
     openModal() {
         document.getElementById("orux-integration-modal")?.remove();
         
@@ -120,12 +165,13 @@ const OruxIntegrationManager = {
         
         const closeModal = () => document.getElementById('orux-integration-modal')?.remove();
         
+        // Cierre mediante botón ✕ o haciendo clic en el fondo oscuro exterior
         document.getElementById('btn-close-orux-integration-modal').addEventListener('click', closeModal);
         document.getElementById('orux-integration-modal').addEventListener('click', (e) => {
             if (e.target.id === 'orux-integration-modal') closeModal();
         });
         
-        // Copiar Intent
+        // Copiar Intent al portapapeles y mostrar confirmación visual durante 2,5 segundos
         document.getElementById('btn-copy-orux-intent').addEventListener('click', () => {
             const input = document.getElementById('orux-intent-url-input');
             input.select();
@@ -137,7 +183,7 @@ const OruxIntegrationManager = {
             setTimeout(() => { msg.style.display = 'none'; }, 2500);
         });
         
-        // Descargar JSON con o sin API Key inyectada
+        // Descargar JSON con o sin API Key inyectada a partir de 'styles/otromundo.json'
         document.getElementById('btn-download-orux-json').addEventListener('click', async () => {
             const apiKeyInput = document.getElementById('orux-maptiler-key-input').value.trim();
             
@@ -180,6 +226,7 @@ const OruxIntegrationManager = {
     }
 };
 
+// Se expone globalmente y se inicializa cuando el DOM esté listo.
 window.OruxIntegrationManager = OruxIntegrationManager;
 document.addEventListener("DOMContentLoaded", () => {
     OruxIntegrationManager.init();

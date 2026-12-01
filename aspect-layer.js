@@ -2,7 +2,48 @@
 // ASPECT-LAYER.JS - Mapa de Orientación de Laderas (Aspect) en tiempo real usando Mapterhorn DEM (Terrarium)
 // ==========================================
 
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Añade al mapa una capa de ORIENTACIÓN DE LADERAS (aspecto): colorea el terreno según
+// hacia dónde mira cada ladera, calculada en el navegador a partir del DEM de Mapterhorn.
+//
+// Cómo funciona, en 3 pasos:
+//   1. Se registra un protocolo propio de MapLibre ('otromundo-aspect://') que, para cada
+//      tesela {z}/{x}/{y}, descarga la tesela de elevación, calcula pendiente y orientación
+//      y devuelve un PNG coloreado (sección 1).
+//   2. Se inyecta en el panel de mapas base una tarjeta con interruptor, leyenda y ajustes
+//      (sección 2).
+//   3. Se añade/quita la capa ráster en el mapa y se mantiene al cambiar de estilo (sección 3).
+//
+// Dependencias (otros archivos / elementos):
+//   - maplibregl y window.map (creado en app-planner.js).
+//   - window.RoutePlanner.showToast (app-planner.js) para los avisos; es opcional.
+//   - HTML: '#side-panel-maps .side-drawer-body' (panel de mapas base). Si no existe, la tarjeta no se crea.
+//   - Tarjetas 'otromundo-slope-card' / 'otromundo-contour-card' (otros archivos): la tarjeta de
+//     orientación se coloca justo detrás de la de pendiente o, si no está, de la de curvas de nivel.
+//   - Capas del mapa a respetar: curvas de nivel, track importado y capas de ruta del planificador;
+//     la capa de orientación se inserta POR DEBAJO de ellas (ver getBeforeLayerId).
+//
+// Almacenamiento local (localStorage):
+//   - otromundo_aspect_enabled .. si la capa está activada.
+//   - otromundo_aspect_settings . ajustes (opacidad, pendiente mínima, modo).
+//
+// Datos externos: teselas DEM en formato Terrarium (webp) de https://tiles.mapterhorn.com.
+// Si cambia de proveedor, hay que revisar demUrlTemplate, la decodificación de elevación
+// y 'maxzoom' en applyAspectLayer.
+// ------------------------------------------------------------------
+
+// Gestor de la capa de orientación. Se expone como window.AspectLayerManager (final del archivo).
 const AspectLayerManager = {
+    // ESTADO Y AJUSTES:
+    //   isEnabled .......... si la capa está activa.
+    //   protocolRegistered . evita registrar dos veces el protocolo en MapLibre.
+    //   sourceId / layerId .. ids de la fuente y la capa ráster en el mapa.
+    //   protocolName ........ nombre del protocolo propio (las teselas se piden como otromundo-aspect://z/x/y).
+    //   demUrlTemplate ...... URL de las teselas de elevación.
+    //   tileCache ........... caché en memoria de teselas ya calculadas (máx. maxCacheEntries).
+    //   settings ............ opacity (0-1), minSlope (° por debajo de los cuales no se pinta) y mode.
     isEnabled: false,
     protocolRegistered: false,
     sourceId: "otromundo-aspect-source",
@@ -17,6 +58,7 @@ const AspectLayerManager = {
         mode: "compass"     // "compass" (8 rumbos N-NE-E-SE-S-SO-O-NO) | "solar" (Solana vs Umbría)
     },
 
+    // init(): carga ajustes, registra el protocolo, crea la tarjeta de la interfaz y engancha el mapa.
     init() {
         this.loadSavedSettings();
         this.registerAspectProtocol();
@@ -24,6 +66,7 @@ const AspectLayerManager = {
         this.setupMapListeners();
     },
 
+    // Recupera del localStorage si la capa estaba activada y los ajustes guardados (se fusionan con los de por defecto).
     loadSavedSettings() {
         try {
             const savedEnabled = localStorage.getItem("otromundo_aspect_enabled");
@@ -40,6 +83,7 @@ const AspectLayerManager = {
         }
     },
 
+    // Guarda ajustes y estado de activación en localStorage (falla en silencio si no hay acceso).
     saveSettings() {
         try {
             localStorage.setItem("otromundo_aspect_settings", JSON.stringify(this.settings));
@@ -50,12 +94,17 @@ const AspectLayerManager = {
     // ==========================================
     // 1. PROTOCOLO CUSTOM MAPLIBRE PARA CÁLCULO DE ORIENTACIÓN (ASPECT)
     // ==========================================
+    // Registra el protocolo 'otromundo-aspect' en MapLibre (solo una vez). MapLibre lo llamará por cada
+    // tesela de la capa y espera recibir los bytes de una imagen PNG.
     registerAspectProtocol() {
         if (this.protocolRegistered || typeof maplibregl === "undefined" || typeof maplibregl.addProtocol !== "function") {
             return;
         }
         this.protocolRegistered = true;
 
+        // Manejador de cada tesela. Pasos: leer parámetros -> mirar caché -> descargar DEM -> decodificar
+        // elevaciones -> calcular pendiente y orientación -> colorear -> devolver PNG.
+        // Ante cualquier error devuelve una tesela transparente (salvo que la petición se haya cancelado).
         maplibregl.addProtocol(this.protocolName, async (params, abortController) => {
             try {
                 // Formato URL: otromundo-aspect://{z}/{x}/{y}?min={minSlope}&mode={mode}
@@ -70,12 +119,14 @@ const AspectLayerManager = {
                 const minSlope = parseFloat(searchParams.get("min") || this.settings.minSlope);
                 const mode = searchParams.get("mode") || this.settings.mode;
 
+                // Caché: la clave incluye pendiente mínima y modo, para no mezclar resultados con distintos ajustes.
                 const cacheKey = `${z}/${x}/${y}_${minSlope}_${mode}`;
                 if (this.tileCache.has(cacheKey)) {
                     const cachedBuffer = this.tileCache.get(cacheKey);
                     return { data: cachedBuffer.slice(0) };
                 }
 
+                // Descarga la tesela de elevación. Si falla la descarga, devuelve una tesela transparente.
                 const demUrl = this.demUrlTemplate
                     .replace("{z}", String(z))
                     .replace("{x}", String(x))
@@ -86,6 +137,7 @@ const AspectLayerManager = {
                     return { data: await this.createTransparentTileBuffer() };
                 }
 
+                // Convierte la imagen descargada en un canvas para poder leer sus píxeles.
                 const blob = await response.blob();
                 const bitmap = await createImageBitmap(blob);
 
@@ -109,12 +161,15 @@ const AspectLayerManager = {
                     elevations[i] = (rgba[p] * 256 + rgba[p + 1] + rgba[p + 2] / 256) - 32768;
                 }
 
+                // Tamaño real de un píxel en metros a la latitud de la tesela (proyección Web Mercator).
+                // 'eightRes' = 8 * tamaño de píxel: divisor del gradiente de Horn.
                 const n = Math.pow(2, z);
                 const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / n)));
                 const metersPerPixel = (40075016.686 * Math.cos(latRad)) / (width * n);
                 const eightRes = 8 * metersPerPixel;
                 const radToDeg = 180 / Math.PI;
 
+                // Canvas de salida donde se escribirá la imagen coloreada.
                 const outCanvas = document.createElement("canvas");
                 outCanvas.width = width;
                 outCanvas.height = height;
@@ -123,6 +178,8 @@ const AspectLayerManager = {
                 const outData = outImg.data;
 
                 // Gradiente de Horn (3x3) para calcular pendiente y azimut de caída (Aspect 0°=Norte, 90°=Este, 180°=Sur, 270°=Oeste)
+                // Para cada píxel: gradiente de Horn con los 8 vecinos (los bordes de la tesela repiten el píxel del borde,
+                // así que puede notarse una ligera costura entre teselas) -> pendiente y orientación -> color.
                 for (let row = 0; row < height; row++) {
                     const rPrev = row > 0 ? row - 1 : 0;
                     const rNext = row < height - 1 ? row + 1 : height - 1;
@@ -149,12 +206,15 @@ const AspectLayerManager = {
                         const slopeDeg = Math.atan(Math.hypot(dzdx, dzdy)) * radToDeg;
                         const pxIdx = (rowOff + col) * 4;
 
+                        // Terreno más llano que minSlope: se deja transparente (el canal alfa ya está a 0).
                         if (slopeDeg < minSlope) {
                             outData[pxIdx + 3] = 0;
                             continue;
                         }
 
                         // Azimut hacia donde mira la ladera (0° = Norte, horario)
+                        // Orientación hacia donde mira la ladera: atan2(-dzdx, dzdy) en grados, 0° = Norte, sentido horario.
+                        // Si se ve el mapa 'al revés' (norte con colores de sur) este es el sitio donde revisar el signo.
                         let aspectDeg = Math.atan2(-dzdx, dzdy) * radToDeg;
                         if (aspectDeg < 0) aspectDeg += 360;
 
@@ -167,6 +227,7 @@ const AspectLayerManager = {
                 }
 
                 outCtx.putImageData(outImg, 0, 0);
+                // Se codifica el resultado como PNG y se guarda en la caché (se borra la entrada más antigua al llenarse).
                 const outBlob = await new Promise(resolve => outCanvas.toBlob(resolve, "image/png"));
                 const arrayBuffer = await outBlob.arrayBuffer();
 
@@ -177,6 +238,7 @@ const AspectLayerManager = {
                 this.tileCache.set(cacheKey, arrayBuffer.slice(0));
 
                 return { data: arrayBuffer };
+            // Si la petición fue cancelada por MapLibre se relanza el error; en cualquier otro fallo, tesela transparente.
             } catch (err) {
                 if (err?.name === "AbortError") throw err;
                 return { data: await this.createTransparentTileBuffer() };
@@ -184,6 +246,7 @@ const AspectLayerManager = {
         });
     },
 
+    // Crea un PNG transparente de 1x1 píxel: se usa cuando no hay datos o hay un error.
     async createTransparentTileBuffer() {
         const c = document.createElement("canvas");
         c.width = 1;
@@ -193,6 +256,10 @@ const AspectLayerManager = {
     },
 
     // Paleta cartográfica por orientación (Umbría fría en azul/cian, Solana cálida en rojo/naranja/amarillo)
+    // Devuelve [R, G, B, alfa] según la orientación en grados (0-360).
+    //   Modo 'solar': Solana (SE-S-SO) rojo, Umbría (NO-N-NE) azul y Este/Oeste amarillo.
+    //   Modo 'compass': 8 sectores de 45° con un color cada uno.
+    // Si se cambian los colores aquí, hay que cambiarlos también en buildLegendHTML (la leyenda).
     getColorForAspect(deg, mode) {
         if (mode === "solar") {
             // Solana (SE - S - SO: 112.5° a 247.5°) vs Umbría (NO - N - NE: 292.5° a 67.5°) vs Media ladera (E / O)
@@ -215,12 +282,15 @@ const AspectLayerManager = {
     // ==========================================
     // 2. INYECTAR TARJETA + ROSA DE ORIENTACIÓN EN PANEL MAPAS BASE
     // ==========================================
+    // Crea la tarjeta 'Orientación (Aspecto)' en el panel de mapas base: interruptor, leyenda y ajustes.
+    // No hace nada si el panel no existe o si la tarjeta ya se creó.
     injectUIControls() {
         const mapsDrawerBody = document.querySelector("#side-panel-maps .side-drawer-body");
         if (!mapsDrawerBody || document.getElementById("otromundo-aspect-card")) return;
 
         const card = document.createElement("div");
         card.id = "otromundo-aspect-card";
+        // Estilo de la tarjeta (el resto de estilos van en línea dentro del HTML de la tarjeta).
         card.style.cssText = `
             margin-top: 12px;
             padding: 12px 14px;
@@ -237,6 +307,9 @@ const AspectLayerManager = {
             transition: all 0.2s ease;
         `;
 
+        // HTML de la tarjeta: cabecera con interruptor, botón para desplegar y, debajo, el desplegable
+        // de ajustes (leyenda, modo de clasificación, pendiente mínima y opacidad).
+        // Si cambia un id del HTML hay que cambiarlo también en las referencias de más abajo.
         card.innerHTML = `
             <!-- Cabecera con interruptor principal -->
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
@@ -298,6 +371,8 @@ const AspectLayerManager = {
             </div>
         `;
 
+        // Posición de la tarjeta: detrás de la tarjeta de pendiente o, si no existe, detrás de la de curvas de nivel;
+        // si no hay ninguna, al final del panel.
         const slopeCard = document.getElementById("otromundo-slope-card");
         const contourCard = document.getElementById("otromundo-contour-card");
         const anchorCard = slopeCard || contourCard;
@@ -308,6 +383,7 @@ const AspectLayerManager = {
             mapsDrawerBody.appendChild(card);
         }
 
+        // Referencias a los elementos de la tarjeta recién creada.
         const checkbox = document.getElementById("toggle-aspect-layer");
         const toggleRow = document.getElementById("aspect-toggle-row");
         const settingsBtn = document.getElementById("btn-toggle-aspect-settings");
@@ -318,6 +394,7 @@ const AspectLayerManager = {
         const opacityVal = document.getElementById("aspect-opacity-val");
         const legendBar = document.getElementById("aspect-legend-bar");
 
+        // Control del desplegable de ajustes (se abre solo si la capa está activa).
         let isDrawerExpanded = this.isEnabled;
         if (settingsBtn) settingsBtn.style.transform = isDrawerExpanded ? "rotate(180deg)" : "rotate(0deg)";
 
@@ -332,6 +409,7 @@ const AspectLayerManager = {
             toggleSettingsDrawer();
         });
 
+        // Activa/desactiva la capa: sincroniza el interruptor, guarda el estado, añade o quita la capa y avisa con un mensaje.
         const handleActivationChange = (newState) => {
             this.isEnabled = newState;
             if (checkbox) checkbox.checked = this.isEnabled;
@@ -347,12 +425,14 @@ const AspectLayerManager = {
             }
         };
 
+        // Se puede activar pulsando la fila de título o el interruptor.
         toggleRow?.addEventListener("click", () => handleActivationChange(!this.isEnabled));
         checkbox?.addEventListener("change", (e) => {
             e.stopPropagation();
             handleActivationChange(e.target.checked);
         });
 
+        // Cambio de modo de clasificación: actualiza la leyenda y regenera la capa.
         modeSelect?.addEventListener("change", (e) => {
             this.settings.mode = e.target.value;
             this.saveSettings();
@@ -360,12 +440,15 @@ const AspectLayerManager = {
             if (this.isEnabled) this.applyAspectLayer();
         });
 
+        // Cambio de pendiente mínima. NOTA: las opciones del selector son 2, 5 y 12; si se guarda otro valor,
+        // ninguna quedará marcada.
         minSlopeSelect?.addEventListener("change", (e) => {
             this.settings.minSlope = parseFloat(e.target.value);
             this.saveSettings();
             if (this.isEnabled) this.applyAspectLayer();
         });
 
+        // Deslizador de opacidad: cambia la transparencia en vivo sin regenerar las teselas.
         opacitySlider?.addEventListener("input", (e) => {
             this.settings.opacity = parseFloat(e.target.value);
             if (opacityVal) opacityVal.innerText = `${Math.round(this.settings.opacity * 100)}%`;
@@ -374,6 +457,7 @@ const AspectLayerManager = {
         });
     },
 
+    // Devuelve el HTML de la leyenda de colores según el modo actual. Debe coincidir con getColorForAspect.
     buildLegendHTML() {
         if (this.settings.mode === "solar") {
             const items = [
@@ -419,6 +503,9 @@ const AspectLayerManager = {
     // ==========================================
     // 3. GESTIÓN DE LA CAPA RÁSTER EN MAPLIBRE GL JS
     // ==========================================
+    // Espera (comprobando cada 150 ms) a que exista window.map y entonces: registra el protocolo, aplica la capa
+    // si ya estaba activada y la vuelve a aplicar cada vez que cambia el estilo del mapa base (style.load),
+    // porque MapLibre borra las capas añadidas al cambiar de estilo.
     setupMapListeners() {
         const waitForMap = setInterval(() => {
             const mapObj = window.map;
@@ -441,6 +528,9 @@ const AspectLayerManager = {
         }, 150);
     },
 
+    // Busca la primera capa 'importante' del mapa (curvas de nivel, track importado, rutas y línea de cursor)
+    // y devuelve su id. La capa de orientación se inserta justo antes, para quedar DEBAJO de todas ellas.
+    // Si añades nuevas capas que deban quedar encima, agrégalas aquí.
     getBeforeLayerId(mapObj) {
         const layers = mapObj.getStyle()?.layers || [];
         for (const layer of layers) {
@@ -459,6 +549,8 @@ const AspectLayerManager = {
         return undefined;
     },
 
+    // Crea la fuente ráster (usa el protocolo propio; maxzoom 14 = zoom máximo de las teselas DEM) y la capa
+    // con la opacidad guardada. Antes elimina la capa anterior para regenerarla con los ajustes actuales.
     applyAspectLayer() {
         const mapObj = window.map;
         if (!mapObj) return;
@@ -490,12 +582,14 @@ const AspectLayerManager = {
         );
     },
 
+    // Cambia solo la opacidad de la capa ya creada.
     updateLayerOpacity() {
         const mapObj = window.map;
         if (!mapObj || !mapObj.getLayer(this.layerId)) return;
         mapObj.setPaintProperty(this.layerId, "raster-opacity", this.settings.opacity);
     },
 
+    // Quita la capa y la fuente del mapa (silencioso si no existen).
     removeAspectLayer() {
         const mapObj = window.map;
         if (!mapObj) return;
@@ -506,7 +600,9 @@ const AspectLayerManager = {
     }
 };
 
+// Se expone globalmente para poder usarse desde otros archivos.
 window.AspectLayerManager = AspectLayerManager;
+// Arranque: inicializa al cargar el DOM, o inmediatamente si ya estaba cargado.
 if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => AspectLayerManager.init());
 } else {

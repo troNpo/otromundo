@@ -1,19 +1,71 @@
 // ==========================================
 // MÓDULO DEDICADO: ACCIONES RÁPIDAS DE RUTA
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este módulo añade la pestaña "Acciones" dentro del panel lateral de gestión de
+// ruta ('#side-panel-points-list') y proporciona 4 operaciones rápidas sobre la ruta:
+//   1. Viaje de ida y vuelta (makeRoundTrip):
+//        - Modo "same-path": duplica los puntos anteriores en orden inverso para volver por el mismo camino.
+//        - Modo "end-to-start": añade el punto inicial al final para cerrar el bucle directamente.
+//   2. Invertir sentido de la ruta (reverseRoute): invierte puntos, tramos y coordenadas y recalcula.
+//   3. Ocultar puntos intermedios (toggleIntermediatePoints): oculta visualmente en el mapa los
+//      marcadores intermedios (índices 1 .. N-2) dejando visibles solo inicio y final.
+//   4. Eliminar puntos intermedios (removeIntermediateKeepGeometry): reduce 'planner.points' a
+//      [inicio, fin] conservando intactas la geometría ya calculada, estadísticas e indicaciones
+//      de voz/giro sin volver a consultar BRouter.
+//
+// Flujo de funcionamiento:
+//   1. Instanciado desde 'app-planner.js' pasando la referencia al planificador ('new RouteActionsManager(this)')
+//      y arrancado con 'init()'.
+//   2. injectTabButton() añade '#tab-btn-actions' junto a '#tab-btn-points' y '#tab-btn-segments'.
+//   3. patchPlannerMethods() envuelve 'planner.renderMarkers' (para reaplicar la ocultación de
+//      marcadores intermedios tras cada redibujado) y 'planner.renderActiveDrawerTab' (para
+//      delegar el renderizado cuando 'planner.activeTab === "actions"').
+//
+// Dependencias externas:
+//   - planner (instancia de RoutePlanner en app-planner.js):
+//       * Propiedades: points, segments, markers, routesList, currentRouteIndex, currentRouteData,
+//         profile, isGraphOpen, activeTab.
+//       * Métodos: syncSegmentsArray, refreshAutoPointNames, renderMarkers, renderActiveDrawerTab,
+//         showToast, calcularRutaBRouter, haversine, formatBRouterTime, updateStats,
+//         paintAllRoutes, updateSegmentLabels, renderMinMaxMarkers, renderElevationGraph,
+//         updateDynamicCursorLine.
+//   - HTML (index.html): '#tab-btn-points', '#tab-btn-segments', '#planner-points-items-container',
+//     '#planner-points-count'.
+//
+// Puntos críticos / detalles técnicos:
+//   - Interacción con 'poi-manager.js': tanto este módulo como 'PoiManager' inyectan botones
+//     en la barra de pestañas de '#side-panel-points-list' y envuelven 'renderActiveDrawerTab';
+//     al hacer clic en Puntos o Segmentos se resetean los estilos de los botones propios.
+//   - Preservación de indicaciones (removeIntermediateKeepGeometry): copia arrays de pistas
+//     ('voiceHints', 'voice_hints', 'turnHints', 'instructions') antes de colapsar los tramos
+//     a un único 'Tramo 1' para no perder la guía giro a giro ni el perfil altimétrico.
+// ------------------------------------------------------------------
+
 class RouteActionsManager {
+    // ------------------------------------------------------------------
+    // SECCIÓN A: Constructor, inicialización y parches sobre RoutePlanner
+    //   planner ................ referencia a la instancia principal de RoutePlanner.
+    //   hideIntermediatePoints . estado del filtro visual de marcadores intermedios (true/false).
+    //   roundTripMode .......... modo activo para ida y vuelta: "same-path" | "end-to-start".
+    // ------------------------------------------------------------------
     constructor(planner) {
         this.planner = planner;
         this.hideIntermediatePoints = false;
         this.roundTripMode = "same-path"; // "same-path" | "end-to-start"
     }
 
+    // init(): punto de entrada llamado desde RoutePlanner. Inyecta la pestaña y enlaza métodos.
     init() {
         if (!this.planner) return;
         this.injectTabButton();
         this.patchPlannerMethods();
     }
 
+    // Añade el botón '#tab-btn-actions' en la barra superior del cajón de Puntos/Segmentos
+    // y sincroniza el resaltado activo (fondo cian #00e5ff) entre las pestañas.
     injectTabButton() {
         const pointsTab = document.getElementById("tab-btn-points");
         const segmentsTab = document.getElementById("tab-btn-segments");
@@ -59,6 +111,9 @@ class RouteActionsManager {
         });
     }
 
+    // Envuelve renderMarkers() y renderActiveDrawerTab() de RoutePlanner para:
+    //   1. Mantener ocultos los marcadores intermedios cada vez que el mapa redibuja pines.
+    //   2. Dibujar el contenido de "Acciones" cuando la pestaña activa sea "actions".
     patchPlannerMethods() {
         const p = this.planner;
 
@@ -78,6 +133,11 @@ class RouteActionsManager {
         };
     }
 
+    // ------------------------------------------------------------------
+    // SECCIÓN B: Operaciones de transformación y visibilidad de ruta
+    // ------------------------------------------------------------------
+    // Recorre planner.markers y oculta (display: none) los marcadores con índice > 0 y < length - 1
+    // cuando 'hideIntermediatePoints' está activado. No altera el array planner.points.
     applyIntermediateVisibility() {
         const markers = this.planner.markers || [];
         markers.forEach((marker, idx) => {
@@ -88,6 +148,7 @@ class RouteActionsManager {
         });
     }
 
+    // Alterna entre mostrar todos los marcadores o solo inicio y final, refrescando mapa y tarjeta.
     toggleIntermediatePoints() {
         this.hideIntermediatePoints = !this.hideIntermediatePoints;
         this.applyIntermediateVisibility();
@@ -101,6 +162,10 @@ class RouteActionsManager {
         }
     }
 
+    // Convierte la ruta actual en ida y vuelta según 'this.roundTripMode':
+    //   - "end-to-start": añade al final una copia del primer punto (cierre directo).
+    //   - "same-path": añade en orden inverso todos los puntos previos al destino (0 .. N-2).
+    // Después sincroniza tramos, nombres automáticos, marcadores y lanza el cálculo en BRouter.
     makeRoundTrip() {
         const p = this.planner;
         if (!p.points || p.points.length < 2) {
@@ -137,6 +202,8 @@ class RouteActionsManager {
         p.calcularRutaBRouter();
     }
 
+    // Invierte el orden de 'planner.points' y de 'planner.segments' (renombrando como Tramo 1..N
+    // e invirtiendo sus coordenadas), actualiza nombres/marcadores y recalcula en BRouter.
     reverseRoute() {
         const p = this.planner;
         if (!p.points || p.points.length < 2) {
@@ -162,7 +229,11 @@ class RouteActionsManager {
         p.calcularRutaBRouter();
     }
 
-       removeIntermediateKeepGeometry() {
+    // Elimina todos los puntos de paso dejando únicamente [origen, destino], pero conserva:
+    //   - La polilínea completa ya calculada ('existingCoords') en un único tramo ('Tramo 1').
+    //   - Las indicaciones de voz/giro ('voiceHints', 'voice_hints', 'turnHints', 'instructions').
+    //   - Distancia, tiempo estimado, desnivel acumulado, etiquetas y perfil altimétrico sin llamar a BRouter.
+    removeIntermediateKeepGeometry() {
         const p = this.planner;
         if (!p.points || p.points.length <= 2) {
             p.showToast("No hay puntos intermedios que eliminar");
@@ -173,6 +244,7 @@ class RouteActionsManager {
             ? p.routesList[p.currentRouteIndex || 0]
             : null;
 
+        // Rescata cualquier array de indicaciones de giro/voz presente en la ruta o sus tramos
         const hintKeys = ["voiceHints", "voice_hints", "turnHints", "instructions"];
         const preservedHints = {};
 
@@ -207,6 +279,7 @@ class RouteActionsManager {
             ...preservedHints
         }];
 
+        // Recalcula métricas locales (Haversine y desniveles de cota Z) y repinta la ruta consolidada
         if (existingCoords.length >= 2) {
             let totalDistM = 0;
             let totalAscent = 0;
@@ -258,7 +331,14 @@ class RouteActionsManager {
         p.showToast("Puntos intermedios eliminados sin alterar el trazado");
     }
 
-
+    // ------------------------------------------------------------------
+    // SECCIÓN C: Renderizado de la pestaña "Acciones" en el panel lateral
+    // ------------------------------------------------------------------
+    // Dibuja en '#planner-points-items-container' las 4 tarjetas interactivas:
+    //   1. Selector de modo + ejecución de "Viaje de ida y vuelta".
+    //   2. Botón "Invertir sentido de la ruta".
+    //   3. Interruptor "Ocultar puntos intermedios" (con insignia ON/→).
+    //   4. Botón destructivo "Eliminar puntos intermedios" (con estilo de alerta roja).
     renderActionsDrawer() {
         const container = document.getElementById("planner-points-items-container");
         const countLabel = document.getElementById("planner-points-count");
@@ -335,6 +415,7 @@ class RouteActionsManager {
 
         container.appendChild(rtCard);
 
+        // Factoría auxiliar para las 3 tarjetas de acción simples (título, subtítulo e insignia lateral)
         const createActionButton = ({ title, subtitle, active = false, danger = false, onClick }) => {
             const btn = document.createElement("button");
             btn.type = "button";
@@ -399,4 +480,5 @@ class RouteActionsManager {
     }
 }
 
+// Se expone globalmente para que app-planner.js lo instancie e inicialice.
 window.RouteActionsManager = RouteActionsManager;

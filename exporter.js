@@ -1,8 +1,9 @@
 // ==========================================
-// EXPORTER.JS - Gestor Avanzado de Exportación (KML jerárquico con estilos dasharray, GPX mixto y orux-track://)
+// EXPORTER.JS - Gestor Avanzado de Exportación (KMZ/KML jerárquico, GPX mixto y Web Share)
 // ==========================================
 
 const RouteExporter = {
+    // ==== 1. INTERFAZ Y COMPARTIR ====
     init() {
         this.injectOruxOpenButton();
         this.setupEvents();
@@ -164,30 +165,54 @@ const RouteExporter = {
         return { planner: planner || {}, format, filename };
     },
 
+    // Carga JSZip dinámicamente si no está ya incluido en index.html
+    async ensureJSZip() {
+        if (window.JSZip) return window.JSZip;
+        return new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
+            script.onload = () => resolve(window.JSZip);
+            script.onerror = () => reject(new Error("No se pudo cargar JSZip para crear el KMZ"));
+            document.head.appendChild(script);
+        });
+    },
+
     async executeExport(openInOrux = false) {
         const params = this.getExportParams();
         if (!params) return;
 
         const { planner, format, filename } = params;
+        let payload;
+        let mimeType;
 
-        const content = format === 'kml'
-            ? this.buildKmlHierarchical(filename, planner)
-            : this.buildGpx(filename, planner);
-        const mimeType = format === 'kml'
-            ? 'application/vnd.google-earth.kml+xml'
-            : 'application/gpx+xml';
+        try {
+            if (format === 'kmz') {
+                payload = await this.buildKmzBlob(filename, planner);
+                mimeType = 'application/vnd.google-earth.kmz';
+            } else if (format === 'kml') {
+                payload = this.buildKmlHierarchical(filename, planner, false);
+                mimeType = 'application/vnd.google-earth.kml+xml';
+            } else {
+                payload = this.buildGpx(filename, planner);
+                mimeType = 'application/gpx+xml';
+            }
+        } catch (err) {
+            console.error("Error generando archivo:", err);
+            this.showExportNotice("⚠️ Error al generar el archivo", true);
+            return;
+        }
 
         if (!openInOrux) {
-            this.triggerBlobDownload(content, filename, mimeType);
+            this.triggerBlobDownload(payload, filename, mimeType);
             document.getElementById("side-panel-planner-options")?.classList.remove("active");
             this.showExportNotice(`Archivo ${filename} descargado`);
             return;
         }
 
-        await this.shareTrackFile(content, filename, mimeType);
+        await this.shareTrackFile(payload, filename, mimeType);
     },
 
-    async shareTrackFile(content, filename, mimeType) {
+    async shareTrackFile(contentOrBlob, filename, mimeType) {
         const btnShare = document.getElementById("opt-btn-open-orux");
         const originalHTML = btnShare ? btnShare.innerHTML : "";
 
@@ -197,7 +222,7 @@ const RouteExporter = {
         }
 
         try {
-            const fileObj = new File([content], filename, { type: mimeType });
+            const fileObj = new File([contentOrBlob], filename, { type: mimeType });
             if (this.canShareFiles(fileObj)) {
                 document.getElementById("side-panel-planner-options")?.classList.remove("active");
                 await navigator.share({
@@ -220,62 +245,59 @@ const RouteExporter = {
 
         this.showExportNotice(`Descargando ${filename}...`);
         document.getElementById("side-panel-planner-options")?.classList.remove("active");
-        this.triggerBlobDownload(content, filename, mimeType);
+        this.triggerBlobDownload(contentOrBlob, filename, mimeType);
     },
 
-    includeTurnIndicators() {
-        const toggle = document.getElementById("toggle-export-turn-indicators");
-        return toggle ? Boolean(toggle.checked) : true;
-    },
+    // ==== 2. INDICACIONES DE GIRO ====
+   includeTurnIndicators() {
+    const toggle = document.getElementById("toggle-export-turn-indicators");
+    return toggle ? toggle.checked : true;
+},
 
-    // Códigos de comando de BRouter (VoiceHint.java), tal y como salen en
-    // properties.voicehints[i] = [indexInTrack, command, exitNumber, distanceToNext, angle]
-    //   1 C (recto)   2 TL (izq)      3 TSLL (izq suave)  4 TSHL (izq cerrada)
-    //   5 TR (der)    6 TSLR (der suave) 7 TSHR (der cerrada)
-    //   8 KL (mantener izq)  9 KR (mantener der)
-    //  10 TLU (cambio sentido izq)  11 TRU (cambio sentido der)
-    //  12 OFFR (fuera de ruta)  13 RNDB (rotonda)  14 RNLB (rotonda, tráfico por izq)
-    //  15 TU (180°)  16 BL (beeline)
-    getTurnCommandInfo(cmdCode, exitNumber) {
+
+    getTurnCommandInfo(cmdCode, exitNumber, turnAngle) {
         const code = parseInt(cmdCode, 10);
         const exit = Math.abs(parseInt(exitNumber, 10)) || 0;
 
-        // iconId: códigos de icono de OruxMaps; iconKey: SVG de turn-icons
         const map = {
-            1:  { text: "Continuar recto",              sym: "Straight",     iconId: 1009, iconKey: "continue" },
-            2:  { text: "Giro a la izquierda",          sym: "Left",         iconId: 1010, iconKey: "turn_left" },
-            3:  { text: "Giro suave a la izquierda",    sym: "Slight Left",  iconId: 1011, iconKey: "turn_slight_left" },
-            4:  { text: "Giro cerrado a la izquierda",  sym: "Sharp Left",   iconId: 1012, iconKey: "turn_sharp_left" },
-            5:  { text: "Giro a la derecha",            sym: "Right",        iconId: 1000, iconKey: "turn_right" },
-            6:  { text: "Giro suave a la derecha",      sym: "Slight Right", iconId: 1001, iconKey: "turn_slight_right" },
-            7:  { text: "Giro cerrado a la derecha",    sym: "Sharp Right",  iconId: 1002, iconKey: "turn_sharp_right" },
-            8:  { text: "Mantenerse a la izquierda",    sym: "Slight Left",  iconId: 1011, iconKey: "fork_slight_left" },
-            9:  { text: "Mantenerse a la derecha",      sym: "Slight Right", iconId: 1001, iconKey: "fork_slight_right" },
-            10: { text: "Media vuelta a la izquierda",  sym: "U-turn",       iconId: 1015, iconKey: "uturn" },
-            11: { text: "Media vuelta a la derecha",    sym: "U-turn",       iconId: 1014, iconKey: "uturn" },
-            15: { text: "Media vuelta",                 sym: "U-turn",       iconId: 1016, iconKey: "uturn" }
+            1:  { text: "Continuar recto",              sym: "Straight",     iconId: 1002, iconKey: "continue" },
+            2:  { text: "Giro a la izquierda",          sym: "Left",         iconId: 1000, iconKey: "turn_left" },
+            3:  { text: "Giro suave a la izquierda",    sym: "Slight Left",  iconId: 1017, iconKey: "turn_slight_left" },
+            4:  { text: "Giro cerrado a la izquierda",  sym: "Sharp Left",   iconId: 1019, iconKey: "turn_sharp_left" },
+            5:  { text: "Giro a la derecha",            sym: "Right",        iconId: 1001, iconKey: "turn_right" },
+            6:  { text: "Giro suave a la derecha",      sym: "Slight Right", iconId: 1016, iconKey: "turn_slight_right" },
+            7:  { text: "Giro cerrado a la derecha",    sym: "Sharp Right",  iconId: 1018, iconKey: "turn_sharp_right" },
+            8:  { text: "Mantenerse a la izquierda",    sym: "Slight Left",  iconId: 1015, iconKey: "fork_slight_left" },
+            9:  { text: "Mantenerse a la derecha",      sym: "Slight Right", iconId: 1014, iconKey: "fork_slight_right" },
+            10: { text: "Media vuelta a la izquierda",  sym: "U-turn",       iconId: 1003, iconKey: "uturn" },
+            11: { text: "Media vuelta a la derecha",    sym: "U-turn",       iconId: 1003, iconKey: "uturn" },
+            15: { text: "Media vuelta",                 sym: "U-turn",       iconId: 1003, iconKey: "uturn" }
         };
 
+        // Corrección: asignar siempre el icono de rotonda según el número de salida (n)
         if (code === 13 || code === 14) {
             const n = exit > 0 ? exit : 1;
-            // Orux: 1026 + nº de salida (rotonda en sentido antihorario / tráfico por derecha).
-            // Para RNLB (tráfico por izquierda) se invierte el sentido.
-            const iconId = code === 13 ? 1026 + n : 1026 - n;
+            const iconId = n <= 5 ? 1008 + n : 1020;
+
+            let iconKey = "roundabout_straight";
+            if (n === 1) iconKey = "roundabout_right";
+            else if (n === 2) iconKey = "roundabout_straight";
+            else if (n === 3) iconKey = "roundabout_left";
+            else iconKey = "roundabout_sharp_left";
+
             return {
                 text: exit > 0 ? `Rotonda: ${n}.ª salida` : "Rotonda",
                 sym: "Roundabout",
                 iconId,
-                iconKey: `roundabout_slight_right${Math.min(n, 5)}`
+                iconKey
             };
         }
 
-        return map[code] || { text: "Indicacion de giro", sym: "Waypoint", iconId: 1009, iconKey: "continue" };
+        return map[code] || { text: "Indicacion de giro", sym: "Waypoint", iconId: 1002, iconKey: "continue" };
     },
 
-    getTurnIconUrl(cmdOrKey) {
-        const baseUrl = "https://tronpo.github.io/otromundo/turn-icons";
+    getTurnIconFilename(cmdOrKey) {
         const key = String(cmdOrKey ?? "").trim().toLowerCase();
-
         const map = {
             "arrive": "arrive.svg",
             "close": "close.svg",
@@ -286,11 +308,13 @@ const RouteExporter = {
             "fork_straight": "fork_straight.svg",
             "off_ramp_left": "off_ramp_left.svg",
             "off_ramp_right": "off_ramp_right.svg",
-            "roundabout_slight_right1": "roundabout_slight_right1.svg",
-            "roundabout_slight_right2": "roundabout_slight_right2.svg",
-            "roundabout_slight_right3": "roundabout_slight_right3.svg",
-            "roundabout_slight_right4": "roundabout_slight_right4.svg",
-            "roundabout_slight_right5": "roundabout_slight_right5.svg",
+            "roundabout_left": "roundabout_left.svg",
+            "roundabout_right": "roundabout_right.svg",
+            "roundabout_sharp_left": "roundabout_sharp_left.svg",
+            "roundabout_sharp_right": "roundabout_sharp_right.svg",
+            "roundabout_slight_left": "roundabout_slight_left.svg",
+            "roundabout_slight_right": "roundabout_slight_right.svg",
+            "roundabout_straight": "roundabout_straight.svg",
             "start": "start.svg",
             "straight_left": "straight_left.svg",
             "straight_right": "straight_right.svg",
@@ -302,8 +326,15 @@ const RouteExporter = {
             "turn_slight_right": "turn_slight_right.svg",
             "uturn": "uturn.svg"
         };
+        return map[key] || "continue.svg";
+    },
 
-        return `${baseUrl}/${map[key] || "continue.svg"}`;
+    getTurnIconUrl(cmdOrKey, isKmz = false) {
+        const file = this.getTurnIconFilename(cmdOrKey);
+        if (isKmz) {
+            return `files/${file}`;
+        }
+        return `https://tronpo.github.io/otromundo/turn-icons/${file}`;
     },
 
     getHintsFromSource(src) {
@@ -316,16 +347,10 @@ const RouteExporter = {
         const parsedLocal = parseInt(localIdx, 10);
         if (Number.isNaN(parsedLocal) || parsedLocal < 0) return 0;
 
-        if (segIdx === 0) {
-            return parsedLocal;
-        }
+        if (segIdx === 0) return parsedLocal;
 
-        // En segmentos posteriores (segIdx > 0), el punto 0 coincide con el último punto ya agregado
-        // del tramo anterior (índice combinedLengthSoFar - 1).
         const junctionIdx = Math.max(0, combinedLengthSoFar - 1);
-        if (parsedLocal === 0) {
-            return junctionIdx;
-        }
+        if (parsedLocal === 0) return junctionIdx;
 
         const clampedLocal = Math.min(parsedLocal, Math.max(0, segCoordsLength - 1));
         return junctionIdx + clampedLocal;
@@ -381,16 +406,11 @@ const RouteExporter = {
                 const cmd = parseInt(h[1], 10);
                 if (Number.isNaN(cmd)) return null;
 
-                // OFFR (12) y BL (16) no son indicaciones de giro reales
                 if (cmd === 12 || cmd === 16) return null;
 
-                // Formato BRouter: [index, command, exitNumber, distanceToNext, angle]
                 const exitNumber = parseInt(h[2], 10);
-                const info = this.getTurnCommandInfo(cmd, exitNumber);
-                const distToNext = h[3] !== undefined && !isNaN(parseFloat(h[3])) ? Math.round(parseFloat(h[3])) : null;
-                const desc = distToNext !== null && distToNext > 0
-                    ? `${info.text} · siguiente indicación en ${distToNext} m`
-                    : info.text;
+                const turnAngle = h[4] !== undefined ? parseFloat(h[4]) : NaN;
+                const info = this.getTurnCommandInfo(cmd, exitNumber, turnAngle);
 
                 return {
                     coordIdx,
@@ -399,13 +419,35 @@ const RouteExporter = {
                     ele: pt[2],
                     cmd,
                     name: info.text,
-                    desc,
+                    desc: info.text,
                     sym: info.sym,
                     iconId: info.iconId,
                     iconKey: info.iconKey
                 };
             })
-            .filter(Boolean);
+            .filter(Boolean)
+            .sort((a, b) => a.coordIdx - b.coordIdx)
+            .map((turn, i, arr) => {
+                const next = arr[i + 1];
+                const endIdx = next ? next.coordIdx : coords.length - 1;
+                let d = 0;
+                for (let k = turn.coordIdx; k < endIdx; k++) {
+                    d += this.haversineMeters(coords[k][1], coords[k][0], coords[k + 1][1], coords[k + 1][0]);
+                }
+                d = Math.round(d);
+                if (d > 0) turn.desc = `${turn.name} · ${d} m`;
+                return turn;
+            });
+    },
+
+    haversineMeters(lat1, lon1, lat2, lon2) {
+        const R = 6371000;
+        const toRad = (x) => x * Math.PI / 180;
+        const dLat = toRad(lat2 - lat1);
+        const dLon = toRad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.asin(Math.sqrt(a));
     },
 
     hexToKmlColor(hex) {
@@ -416,13 +458,14 @@ const RouteExporter = {
         return `ff${b}${g}${r}`;
     },
 
-    buildKmlHierarchical(filename, planner) {
+    // ==== 3. GENERADORES DE ARCHIVO ====
+    buildKmlHierarchical(filename, planner, isKmz = false) {
+        const docTitle = filename.replace(/\.(kml|kmz)$/i, '');
         let kml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
         kml += `<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:om="http://www.oruxmaps.com/oruxmapsextensions/1/0" xmlns:gx="http://www.google.com/kml/ext/2.2">\n`;
         kml += `<Document>\n`;
-        kml += `  <name><![CDATA[${filename.replace('.kml', '')}]]></name>\n`;
+        kml += `  <name><![CDATA[${docTitle}]]></name>\n`;
 
-        // Definición de Estilos KML de los tramos de ruta
         if (planner.segments && planner.segments.length > 0) {
             planner.segments.forEach((seg, sIdx) => {
                 const isManual = seg.profile === "manual-straight";
@@ -438,7 +481,6 @@ const RouteExporter = {
             });
         }
 
-        // Extraer indicadores de giro una sola vez si el ajuste está activado
         const turnHints = this.includeTurnIndicators() ? this.extractRouteTurnHints(planner) : [];
         const definedTurnStyleCmds = new Set();
 
@@ -450,14 +492,13 @@ const RouteExporter = {
                 kml += `    <IconStyle>\n`;
                 kml += `      <scale>0.9</scale>\n`;
                 kml += `      <Icon>\n`;
-                kml += `        <href>${this.getTurnIconUrl(key)}</href>\n`;
+                kml += `        <href>${this.getTurnIconUrl(key, isKmz)}</href>\n`;
                 kml += `      </Icon>\n`;
                 kml += `    </IconStyle>\n`;
                 kml += `  </Style>\n`;
             });
         }
 
-        // Carpeta 1: Waypoints de Ruta
         if (planner.points && planner.points.length > 0) {
             kml += `  <Folder>\n`;
             kml += `    <name><![CDATA[Waypoints de Ruta]]></name>\n`;
@@ -473,7 +514,6 @@ const RouteExporter = {
             kml += `  </Folder>\n`;
         }
 
-        // Carpeta de Indicadores de Dirección (BRouter)
         if (turnHints.length > 0) {
             kml += `  <Folder>\n`;
             kml += `    <name><![CDATA[Indicadores de Dirección]]></name>\n`;
@@ -497,7 +537,6 @@ const RouteExporter = {
             kml += `  </Folder>\n`;
         }
 
-        // Carpeta 2: Traza desglosada por Segmentos
         if (planner.segments && planner.segments.length > 0 && planner.points && planner.points.length >= 2) {
             kml += `  <Folder>\n`;
             kml += `    <name><![CDATA[Traza de Ruta (Mixta)]]></name>\n`;
@@ -540,6 +579,58 @@ const RouteExporter = {
         kml += `</kml>`;
         return kml;
     },
+
+    // Construye el archivo KMZ (ZIP con doc.kml y los iconos SVG usados en files/)
+       // Construye el archivo KMZ (ZIP con doc.kml y los iconos SVG usados de giros y POIs en files/)
+    async buildKmzBlob(filename, planner) {
+        const JSZipLib = await this.ensureJSZip();
+        const zip = new JSZipLib();
+
+        const kmlContent = this.buildKmlHierarchical(filename, planner, true);
+        zip.file("doc.kml", kmlContent);
+
+        const filesFolder = zip.folder("files");
+
+        // 1. Iconos SVG de indicaciones de giro
+        const turnHints = this.includeTurnIndicators() ? this.extractRouteTurnHints(planner) : [];
+        const uniqueTurnFiles = [...new Set(turnHints.map(t => this.getTurnIconFilename(t.iconKey)))];
+
+        await Promise.all(uniqueTurnFiles.map(async (iconFile) => {
+            try {
+                const resp = await fetch(`turn-icons/${iconFile}`);
+                if (resp.ok) {
+                    filesFolder.file(iconFile, await resp.text());
+                }
+            } catch (e) {
+                console.warn(`No se pudo empaquetar el icono de giro ${iconFile}:`, e);
+            }
+        }));
+
+        // 2. Iconos SVG de POIs (si PoiManager está cargado y tiene POIs)
+        const poiMgr = window.PoiManager || (typeof PoiManager !== "undefined" ? PoiManager : null);
+        if (poiMgr && Array.isArray(poiMgr.pois) && poiMgr.pois.length > 0) {
+            const uniquePoiPaths = [...new Set(poiMgr.pois.map(p => poiMgr.getPoiVisualMeta(p).icon))];
+
+            await Promise.all(uniquePoiPaths.map(async (relPath) => {
+                try {
+                    const resp = await fetch(relPath);
+                    if (resp.ok) {
+                        // Guarda como files/pois_otromundo/<categoria>/<archivo>.svg
+                        filesFolder.file(relPath, await resp.text());
+                    }
+                } catch (e) {
+                    console.warn(`No se pudo empaquetar el icono POI ${relPath}:`, e);
+                }
+            }));
+        }
+
+        return await zip.generateAsync({
+            type: "blob",
+            mimeType: "application/vnd.google-earth.kmz",
+            compression: "DEFLATE"
+        });
+    },
+
 
     buildGpx(filename, planner) {
         let gpx = `<?xml version="1.0" encoding="UTF-8"?>\n`;
@@ -606,8 +697,11 @@ const RouteExporter = {
         return gpx;
     },
 
-    triggerBlobDownload(content, filename, contentType) {
-        const blob = new Blob([content], { type: contentType });
+    // ==== 4. DESCARGA ====
+    triggerBlobDownload(contentOrBlob, filename, contentType) {
+        const blob = contentOrBlob instanceof Blob
+            ? contentOrBlob
+            : new Blob([contentOrBlob], { type: contentType });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;

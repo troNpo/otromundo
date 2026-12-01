@@ -1,12 +1,50 @@
 // ==========================================
 // ORUX_INTENT_HANDLER.JS - Integración con OruxMaps e Intents Externos (Soporte Terreno 3D)
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este archivo recibe coordenadas enviadas desde aplicaciones externas (como OruxMaps
+// mediante Intent o enlace web con parámetros '?lat=...&lon=...') y ofrece al usuario
+// qué hacer con esa ubicación.
+//
+// Flujo de funcionamiento:
+//   1. Al cargar el DOM (init), lee 'lat' y 'lon' de la URL actual (URLSearchParams).
+//   2. Limpia la barra de direcciones con history.replaceState() para que recargar
+//      la página no vuelva a disparar el modal ni a duplicar puntos.
+//   3. Espera a que 'window.map' esté disponible (polling cada 150 ms), salta a las
+//      coordenadas con zoom 15 (mapObj.jumpTo) y reproyecta marcadores cuando termina
+//      de cargar el relieve 3D ('idle').
+//   4. Muestra un modal flotante ('orux-action-modal') con tres opciones:
+//        - Iniciar Ruta Aquí: añade el punto inicial en RoutePlanner.
+//        - Generar Ruta Circular: abre el radar circular centrado en esas coordenadas.
+//        - Solo ver en el mapa: cierra el modal dejando la vista centrada en el punto.
+//
+// Dependencias externas:
+//   - window.map: instancia global de MapLibre GL (creada en app-planner.js).
+//   - window.RoutePlanner: planificador principal (usa addPoint, showToast, renderMarkers
+//     y circularManager: activePoint, syncModalSelectWithApp, modalElement).
+//   - Iconos: ./ui-icons/fi-rr-location-arrow.svg, fi-rr-square-plus.svg, fi-rr-rotate-right.svg.
+//
+// Puntos críticos / detalles técnicos:
+//   - Formato de URL esperado: ?lat=<decimal>&lon=<decimal> (en ese orden de nombres de parámetro).
+//   - Reproyección 3D (sync3DMarkersAfterAction): fuerza un jumpTo + renderMarkers tras 250 ms
+//     y en el siguiente 'idle' para evitar que los marcadores queden flotando o hundidos
+//     mientras MapLibre descarga las teselas DEM del relieve.
+// ------------------------------------------------------------------
 
 const OruxIntentHandler = {
+  // ------------------------------------------------------------------
+  // SECCIÓN A: Inicialización y lectura de parámetros URL
+  // ------------------------------------------------------------------
+  // init(): punto de entrada. Se ejecuta al cargarse el DOM y comprueba si hay coordenadas en la URL.
   init() {
     this.checkIncomingCoordinates();
   },
   
+  // Lee 'lat' y 'lon' de window.location.search. Si son números válidos:
+  //   1. Limpia los parámetros de la URL sin recargar la página.
+  //   2. Espera a que el mapa exista, centra la cámara (zoom 15, sin inclinación) y abre el modal.
   checkIncomingCoordinates() {
     const urlParams = new URLSearchParams(window.location.search);
     const latParam = urlParams.get('lat');
@@ -25,7 +63,7 @@ const OruxIntentHandler = {
       window.history.replaceState({ path: cleanURL }, '', cleanURL);
     }
     
-    // Esperar a que el mapa esté completamente listo
+    // Esperar a que el mapa esté completamente listo (polling cada 150 ms)
     const waitForMap = setInterval(() => {
       const mapObj = window.map || (window.RoutePlanner && window.RoutePlanner.map);
       if (mapObj && typeof mapObj.jumpTo === 'function') {
@@ -55,6 +93,11 @@ const OruxIntentHandler = {
     }, 150);
   },
 
+  // ------------------------------------------------------------------
+  // SECCIÓN B: Sincronización de relieve 3D y modal de acciones
+  // ------------------------------------------------------------------
+  // Reproyecta los marcadores del planificador sobre la superficie 3D tras ejecutar una acción
+  // (doble pasada: temporizador a 250 ms y evento 'idle' de MapLibre).
   sync3DMarkersAfterAction(mapObj, coords) {
     if (!mapObj) return;
     const reproject = () => {
@@ -72,6 +115,8 @@ const OruxIntentHandler = {
     mapObj.once('idle', reproject);
   },
   
+  // Construye e inserta en el <body> el modal con las coordenadas recibidas ([lon, lat])
+  // y conecta los botones de acción: iniciar ruta, generar bucle circular o cerrar.
   showOruxActionModal(coords) {
     // Eliminar modal previo si existiera
     document.getElementById('orux-action-modal')?.remove();
@@ -119,7 +164,7 @@ const OruxIntentHandler = {
     document.getElementById('btn-close-orux-modal').addEventListener('click', closeModal);
     document.getElementById('orux-btn-view-only').addEventListener('click', closeModal);
     
-    // Acción 1: Iniciar Ruta
+    // Acción 1: Iniciar Ruta (añade el punto inicial en RoutePlanner y reproyecta en 3D)
     document.getElementById('orux-btn-start-route').addEventListener('click', () => {
       closeModal();
       const planner = window.RoutePlanner;
@@ -130,7 +175,7 @@ const OruxIntentHandler = {
       }
     });
     
-    // Acción 2: Generar Ruta Circular
+    // Acción 2: Generar Ruta Circular (abre el radar circular preconfigurado con esta ubicación)
     document.getElementById('orux-btn-circular-route').addEventListener('click', () => {
       closeModal();
       const planner = window.RoutePlanner;
@@ -145,6 +190,7 @@ const OruxIntentHandler = {
   }
 };
 
+// Se expone globalmente y se inicializa cuando el DOM esté listo.
 window.OruxIntentHandler = OruxIntentHandler;
 document.addEventListener('DOMContentLoaded', () => {
   OruxIntentHandler.init();

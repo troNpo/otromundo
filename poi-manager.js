@@ -1,8 +1,56 @@
 // ==========================================
-// POI-MANAGER.JS - Módulo independiente de Puntos de Interés (POIs) con iconos pois_otromundo
+// POI-MANAGER.JS - Módulo independiente de Puntos de Interés (POIs) con iconos pois_otromundo y turn-icons
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este módulo permite crear, editar, mover, persistir y exportar Puntos de Interés (POIs)
+// personalizados sobre el mapa, con soporte opcional para integrarlos como puntos de paso
+// activos dentro del trazado calculado por RoutePlanner / BRouter.
+//
+// Flujo de funcionamiento:
+//   1. Al arrancar (init), recupera los POIs guardados y la preferencia de etiquetas desde
+//      localStorage.
+//   2. Inyecta el botón flotante '#planner-btn-add-poi' en la barra vertical de controles
+//      ('#planner-zoom-controls') y una tercera pestaña 'POIs' ('#tab-btn-pois') en el panel
+//      lateral de gestión de ruta ('#side-panel-points-list').
+//   3. Intercepta ('hookPlannerInputMethods') RoutePlanner.addPoint y el clic del mapa:
+//      cuando 'isPlacingMode' está activo, tocar el mapa o pulsar "Añadir POI" crea un POI
+//      sin alterar la ruta calculada y abre su modal de edición.
+//   4. En la pestaña 'POIs' ofrece una tarjeta unificada de creación rápida mediante:
+//      - Botón en el centro del mapa (diana).
+//      - Entrada directa de coordenadas decimales o URIs 'geo:' / enlaces de mapas.
+//      - Buscador Nominatim reutilizando 'window.OtroMundoGeocoder.search'.
+//   5. Renderiza cada POI como un maplibregl.Marker con su SVG original ('pois_otromundo/' o
+//      'turn-icons/') y etiqueta tipográfica cuya visibilidad depende de 'alwaysShowLabels' o
+//      de la proximidad al puntero/diana. Si está integrado en la ruta ('asRoutePoint'), muestra
+//      una insignia numérica de paso y oculta el círculo genérico de RoutePlanner.
+//   6. Intercepta ('hookExporter') RouteExporter.buildGpx y buildKmlHierarchical para inyectar
+//      los POIs como <wpt> en GPX y como carpeta <Folder> con estilos de icono en KML.
+//
+// Dependencias externas:
+//   - window.map / maplibregl: instancia global de MapLibre GL y librería MapLibre.
+//   - window.RoutePlanner: planificador principal (usa points, segments, markers, addPoint,
+//     syncSegmentsArray, refreshAutoPointNames, renderMarkers, renderActiveDrawerTab,
+//     calcularRutaBRouter, activeTab, showToast).
+//   - window.OtroMundoGeocoder: API compartida definida en geocoder.js para consultas Nominatim.
+//   - window.RouteExporter (o RouteExporter global): exportador de archivos GPX y KML.
+//   - HTML (index.html): '#planner-zoom-controls', '#planner-btn-add', '#side-panel-points-list',
+//     '#tab-btn-points', '#tab-btn-segments', '#planner-points-items-container'.
+//   - Iconos UI: 'ui-icons/fi-rr-map-marker-plus.svg', 'fi-rr-square-plus.svg',
+//     'fi-rr-route.svg', 'fi-rr-location-crosshairs.svg', 'fi-rr-pencil.svg', 'fi-rr-trash.svg'.
+//   - Carpetas de iconos: 'pois_otromundo/<categoria>/<archivo>.svg' (69 iconos) y
+//     'turn-icons/<archivo>.svg' (24 iconos).
+//
+// Almacenamiento local (localStorage):
+//   - otromundo_custom_pois ........ array JSON de objetos POI { id, name, category, customIcon,
+//                                    customColor, customLabel, description, asRoutePoint,
+//                                    coords: [lng, lat], createdAt }.
+//   - otromundo_pois_always_labels . 'true' / 'false' (mostrar siempre los nombres sobre los pines).
+// ------------------------------------------------------------------
 
 const PoiManager = {
+    // ESTADO INTERNO Y CLAVES DE PERSISTENCIA:
     pois: [],
     markers: [],
     markerEntries: [],
@@ -26,7 +74,7 @@ const PoiManager = {
         { id: "danger", label: "Precaución / Paso", icon: "pois_otromundo/barrier/gate.svg", color: "#ff3b30" }
     ],
 
-    // Traducciones al español para mostrar nombres claros y permitir búsquedas en español o inglés
+    // Traducciones al español para pois_otromundo/ y turn-icons/
     iconSpanishNames: {
         // tourism
         "alpinehut.svg": "Refugio Guardado",
@@ -105,10 +153,39 @@ const PoiManager = {
         "bicycle.svg": "Tienda de Bicis",
         "outdoor.svg": "Tienda de Montaña",
         "pet.svg": "Animales / Veterinaria",
-        "supermarket.svg": "Supermercado / Víveres"
+        "supermarket.svg": "Supermercado / Víveres",
+        // turn-icons (24 iconos de dirección y giros)
+        "start.svg": "Inicio / Salida",
+        "arrive.svg": "Llegada / Destino",
+        "continue.svg": "Continuar Recto",
+        "turn_left.svg": "Girar a la Izquierda",
+        "turn_right.svg": "Girar a la Derecha",
+        "turn_slight_left.svg": "Giro Suave Izquierda",
+        "turn_slight_right.svg": "Giro Suave Derecha",
+        "turn_sharp_left.svg": "Giro Cerrado Izquierda",
+        "turn_sharp_right.svg": "Giro Cerrado Derecha",
+        "uturn.svg": "Cambio de Sentido (U)",
+        "fork.svg": "Bifurcación",
+        "fork_slight_left.svg": "Bifurcación Izquierda",
+        "fork_slight_right.svg": "Bifurcación Derecha",
+        "fork_straight.svg": "Bifurcación Recto",
+        "straight_left.svg": "Recto / Izquierda",
+        "straight_right.svg": "Recto / Derecha",
+        "off_ramp_left.svg": "Desvío / Salida Izquierda",
+        "off_ramp_right.svg": "Desvío / Salida Derecha",
+               "off_ramp_left.svg": "Desvío / Salida Izquierda",
+        "off_ramp_right.svg": "Desvío / Salida Derecha",
+        "roundabout_sharp_right.svg": "Glorieta: Derecha Cerrada",
+        "roundabout_right.svg": "Glorieta: Salida Derecha",
+        "roundabout_slight_right.svg": "Glorieta: Salida Suave Der.",
+        "roundabout_straight.svg": "Glorieta: Seguir Recto",
+        "roundabout_slight_left.svg": "Glorieta: Salida Suave Izq.",
+        "roundabout_left.svg": "Glorieta: Salida Izquierda",
+        "roundabout_sharp_left.svg": "Glorieta: Cambio de Sentido",
+        "close.svg": "Paso Cerrado / Fin"
     },
 
-    // Catálogo exacto de los 69 iconos presentes en pois_otromundo/
+    // Catálogo de carpetas de pois_otromundo/ (69 iconos)
     folderCatalog: [
         {
             id: "natural",
@@ -160,6 +237,68 @@ const PoiManager = {
         }
     ],
 
+    // Catálogo de los 27 iconos direccionales en turn-icons/
+    turnIconsCatalog: [
+        {
+            id: "turn-basic",
+            label: "Giros y Sentido",
+            color: "#00e5ff",
+            icons: [
+                "continue.svg",
+                "turn_left.svg",
+                "turn_right.svg",
+                "turn_slight_left.svg",
+                "turn_slight_right.svg",
+                "turn_sharp_left.svg",
+                "turn_sharp_right.svg",
+                "uturn.svg"
+            ]
+        },
+        {
+            id: "turn-forks",
+            label: "Bifurcaciones y Desvíos",
+            color: "#ffab40",
+            icons: [
+                "fork.svg",
+                "fork_slight_left.svg",
+                "fork_slight_right.svg",
+                "fork_straight.svg",
+                "straight_left.svg",
+                "straight_right.svg",
+                "off_ramp_left.svg",
+                "off_ramp_right.svg"
+            ]
+        },
+               {
+            id: "turn-roundabouts",
+            label: "Glorietas / Rotondas",
+            color: "#ffea00",
+            icons: [
+                "roundabout_sharp_right.svg",
+                "roundabout_right.svg",
+                "roundabout_slight_right.svg",
+                "roundabout_straight.svg",
+                "roundabout_slight_left.svg",
+                "roundabout_left.svg",
+                "roundabout_sharp_left.svg"
+            ]
+        },
+
+        {
+            id: "turn-endpoints",
+            label: "Inicio, Meta y Cierres",
+            color: "#00e676",
+            icons: [
+                "start.svg",
+                "arrive.svg",
+                "close.svg"
+            ]
+        }
+    ],
+
+    // ------------------------------------------------------------------
+    // SECCIÓN A: Inicialización, almacenamiento y utilidades de iconos
+    // ------------------------------------------------------------------
     init() {
         this.loadFromStorage();
         this.injectFloatingButton();
@@ -168,6 +307,7 @@ const PoiManager = {
         this.hookPlannerInputMethods();
         this.setupMapListeners();
         this.hookRoutePointCreationBlock();
+        this.hookRouteSyncListeners();
         this.hookExporter();
     },
 
@@ -233,6 +373,7 @@ const PoiManager = {
         window.RoutePlanner?.showToast?.(`Moviendo "${poi.name}": arrastra el pin y suelta`);
     },
 
+    // Desactiva el modo de reposicionamiento y devuelve todos los pines a estado fijo
     stopMovingPoi() {
         if (!this.movingPoiId) return;
         this.movingPoiId = null;
@@ -244,6 +385,7 @@ const PoiManager = {
         return Boolean(this.movingPoiId && this.movingPoiId === poiId);
     },
 
+    // Sincroniza la propiedad draggable y el cursor CSS de todos los marcadores activos
     syncMarkersDraggableState() {
         this.markerEntries.forEach(entry => {
             const { poi, marker, wrapper } = entry;
@@ -262,6 +404,18 @@ const PoiManager = {
         return this.folderCatalog;
     },
 
+    isTurnIconPath(iconPath) {
+        return typeof iconPath === "string" && iconPath.startsWith("turn-icons/");
+    },
+
+    // Genera el HTML visual de un icono respetando su estética original
+    renderIconPreviewHTML(iconPath, sizePx = 26) {
+        const isTurnIcon = this.isTurnIconPath(iconPath);
+        const h = isTurnIcon ? sizePx : Math.round(sizePx * 1.19);
+        return `<img src="${iconPath}" width="${sizePx}" height="${h}" style="object-fit: contain; flex-shrink: 0; pointer-events: none;" loading="lazy" alt="">`;
+    },
+
+    // Recupera el listado de POIs y la preferencia de etiquetas visibles desde localStorage
     loadFromStorage() {
         try {
             if (window.localStorage) {
@@ -280,6 +434,7 @@ const PoiManager = {
         }
     },
 
+    // Persiste los POIs actuales y la preferencia de etiquetas en localStorage
     saveToStorage() {
         try {
             if (window.localStorage) {
@@ -293,6 +448,7 @@ const PoiManager = {
         return this.categories.find(c => c.id === catId) || this.categories[0];
     },
 
+    // Devuelve icono, color y etiqueta efectivos del POI (priorizando los personalizados frente al preset)
     getPoiVisualMeta(poi) {
         const cat = this.getCategoryMeta(poi.category);
         return {
@@ -302,6 +458,7 @@ const PoiManager = {
         };
     },
 
+    // Traduce el nombre del archivo SVG al español (o formatea el slug si no está en el diccionario)
     formatIconName(filename) {
         if (this.iconSpanishNames[filename]) {
             return this.iconSpanishNames[filename];
@@ -312,11 +469,149 @@ const PoiManager = {
             .replace(/\b\w/g, l => l.toUpperCase());
     },
 
+    // Convierte la ruta relativa del icono SVG en una URL pública absoluta para incrustar en KML
     resolvePublicIconUrl(iconRelPath) {
         const base = (window.location.hostname && window.location.hostname.includes("github.io"))
             ? `${window.location.origin}${window.location.pathname.replace(/\/[^/]*$/, "/")}`
             : this.publicBaseUrl;
         return new URL(iconRelPath, base).href;
+    },
+
+    // ------------------------------------------------------------------
+    // SECCIÓN B: Sincronización entre POIs y puntos de paso de RoutePlanner
+    // ------------------------------------------------------------------
+    // Calcula la distancia al cuadrado de un punto P al segmento AB para encontrar
+    // en qué tramo de la ruta encaja mejor un POI.
+    pointToSegmentDistSq(p, a, b) {
+        let x = a[0], y = a[1];
+        let dx = b[0] - x, dy = b[1] - y;
+        if (dx !== 0 || dy !== 0) {
+            const t = ((p[0] - x) * dx + (p[1] - y) * dy) / (dx * dx + dy * dy);
+            if (t > 1) {
+                x = b[0];
+                y = b[1];
+            } else if (t > 0) {
+                x += t * dx;
+                y += t * dy;
+            }
+        }
+        dx = p[0] - x;
+        dy = p[1] - y;
+        return dx * dx + dy * dy;
+    },
+
+    // Inserta, actualiza o elimina el punto vinculado a 'poi' dentro de RoutePlanner.points
+    // y dispara el recálculo de BRouter si la ruta tiene 2 o más puntos.
+    syncPoiWithRoute(poi, shouldInclude) {
+        const planner = window.RoutePlanner;
+        if (!planner || !Array.isArray(planner.points)) return;
+
+        poi.asRoutePoint = Boolean(shouldInclude);
+        const existingIdx = planner.points.findIndex(pt => pt.linkedPoiId === poi.id);
+
+        if (poi.asRoutePoint) {
+            const pointObj = {
+                coords: [Number(poi.coords[0]), Number(poi.coords[1])],
+                name: poi.name,
+                isCustomName: true,
+                linkedPoiId: poi.id
+            };
+
+            if (existingIdx >= 0) {
+                const prevEle = planner.points[existingIdx].coords?.[2];
+                if (prevEle !== undefined) pointObj.coords[2] = prevEle;
+                planner.points[existingIdx] = pointObj;
+            } else if (planner.points.length < 2) {
+                planner.points.push(pointObj);
+            } else {
+                let bestSegIdx = planner.points.length - 2;
+                let minDistSq = Infinity;
+                for (let i = 0; i < planner.points.length - 1; i++) {
+                    const dSq = this.pointToSegmentDistSq(
+                        poi.coords,
+                        planner.points[i].coords,
+                        planner.points[i + 1].coords
+                    );
+                    if (dSq < minDistSq) {
+                        minDistSq = dSq;
+                        bestSegIdx = i;
+                    }
+                }
+                planner.points.splice(bestSegIdx + 1, 0, pointObj);
+            }
+        } else if (existingIdx >= 0) {
+            planner.points.splice(existingIdx, 1);
+        } else {
+            return;
+        }
+
+        if (typeof planner.syncSegmentsArray === "function") planner.syncSegmentsArray();
+        if (typeof planner.refreshAutoPointNames === "function") planner.refreshAutoPointNames();
+        if (typeof planner.renderMarkers === "function") planner.renderMarkers();
+        if (typeof planner.renderActiveDrawerTab === "function") planner.renderActiveDrawerTab();
+        if (typeof planner.updateDynamicCursorLine === "function") planner.updateDynamicCursorLine();
+
+        if (planner.points.length >= 2 && typeof planner.calcularRutaBRouter === "function") {
+            planner.calcularRutaBRouter();
+        } else if (planner.points.length < 2 && typeof planner.clearRouteLayers === "function") {
+            planner.clearRouteLayers();
+        }
+    },
+
+    // Mantiene coherente el flag 'asRoutePoint' si el usuario borra la ruta completa,
+    // elimina puntos intermedios desde Acciones o arrastra un punto vinculado en el mapa,
+    // ocultando el marcador genérico de RoutePlanner para dejar visible el icono del POI.
+    hookRouteSyncListeners() {
+        const waitForPlanner = setInterval(() => {
+            const planner = window.RoutePlanner;
+            if (!planner || typeof planner.renderMarkers !== "function" || planner._poiRouteSyncHooked) return;
+            planner._poiRouteSyncHooked = true;
+            clearInterval(waitForPlanner);
+
+            const origRenderMarkers = planner.renderMarkers.bind(planner);
+            planner.renderMarkers = (...args) => {
+                const res = origRenderMarkers(...args);
+                const points = planner.points || [];
+                const linkedIds = new Set(
+                    points.map(pt => pt.linkedPoiId).filter(Boolean)
+                );
+
+                // Ocultar el círculo numerado genérico de RoutePlanner en los puntos vinculados a un POI
+                if (Array.isArray(planner.markers)) {
+                    points.forEach((pt, idx) => {
+                        if (pt.linkedPoiId && planner.markers[idx]) {
+                            const el = planner.markers[idx].getElement?.();
+                            if (el) el.style.display = "none";
+                        }
+                    });
+                }
+
+                let changed = false;
+                this.pois.forEach(poi => {
+                    if (poi.asRoutePoint && !linkedIds.has(poi.id)) {
+                        poi.asRoutePoint = false;
+                        changed = true;
+                    }
+                    if (poi.asRoutePoint && linkedIds.has(poi.id)) {
+                        const pt = points.find(p => p.linkedPoiId === poi.id);
+                        if (pt && Array.isArray(pt.coords)) {
+                            const moved = Math.hypot(pt.coords[0] - poi.coords[0], pt.coords[1] - poi.coords[1]) > 1e-6;
+                            if (moved) {
+                                poi.coords = [pt.coords[0], pt.coords[1]];
+                                changed = true;
+                            }
+                        }
+                    }
+                });
+
+                this.renderAllMarkers();
+                if (changed) {
+                    this.saveToStorage();
+                    this.refreshDrawerListIfActive();
+                }
+                return res;
+            };
+        }, 150);
     },
 
     // ==========================================
@@ -501,10 +796,8 @@ const PoiManager = {
                 this.scheduleLabelVisibilityUpdate();
             });
 
-            // Renderizar de inmediato al arrancar (un Marker DOM de MapLibre funciona sin esperar a style.load)
             this.renderAllMarkers();
 
-            // Y asegurar re-renderizado si el mapa termina de cargar o cambia de estilo
             mapObj.once("load", () => this.renderAllMarkers());
             mapObj.on("style.load", () => {
                 setTimeout(() => this.renderAllMarkers(), 200);
@@ -525,38 +818,40 @@ const PoiManager = {
         this.markers = [];
         this.markerEntries = [];
 
+        const plannerPoints = window.RoutePlanner?.points || [];
+
         this.pois.forEach(poi => {
             if (!Array.isArray(poi.coords) || poi.coords.length < 2) return;
             const visual = this.getPoiVisualMeta(poi);
+            const isTurnIcon = this.isTurnIconPath(visual.icon);
+            const routeIdx = poi.asRoutePoint
+                ? plannerPoints.findIndex(pt => pt.linkedPoiId === poi.id)
+                : -1;
 
-            // IMPORTANTE: No asignar "position: relative" al wrapper raíz del Marker,
-            // porque MapLibre GL necesita controlar su "position: absolute" para anclarlo al mapa.
             const wrapper = document.createElement("div");
             wrapper.className = "otromundo-poi-marker";
             wrapper.style.cssText = `
                 width: 32px;
-                height: 39px;
+                height: ${isTurnIcon ? "32px" : "39px"};
                 cursor: grab;
                 user-select: none;
             `;
 
-            // Contenedor interno relativo solo para posicionar la etiqueta encima del pin
             const innerBox = document.createElement("div");
             innerBox.style.cssText = `
                 position: relative;
                 width: 32px;
-                height: 39px;
+                height: ${isTurnIcon ? "32px" : "39px"};
                 display: flex;
                 align-items: center;
                 justify-content: center;
             `;
 
-            // Etiqueta tipográfica limpia sin cápsula (solo texto con halo oscuro)
             const labelEl = document.createElement("div");
             labelEl.innerText = poi.name;
             labelEl.style.cssText = `
                 position: absolute;
-                bottom: 41px;
+                bottom: ${isTurnIcon ? "35px" : "41px"};
                 left: 50%;
                 transform: translateX(-50%);
                 background: transparent;
@@ -572,17 +867,16 @@ const PoiManager = {
                 transition: opacity 0.16s ease;
             `;
 
-            // Icono pin SVG
             const pinImg = document.createElement("img");
             pinImg.src = visual.icon;
             pinImg.width = 32;
-            pinImg.height = 39;
+            pinImg.height = isTurnIcon ? 32 : 39;
             pinImg.alt = poi.name;
             pinImg.draggable = false;
             pinImg.style.cssText = `
                 display: block;
                 width: 32px;
-                height: 39px;
+                height: ${isTurnIcon ? "32px" : "39px"};
                 object-fit: contain;
                 filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.65));
                 pointer-events: auto;
@@ -590,6 +884,33 @@ const PoiManager = {
 
             innerBox.appendChild(labelEl);
             innerBox.appendChild(pinImg);
+
+            // Si está integrado en la ruta, muestra una pequeña insignia con el número de paso
+            if (routeIdx >= 0) {
+                const stepBadge = document.createElement("div");
+                stepBadge.innerText = String(routeIdx + 1);
+                stepBadge.style.cssText = `
+                    position: absolute;
+                    top: -5px;
+                    right: -6px;
+                    min-width: 16px;
+                    height: 16px;
+                    padding: 0 3px;
+                    border-radius: 999px;
+                    background: #121214;
+                    border: 1.5px solid #00e5ff;
+                    color: #00e5ff;
+                    font-size: 9.5px;
+                    font-weight: bold;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    box-shadow: 0 2px 4px rgba(0,0,0,0.75);
+                    pointer-events: none;
+                `;
+                innerBox.appendChild(stepBadge);
+            }
+
             wrapper.appendChild(innerBox);
 
             wrapper.addEventListener("mouseenter", () => {
@@ -609,7 +930,6 @@ const PoiManager = {
             wrapper.addEventListener("click", (e) => {
                 e.stopPropagation();
                 if (isDragging) return;
-                // Si el usuario tocó el POI que estaba moviendo, fijamos su posición al tocarlo
                 if (this.movingPoiId === poi.id) {
                     this.stopMovingPoi();
                     window.RoutePlanner?.showToast?.(`Posición de "${poi.name}" fijada`);
@@ -620,7 +940,7 @@ const PoiManager = {
 
             const marker = new maplibregl.Marker({
                 element: wrapper,
-                anchor: "bottom",
+                anchor: isTurnIcon ? "center" : "bottom",
                 draggable: this.isPoiDraggable(poi.id)
             })
                 .setLngLat([Number(poi.coords[0]), Number(poi.coords[1])])
@@ -640,6 +960,9 @@ const PoiManager = {
                 poi.coords = [lngLat.lng, lngLat.lat];
                 this.saveToStorage();
                 this.stopMovingPoi();
+                if (poi.asRoutePoint) {
+                    this.syncPoiWithRoute(poi, true);
+                }
                 this.refreshDrawerListIfActive();
                 this.scheduleLabelVisibilityUpdate();
                 window.RoutePlanner?.showToast?.(`"${poi.name}" movido`);
@@ -666,7 +989,6 @@ const PoiManager = {
         const mapObj = window.map;
         if (!mapObj || this.markerEntries.length === 0) return;
 
-        // Si el interruptor global de mostrar nombres está activo, mostramos todos
         if (this.alwaysShowLabels) {
             this.markerEntries.forEach(entry => {
                 if (!entry.labelEl) return;
@@ -675,7 +997,6 @@ const PoiManager = {
             return;
         }
 
-        // Por defecto: mostrar solo al pasar el ratón o el centro del mapa (diana) por encima
         const refLngLat = this.lastMouseLngLat || (typeof mapObj.getCenter === "function" ? mapObj.getCenter() : null);
         const isMouseActive = Boolean(this.lastMouseLngLat);
         const proximityThresholdPx = isMouseActive ? 28 : 36;
@@ -725,6 +1046,7 @@ const PoiManager = {
             customColor: customData.customColor || defaultCat.color,
             customLabel: customData.customLabel || defaultCat.label,
             description: customData.description || "",
+            asRoutePoint: Boolean(customData.asRoutePoint),
             coords: [coords[0], coords[1]],
             createdAt: Date.now()
         };
@@ -733,6 +1055,9 @@ const PoiManager = {
         this.saveToStorage();
         this.renderAllMarkers();
         this.refreshDrawerListIfActive();
+        if (poi.asRoutePoint) {
+            this.syncPoiWithRoute(poi, true);
+        }
         return poi;
     },
 
@@ -740,13 +1065,24 @@ const PoiManager = {
         const poi = this.pois.find(p => p.id === id);
         if (!poi) return;
 
+        const prevAsRoutePoint = Boolean(poi.asRoutePoint);
         Object.assign(poi, updates);
+        const nextAsRoutePoint = Boolean(poi.asRoutePoint);
+
         this.saveToStorage();
         this.renderAllMarkers();
         this.refreshDrawerListIfActive();
+
+        if (nextAsRoutePoint || prevAsRoutePoint !== nextAsRoutePoint) {
+            this.syncPoiWithRoute(poi, nextAsRoutePoint);
+        }
     },
 
     deletePoi(id) {
+        const target = this.pois.find(p => p.id === id);
+        if (target?.asRoutePoint) {
+            this.syncPoiWithRoute(target, false);
+        }
         this.pois = this.pois.filter(p => p.id !== id);
         if (this.hoveredPoiId === id) this.hoveredPoiId = null;
         if (this.movingPoiId === id) this.movingPoiId = null;
@@ -757,7 +1093,7 @@ const PoiManager = {
     },
 
     // ==========================================
-    // 4. MODAL DE EDICIÓN DE POI
+    // 4. MODAL DE EDICIÓN DE POI (CON PESTAÑAS LUGARES / GIROS E INTEGRACIÓN EN RUTA)
     // ==========================================
     openEditModal(poiId) {
         const poi = this.pois.find(p => p.id === poiId);
@@ -771,10 +1107,14 @@ const PoiManager = {
         let selectedIcon = currentVisual.icon;
         let selectedColor = currentVisual.color;
         let selectedLabel = currentVisual.label;
+        let asRoutePoint = Boolean(poi.asRoutePoint);
+        let activeCatalogTab = this.isTurnIconPath(selectedIcon) ? "turn" : "pois";
 
         const buildCatalogHTML = (filterQuery = "") => {
             const query = filterQuery.trim().toLowerCase();
-            const folders = this.getFolderCatalog();
+            const isTurnTab = activeCatalogTab === "turn";
+            const folders = isTurnTab ? this.turnIconsCatalog : this.getFolderCatalog();
+            const baseFolderPrefix = isTurnTab ? "turn-icons/" : "pois_otromundo/";
 
             return folders.map(folder => {
                 const filteredIcons = folder.icons.filter(file => {
@@ -789,7 +1129,9 @@ const PoiManager = {
                 if (filteredIcons.length === 0) return "";
 
                 const gridItems = filteredIcons.map(file => {
-                    const iconPath = `pois_otromundo/${folder.id}/${file}`;
+                    const iconPath = isTurnTab
+                        ? `${baseFolderPrefix}${file}`
+                        : `${baseFolderPrefix}${folder.id}/${file}`;
                     const prettyName = this.formatIconName(file);
                     const active = selectedIcon === iconPath;
                     return `
@@ -799,7 +1141,7 @@ const PoiManager = {
                             border: 1.5px solid ${active ? '#00e5ff' : 'rgba(255, 255, 255, 0.08)'};
                             border-radius: 9px; padding: 6px 4px; cursor: pointer; min-width: 0;
                         ">
-                            <img src="${iconPath}" width="26" height="31" style="object-fit: contain; pointer-events: none;" loading="lazy" alt="${prettyName}">
+                            ${this.renderIconPreviewHTML(iconPath, 26)}
                             <span style="font-size: 0.64rem; color: #ddd; width: 100%; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;">${prettyName}</span>
                         </button>
                     `;
@@ -825,7 +1167,7 @@ const PoiManager = {
                 
                 <div style="padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;">
                     <div style="display: flex; align-items: center; gap: 10px; font-weight: bold; color: #00e5ff; font-size: 0.95rem;">
-                        <img id="poi-modal-preview-icon" src="${selectedIcon}" width="24" height="29" style="object-fit: contain;">
+                        <div id="poi-modal-preview-wrap">${this.renderIconPreviewHTML(selectedIcon, 24)}</div>
                         <div>
                             <div>Editar Punto de Interés</div>
                             <div id="poi-modal-preview-sub" style="font-size: 0.7rem; color: #aaa; font-weight: normal;">${selectedLabel}</div>
@@ -841,11 +1183,33 @@ const PoiManager = {
                         <input type="text" id="poi-edit-name" value="${poi.name.replace(/"/g, '&quot;')}" style="background: #09090b; border: 1px solid rgba(255,255,255,0.18); border-radius: 9px; color: #fff; padding: 8px 10px; font-size: 0.86rem; outline: none;">
                     </div>
 
+                    <!-- Pestañas Lugares (pois_otromundo) / Dirección y Giros (turn-icons) -->
                     <div style="display: flex; flex-direction: column; gap: 8px;">
-                        <input type="text" id="poi-catalog-search" placeholder="🔍 Buscar icono (ej. fuente, refugio, castillo...)" style="background: #09090b; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; color: #fff; padding: 7px 10px; font-size: 0.78rem; outline: none;">
-                        <div id="poi-catalog-scroll-area" style="max-height: 230px; overflow-y: auto; padding-right: 4px; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 8px; background: rgba(0,0,0,0.25);">
+                        <div style="display: flex; gap: 6px; background: rgba(255,255,255,0.04); padding: 4px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.08);">
+                            <button type="button" id="poi-cat-tab-pois" style="flex: 1; padding: 6px 8px; border-radius: 6px; border: none; font-size: 0.76rem; font-weight: bold; cursor: pointer; background: ${activeCatalogTab === 'pois' ? '#00e5ff' : 'transparent'}; color: ${activeCatalogTab === 'pois' ? '#121212' : '#aaa'};">
+                                Lugares (69)
+                            </button>
+                            <button type="button" id="poi-cat-tab-turn" style="flex: 1; padding: 6px 8px; border-radius: 6px; border: none; font-size: 0.76rem; font-weight: bold; cursor: pointer; background: ${activeCatalogTab === 'turn' ? '#00e5ff' : 'transparent'}; color: ${activeCatalogTab === 'turn' ? '#121212' : '#aaa'};">
+                                Dirección / Giros (26)
+                            </button>
+                        </div>
+
+                        <input type="text" id="poi-catalog-search" placeholder="🔍 Buscar icono (ej. fuente, glorieta, girar izquierda...)" style="background: #09090b; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; color: #fff; padding: 7px 10px; font-size: 0.78rem; outline: none;">
+                        <div id="poi-catalog-scroll-area" style="max-height: 210px; overflow-y: auto; padding-right: 4px; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 8px; background: rgba(0,0,0,0.25);">
                             ${buildCatalogHTML()}
                         </div>
+                    </div>
+
+                    <!-- Interruptor para integrar este POI como punto de paso en la ruta -->
+                    <div id="poi-route-point-row" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(0, 229, 255, 0.06); border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 10px; padding: 9px 11px; cursor: pointer;">
+                        <div style="display: flex; flex-direction: column; gap: 2px;">
+                            <span style="font-size: 0.8rem; font-weight: bold; color: #fff;">Incluir en el trazado de la ruta</span>
+                            <span style="font-size: 0.69rem; color: #aaa;">Fuerza a que la ruta pase por este punto</span>
+                        </div>
+                        <label class="switch" style="pointer-events: none; flex-shrink: 0;">
+                            <input type="checkbox" id="poi-edit-as-route" ${asRoutePoint ? "checked" : ""}>
+                            <span class="slider-round"></span>
+                        </label>
                     </div>
 
                     <div style="display: flex; flex-direction: column; gap: 4px;">
@@ -878,11 +1242,22 @@ const PoiManager = {
 
         const modal = document.getElementById("otromundo-poi-edit-modal");
         const closeModal = () => modal?.remove();
-        const previewImg = document.getElementById("poi-modal-preview-icon");
+        const previewWrap = document.getElementById("poi-modal-preview-wrap");
         const previewSub = document.getElementById("poi-modal-preview-sub");
+        const searchInput = document.getElementById("poi-catalog-search");
+        const scrollArea = document.getElementById("poi-catalog-scroll-area");
+        const tabPoisBtn = document.getElementById("poi-cat-tab-pois");
+        const tabTurnBtn = document.getElementById("poi-cat-tab-turn");
+        const routePointRow = document.getElementById("poi-route-point-row");
+        const routePointCheckbox = document.getElementById("poi-edit-as-route");
+
+        routePointRow?.addEventListener("click", () => {
+            asRoutePoint = !asRoutePoint;
+            if (routePointCheckbox) routePointCheckbox.checked = asRoutePoint;
+        });
 
         const updateSelectionUI = () => {
-            if (previewImg) previewImg.src = selectedIcon;
+            if (previewWrap) previewWrap.innerHTML = this.renderIconPreviewHTML(selectedIcon, 24);
             if (previewSub) previewSub.innerText = selectedLabel;
 
             modal.querySelectorAll(".poi-catalog-icon-btn").forEach(b => {
@@ -905,8 +1280,25 @@ const PoiManager = {
         };
         bindCatalogEvents();
 
-        const searchInput = document.getElementById("poi-catalog-search");
-        const scrollArea = document.getElementById("poi-catalog-scroll-area");
+        const switchCatalogTab = (targetTab) => {
+            activeCatalogTab = targetTab;
+            if (tabPoisBtn) {
+                tabPoisBtn.style.background = targetTab === "pois" ? "#00e5ff" : "transparent";
+                tabPoisBtn.style.color = targetTab === "pois" ? "#121212" : "#aaa";
+            }
+            if (tabTurnBtn) {
+                tabTurnBtn.style.background = targetTab === "turn" ? "#00e5ff" : "transparent";
+                tabTurnBtn.style.color = targetTab === "turn" ? "#121212" : "#aaa";
+            }
+            if (scrollArea) {
+                scrollArea.innerHTML = buildCatalogHTML(searchInput?.value || "");
+                bindCatalogEvents();
+            }
+        };
+
+        tabPoisBtn?.addEventListener("click", () => switchCatalogTab("pois"));
+        tabTurnBtn?.addEventListener("click", () => switchCatalogTab("turn"));
+
         searchInput?.addEventListener("input", (e) => {
             if (scrollArea) {
                 scrollArea.innerHTML = buildCatalogHTML(e.target.value);
@@ -928,7 +1320,8 @@ const PoiManager = {
                 customIcon: selectedIcon,
                 customColor: selectedColor,
                 customLabel: selectedLabel,
-                description: newDesc
+                description: newDesc,
+                asRoutePoint
             });
             closeModal();
             this.startMovingPoi(poi.id);
@@ -948,9 +1341,14 @@ const PoiManager = {
                 customIcon: selectedIcon,
                 customColor: selectedColor,
                 customLabel: selectedLabel,
-                description: newDesc
+                description: newDesc,
+                asRoutePoint
             });
-            window.RoutePlanner?.showToast?.(`POI "${newName}" guardado`);
+            window.RoutePlanner?.showToast?.(
+                asRoutePoint
+                    ? `POI "${newName}" guardado e integrado en ruta`
+                    : `POI "${newName}" guardado`
+            );
             closeModal();
         });
     },
@@ -1017,6 +1415,42 @@ const PoiManager = {
         }
     },
 
+    // Interpreta coordenadas decimales o URIs geo: / enlaces de mapas
+    // Soporta:
+    //   - "37.18245, -5.78120" o "37.18245 -5.78120"
+    //   - "geo:37.18245,-5.78120"
+    //   - "geo:37.18245,-5.78120?q=37.18245,-5.78120(Fuente del Valle)"
+    //   - Enlaces con "?q=37.18245,-5.78120" o "@37.18245,-5.78120"
+    parseCoordsOrGeoInput(rawInput) {
+        const text = String(rawInput || "").trim();
+        if (!text) return null;
+
+        let extractedName = "";
+        const labelMatch = text.match(/\(([^)]+)\)/);
+        if (labelMatch && labelMatch[1]) {
+            try {
+                extractedName = decodeURIComponent(labelMatch[1]).trim();
+            } catch (e) {
+                extractedName = labelMatch[1].trim();
+            }
+        }
+
+        const coordMatch = text.match(/(-?\d{1,2}\.\d+)\s*[,;\s]\s*(-?\d{1,3}\.\d+)/);
+        if (!coordMatch) return null;
+
+        const lat = parseFloat(coordMatch[1]);
+        const lng = parseFloat(coordMatch[2]);
+
+        if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+            return null;
+        }
+
+        return {
+            coords: [lng, lat],
+            name: extractedName
+        };
+    },
+
     renderPoisListDrawer() {
         const container = document.getElementById("planner-points-items-container");
         const countEl = document.getElementById("planner-pois-count");
@@ -1052,22 +1486,154 @@ const PoiManager = {
         });
         container.appendChild(toggleLabelsCard);
 
-        // Botón para añadir POI rápido en el centro del mapa
-        const addQuickBtn = document.createElement("button");
-        addQuickBtn.type = "button";
-        addQuickBtn.style.cssText = `
-            width: 100%; background: rgba(0, 229, 255, 0.12); border: 1px dashed #00e5ff;
-            color: #00e5ff; border-radius: 10px; padding: 8px 10px; font-size: 0.8rem;
-            font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0;
+        // Tarjeta unificada de creación rápida de POI:
+        // 1) Centro del mapa (diana), 2) Coordenadas o URI geo:, 3) Buscador Nominatim
+        const quickCreateCard = document.createElement("div");
+        quickCreateCard.style.cssText = `
+            display: flex; flex-direction: column; gap: 8px;
+            background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.28);
+            border-radius: 11px; padding: 9px; flex-shrink: 0;
         `;
-        addQuickBtn.innerHTML = `<span>+ Añadir POI en el centro del mapa</span>`;
-        addQuickBtn.addEventListener("click", () => {
+
+        quickCreateCard.innerHTML = `
+            <button type="button" id="poi-quick-center-btn" style="
+                width: 100%; background: rgba(0, 229, 255, 0.14); border: 1px dashed #00e5ff;
+                color: #00e5ff; border-radius: 8px; padding: 7px 10px; font-size: 0.79rem;
+                font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;
+            ">
+                <span>+ Añadir POI en el centro del mapa</span>
+            </button>
+
+            <div style="display: flex; gap: 5px; align-items: center;">
+                <input type="text" id="poi-quick-geo-input" placeholder="Coordenadas o geo:37.18,-5.78..." style="
+                    flex: 1; min-width: 0; background: #09090b; border: 1px solid rgba(255,255,255,0.16);
+                    border-radius: 7px; color: #fff; padding: 6px 8px; font-size: 0.75rem; outline: none;
+                ">
+                <button type="button" id="poi-quick-geo-btn" title="Crear POI en estas coordenadas" style="
+                    background: #00e5ff; color: #121214; border: none; border-radius: 7px;
+                    padding: 6px 10px; font-size: 0.75rem; font-weight: bold; cursor: pointer; flex-shrink: 0;
+                ">Ir</button>
+            </div>
+
+            <div style="position: relative; display: flex; flex-direction: column; gap: 4px;">
+                <input type="text" id="poi-quick-nominatim-input" placeholder="🔍 Buscar lugar en Nominatim para crear POI..." style="
+                    width: 100%; box-sizing: border-box; background: #09090b; border: 1px solid rgba(255,255,255,0.16);
+                    border-radius: 7px; color: #fff; padding: 6px 8px; font-size: 0.75rem; outline: none;
+                ">
+                <div id="poi-quick-nominatim-results" style="
+                    display: none; flex-direction: column; max-height: 150px; overflow-y: auto;
+                    background: #0d0d10; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px;
+                "></div>
+            </div>
+        `;
+        container.appendChild(quickCreateCard);
+
+        // 1. Añadir en centro del mapa
+        quickCreateCard.querySelector("#poi-quick-center-btn")?.addEventListener("click", () => {
             if (!window.map) return;
             const center = window.map.getCenter();
             const newPoi = this.createPoi([center.lng, center.lat]);
             this.openEditModal(newPoi.id);
         });
-        container.appendChild(addQuickBtn);
+
+        // 2. Añadir por coordenadas o URI geo:
+        const geoInput = quickCreateCard.querySelector("#poi-quick-geo-input");
+        const submitGeoInput = () => {
+            const parsed = this.parseCoordsOrGeoInput(geoInput?.value);
+            if (!parsed) {
+                window.RoutePlanner?.showToast?.("Formato no válido. Usa lat, lon o enlace geo:");
+                return;
+            }
+            window.map?.flyTo({ center: parsed.coords, zoom: 16 });
+            const newPoi = this.createPoi(parsed.coords, parsed.name ? { name: parsed.name } : {});
+            if (geoInput) geoInput.value = "";
+            this.openEditModal(newPoi.id);
+        };
+        quickCreateCard.querySelector("#poi-quick-geo-btn")?.addEventListener("click", submitGeoInput);
+        geoInput?.addEventListener("keyup", (e) => {
+            if (e.key === "Enter") submitGeoInput();
+        });
+
+        // 3. Buscar en Nominatim (reutilizando window.OtroMundoGeocoder) y crear POI al seleccionar resultado
+        const nomInput = quickCreateCard.querySelector("#poi-quick-nominatim-input");
+        const nomResults = quickCreateCard.querySelector("#poi-quick-nominatim-results");
+        let nomDebounce = null;
+
+        const runPoiNominatimSearch = async (q) => {
+            if (!nomResults) return;
+            nomResults.style.display = "flex";
+            nomResults.innerHTML = `<div style="padding: 7px 9px; font-size: 0.73rem; color: #eab308;">Buscando en Nominatim...</div>`;
+            try {
+                let results = [];
+                if (window.OtroMundoGeocoder && typeof window.OtroMundoGeocoder.search === "function") {
+                    results = await window.OtroMundoGeocoder.search(q, 6);
+                } else {
+                    const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&limit=6&countrycodes=es`;
+                    const resp = await fetch(url, { headers: { "User-Agent": "Xpain-Maps-App" } });
+                    const raw = await resp.json();
+                    results = raw.map(item => ({
+                        name: item.display_name,
+                        shortName: (item.display_name || "").split(",")[0].trim() || item.display_name,
+                        lon: parseFloat(item.lon),
+                        lat: parseFloat(item.lat),
+                        zoom: 15
+                    })).filter(r => !isNaN(r.lon) && !isNaN(r.lat));
+                }
+
+                nomResults.innerHTML = "";
+                if (!results.length) {
+                    nomResults.innerHTML = `<div style="padding: 7px 9px; font-size: 0.73rem; color: #888;">Sin resultados</div>`;
+                    return;
+                }
+                results.forEach(place => {
+                    const itemBtn = document.createElement("button");
+                    itemBtn.type = "button";
+                    itemBtn.style.cssText = `
+                        text-align: left; background: transparent; border: none; border-bottom: 1px solid rgba(255,255,255,0.06);
+                        color: #eee; padding: 7px 9px; font-size: 0.73rem; cursor: pointer;
+                    `;
+                    itemBtn.innerText = place.name;
+                    itemBtn.addEventListener("click", () => {
+                        const coords = [place.lon, place.lat];
+                        window.map?.flyTo({ center: coords, zoom: Math.max(place.zoom || 15, 15) });
+                        const newPoi = this.createPoi(coords, {
+                            name: place.shortName,
+                            description: place.name
+                        });
+                        nomResults.style.display = "none";
+                        if (nomInput) nomInput.value = "";
+                        this.openEditModal(newPoi.id);
+                    });
+                    nomResults.appendChild(itemBtn);
+                });
+            } catch (err) {
+                nomResults.innerHTML = `<div style="padding: 7px 9px; font-size: 0.73rem; color: #ff3b30;">Error al consultar Nominatim</div>`;
+            }
+        };
+
+        nomInput?.addEventListener("input", (e) => {
+            const q = e.target.value.trim();
+            clearTimeout(nomDebounce);
+            if (q.length < 4) {
+                if (nomResults) {
+                    nomResults.style.display = "none";
+                    nomResults.innerHTML = "";
+                }
+                return;
+            }
+            nomDebounce = setTimeout(() => runPoiNominatimSearch(q), 1000);
+        });
+
+        nomInput?.addEventListener("keyup", (e) => {
+            if (e.key === "Enter") {
+                const q = nomInput.value.trim();
+                if (q.length >= 4) {
+                    clearTimeout(nomDebounce);
+                    runPoiNominatimSearch(q);
+                    nomInput.blur();
+                }
+            }
+        });
 
         if (this.pois.length === 0) {
             const emptyMsg = document.createElement("div");
@@ -1079,21 +1645,29 @@ const PoiManager = {
 
         this.pois.forEach(poi => {
             const visual = this.getPoiVisualMeta(poi);
+            const inRoute = Boolean(poi.asRoutePoint);
             const row = document.createElement("div");
             row.style.cssText = `
                 display: flex; align-items: center; justify-content: space-between;
-                background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+                background: ${inRoute ? "rgba(0, 229, 255, 0.06)" : "rgba(255,255,255,0.04)"};
+                border: 1px solid ${inRoute ? "rgba(0, 229, 255, 0.35)" : "rgba(255,255,255,0.08)"};
                 border-left: 3px solid ${visual.color};
                 border-radius: 10px; padding: 8px 10px; gap: 8px; flex-shrink: 0;
             `;
 
             row.innerHTML = `
-                <img src="${visual.icon}" width="22" height="26" style="flex-shrink: 0; object-fit: contain;" alt="${poi.name}">
+                ${this.renderIconPreviewHTML(visual.icon, 22)}
                 <div style="flex: 1; min-width: 0; cursor: pointer;" class="poi-row-info">
-                    <div style="font-size: 0.84rem; font-weight: bold; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${poi.name}</div>
+                    <div style="display: flex; align-items: center; gap: 5px;">
+                        <span style="font-size: 0.84rem; font-weight: bold; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${poi.name}</span>
+                        ${inRoute ? `<span style="font-size: 0.62rem; font-weight: bold; background: #00e5ff; color: #121214; padding: 1px 5px; border-radius: 999px; flex-shrink: 0;">RUTA</span>` : ""}
+                    </div>
                     <div style="font-size: 0.72rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${visual.label}${poi.description ? " · " + poi.description : ""}</div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+                <div style="display: flex; align-items: center; gap: 3px; flex-shrink: 0;">
+                    <button type="button" class="poi-btn-route" title="${inRoute ? "Quitar punto del trazado" : "Integrar como punto de paso en la ruta"}" style="background: ${inRoute ? "rgba(0, 229, 255, 0.18)" : "transparent"}; border: 1px solid ${inRoute ? "rgba(0, 229, 255, 0.5)" : "transparent"}; border-radius: 6px; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
+                        <img src="ui-icons/fi-rr-route.svg" width="14" height="14" style="filter: ${inRoute ? "brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg)" : "brightness(0) saturate(100%) invert(65%)"};">
+                    </button>
                     <button type="button" class="poi-btn-goto" title="Centrar en mapa" style="background: transparent; border: none; cursor: pointer; padding: 4px;">
                         <img src="ui-icons/fi-rr-location-crosshairs.svg" width="15" height="15" style="filter: brightness(0) saturate(100%) invert(77%);">
                     </button>
@@ -1108,6 +1682,16 @@ const PoiManager = {
 
             row.querySelector(".poi-row-info")?.addEventListener("click", () => this.openEditModal(poi.id));
             row.querySelector(".poi-btn-edit")?.addEventListener("click", () => this.openEditModal(poi.id));
+            row.querySelector(".poi-btn-route")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                const nextState = !poi.asRoutePoint;
+                this.updatePoi(poi.id, { asRoutePoint: nextState });
+                window.RoutePlanner?.showToast?.(
+                    nextState
+                        ? `"${poi.name}" integrado en el trazado`
+                        : `"${poi.name}" retirado del trazado`
+                );
+            });
             row.querySelector(".poi-btn-goto")?.addEventListener("click", () => {
                 window.map?.flyTo({ center: poi.coords, zoom: 16 });
             });
@@ -1153,9 +1737,9 @@ const PoiManager = {
                 return gpx.replace("</gpx>", `${poiWaypoints}\n</gpx>`);
             };
 
-            const origBuildKml = exp.buildKmlHierarchical.bind(exp);
-            exp.buildKmlHierarchical = (filename, planner) => {
-                let kml = origBuildKml(filename, planner);
+                       const origBuildKml = exp.buildKmlHierarchical.bind(exp);
+            exp.buildKmlHierarchical = (filename, planner, isKmz = false) => {
+                let kml = origBuildKml(filename, planner, isKmz);
                 if (this.pois.length === 0) return kml;
 
                 const uniqueIcons = [...new Set(this.pois.map(p => this.getPoiVisualMeta(p).icon))];
@@ -1164,7 +1748,9 @@ const PoiManager = {
                 const poiStyles = uniqueIcons.map((iconPath, idx) => {
                     const styleId = `poi_icon_style_${idx}`;
                     styleIdMap[iconPath] = styleId;
-                    const iconUrl = this.resolvePublicIconUrl(iconPath);
+                    const iconUrl = isKmz
+                        ? `files/${iconPath}`
+                        : this.resolvePublicIconUrl(iconPath);
                     return [
                         `  <Style id="${styleId}">`,
                         `    <IconStyle>`,
@@ -1198,6 +1784,7 @@ const PoiManager = {
         }, 200);
     }
 };
+
 
 window.PoiManager = PoiManager;
 if (document.readyState === "loading") {

@@ -1,6 +1,53 @@
 // ==========================================
 // APLICACIÓN UNIFICADA: PLANIFICADOR + GRÁFICA + LISTA LATERAL + MAPAS + PERFILES + ZURDOS + REORDENAMIENTO + DESTINOS Y PUNTOS DE PASO + GUÍA RÁPIDA + ATRIBUCIONES
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este archivo contiene toda la lógica del planificador de rutas:
+//   1. Creación del mapa (MapLibre) y del control de geolocalización.
+//   2. El objeto RoutePlanner: guarda el estado (puntos, tramos, rutas) y
+//      todas las funciones que lo manipulan.
+//
+// Dependencias externas (otros archivos):
+//   - maplibregl ............ librería del mapa (se carga antes en el HTML).
+//   - CircularRouteManager .. gestor de rutas circulares (otro archivo).
+//   - RouteActionsManager ... acciones sobre la ruta (otro archivo); se crea en init().
+//   - window.PLANNER_CHANGELOG_DATA / PLANNER_GUIDE_DATA / PLANNER_ATTRIBUTIONS_DATA:
+//     textos de los modales (novedades, guía rápida, atribuciones).
+//   - exporter.js lee RoutePlanner.points, .segments, .currentRouteData y
+//     .routesList para generar el KML/GPX (incluidas las indicaciones de giro).
+//
+// Almacenamiento local (localStorage):
+//   - otromundo_style ............. estilo de mapa base elegido.
+//   - otromundo_last_center / _zoom  última posición del mapa.
+//   - otromundo_last_seen_version ... última versión de 'novedades' mostrada.
+//
+// Secciones dentro de RoutePlanner (en orden):
+//   A. Inicio y estado ................. init()
+//   B. Perfiles y ajuste a carretera ... isManualStraightProfile ... refreshPointsOutOfRangeState
+//   C. Eventos de la interfaz .......... setupEvents y los modales (guía, atribuciones, novedades)
+//   D. Interacción con el mapa ......... activateMapInteractions (clic, teclado, pulsación larga)
+//   E. Gestión de puntos y tramos ...... insertIntermediatePoint, addPoint, removePoint, movePoint...
+//   F. Cálculo de la ruta (BRouter) .... formatBRouterTime, calcularRutaBRouter, alternativas
+//   G. Utilidades y estadísticas ....... haversine, updateStats
+//   H. Elementos visuales del mapa ..... línea de cursor, etiquetas, máx/mín, pintado de rutas
+//   I. Limpieza, gráfica y avisos ...... clearRoute, clearAllPoints, toggleGraph, showToast
+//   J. Marcadores y listas laterales ... renderMarkers, listas de puntos y de tramos
+//   K. Gráfica de elevación ............ renderElevationGraph
+//
+// Si cambia la URL o los parámetros de BRouter hay que tocarlo en 3 sitios:
+//   queryBRouterShortProbe, la rama de alternativas y la rama 'por tramos'
+//   de calcularRutaBRouter.
+//
+// La lista de perfiles de enrutamiento se repite en 4 sitios: formatBRouterTime
+// (velocidades), updateDefaultProfileStatus (nombres), renderSegmentsListDrawer
+// (selector por tramo) y el HTML (radios de la ventana de perfiles). Al añadir
+// un perfil nuevo hay que actualizar los cuatro.
+// ------------------------------------------------------------------
+
+// BLOQUE 1: Creación del mapa
+// Lee del localStorage el estilo, el centro y el zoom de la última sesión.
 const savedStyle = localStorage.getItem('otromundo_style') || 'styles/otromundo.json';
 const savedCenter = JSON.parse(localStorage.getItem('otromundo_last_center') || '[-5.9304, 37.3414]');
 const savedZoom = parseFloat(localStorage.getItem('otromundo_last_zoom') || '12');
@@ -14,6 +61,8 @@ const map = new maplibregl.Map({
 });
 window.map = map;
 
+// Control de geolocalización (botón GPS). Se activa desde el botón 'planner-btn-gps'
+// (ver setupEvents) llamando a geolocateControl.trigger().
 const geolocateControl = new maplibregl.GeolocateControl({
     positionOptions: { enableHighAccuracy: true },
     trackUserLocation: true,
@@ -21,7 +70,28 @@ const geolocateControl = new maplibregl.GeolocateControl({
 });
 map.addControl(geolocateControl);
 
+// ==== OBJETO PRINCIPAL DEL PLANIFICADOR ====
+// Agrupa el estado y todas las funciones. Se expone como window.RoutePlanner (final del archivo).
 const RoutePlanner = {
+    // ESTADO (qué guarda cada campo):
+    //   profile ............ perfil BRouter por defecto para los tramos nuevos.
+    //   maxAlternatives .... 0 = una sola ruta; 1..n = pide además n rutas alternativas.
+    //   applyOnlyToFuture .. true: cambiar de perfil solo afecta a tramos futuros.
+    //   snapMaxMeters ...... distancia máxima (m) para 'pegar' un punto a la carretera.
+    //   points ............. puntos de la ruta: { coords:[lng,lat,(ele)], name, isCustomName, outOfRange }.
+    //   segments ........... un tramo entre cada par de puntos: { name, color, profile, coordinates, voiceHints }.
+    //   markers ............ marcadores numerados de MapLibre (uno por punto).
+    //   routesList ......... rutas calculadas (principal + alternativas).
+    //   currentRouteIndex .. ruta activa dentro de routesList.
+    //   currentRouteData ... { coordinates, voiceHints } de la ruta activa (lo usa exporter.js).
+    //   isGraphOpen ........ si el panel de la gráfica de elevación está abierto.
+    //   isLeftHanded ....... modo zurdos (cambia la clase del <body>).
+    //   isTouchAddEnabled .. en móvil, si la pantalla está 'desbloqueada' para añadir/mover puntos.
+    //   activeTab .......... pestaña activa del panel lateral: 'points' o 'segments'.
+    //   isDraggingMarker ... evita que el clic del final de un arrastre añada un punto.
+    //   _cursorMarker, _segmentMarkers, _minMaxMarkers .. marcadores auxiliares (distancia al cursor,
+    //                       distancia por tramo, altitud máxima/mínima).
+    //   circularManager, actionsManager .. gestores externos (se crean en init()).
     profile: "hiking-mountain",
     maxAlternatives: 0,
     applyOnlyToFuture: false,
@@ -43,6 +113,11 @@ const RoutePlanner = {
     circularManager: null,
     actionsManager: null,
 
+    // ------------------------------------------------------------------
+    // SECCIÓN A: Inicio
+    // ------------------------------------------------------------------
+    // init(): punto de entrada. Se llama al cargar el DOM (última línea del archivo).
+    // Prepara la interfaz, registra eventos y crea los gestores externos.
     init() {
         this.syncSavedMapUI();
         this.setupEvents();
@@ -58,11 +133,14 @@ const RoutePlanner = {
         this.actionsManager = new RouteActionsManager(this);
         this.actionsManager.init();
 
+        // Fuerza un redimensionado del mapa tras el primer pintado (evita huecos si el contenedor cambió de tamaño).
         setTimeout(() => {
             if (map && typeof map.resize === 'function') map.resize();
         }, 150);
 
+        // Eventos del propio mapa.
         if (map && typeof map.on === 'function') {
+            // Los fallos de teselas externas se toleran: solo se avisa por consola.
             map.on('tileerror', (e) => {
                 console.warn("Advertencia de tesela externa (tolerada):", e.url || "red");
             });
@@ -73,6 +151,8 @@ const RoutePlanner = {
                 }
             });
 
+            // Al cambiar el estilo del mapa base MapLibre borra las capas: se repinta la ruta y los marcadores
+            // (y se elimina la imagen de la flecha para que se vuelva a registrar).
             map.on('style.load', () => {
                 setTimeout(() => {
                     if (map.hasImage && map.hasImage('route-svg-arrow')) {
@@ -96,6 +176,8 @@ const RoutePlanner = {
                 }
             });
 
+            // Mientras se mueve el mapa se actualiza la línea de distancia desde el último punto hasta el centro.
+            // Al terminar el movimiento se guarda centro y zoom para la próxima sesión.
             map.on('move', () => {
                 this.updateDynamicCursorLine();
             });
@@ -108,10 +190,18 @@ const RoutePlanner = {
         }
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN B: Perfiles y ajuste a carretera (snap)
+    // Un punto se 'pega' al camino más cercano consultando a BRouter, salvo en tramos
+    // con perfil manual (línea recta), donde no se ajusta.
+    // ------------------------------------------------------------------
+    // Devuelve true si el perfil es 'manual-straight' (línea recta punto a punto, sin BRouter).
     isManualStraightProfile(profile) {
         return profile === "manual-straight";
     },
 
+    // Decide si el punto número 'index' debe ajustarse a la carretera.
+    // No se ajusta si el perfil es manual o si el tramo anterior o siguiente es manual.
     shouldSnapForPointIndex(index, fallbackProfile = this.profile) {
         if (this.isManualStraightProfile(fallbackProfile)) return false;
 
@@ -128,6 +218,8 @@ const RoutePlanner = {
         return true;
     },
 
+    // Busca, entre las coordenadas de una traza, la más cercana a (lng, lat).
+    // Devuelve { coords, distanceMeters } o null si no hay traza.
     findClosestCoordOnTrack(lng, lat, coordinates) {
         if (!Array.isArray(coordinates) || coordinates.length === 0) return null;
 
@@ -153,8 +245,10 @@ const RoutePlanner = {
         };
     },
 
+    // Pide a BRouter una ruta cortísima (unos 15-20 m) desde el punto para obtener un trozo de camino real cercano.
+    // Sirve de referencia para el ajuste. Devuelve la lista de coordenadas o null.
+    // OJO: aquí hay una URL de BRouter (ver guía de mantenimiento al inicio del archivo).
     async queryBRouterShortProbe(lng, lat, profile) {
-        // Pequeño desplazamiento (~0.00015 deg ≈ 15-17 m) para forzar un cálculo rápido de tramo en BRouter
         const offsetLng = lng + 0.00015;
         const offsetLat = lat + 0.0001;
         const url = `https://brouter.de/brouter?lonlats=${lng},${lat}|${offsetLng},${offsetLat}&profile=${profile}&alternativeidx=0&turnInstructionMode=6&format=geojson`;
@@ -167,6 +261,14 @@ const RoutePlanner = {
         return coords;
     },
 
+    // Intenta ajustar un punto a la carretera. Devuelve un objeto con:
+    //   coords ......... coordenadas finales (ajustadas o las originales).
+    //   snapped ........ true si se ajustó.
+    //   skippedManual .. true si el perfil es manual y no se intentó.
+    //   outOfRange ..... true si el camino más cercano está a más de maxMeters (punto 'fuera del camino').
+    //   distanceMeters . distancia al camino más cercano (o null si no se pudo calcular).
+    // Si referenceCoords existe, se usa como traza en vez de consultar a BRouter.
+    // Ante cualquier error devuelve las coordenadas originales sin ajustar.
     async snapToRoadResult(lngLat, profile = this.profile, maxMeters = this.snapMaxMeters, referenceCoords = null) {
         const lng = Array.isArray(lngLat) ? lngLat[0] : lngLat.lng;
         const lat = Array.isArray(lngLat) ? lngLat[1] : lngLat.lat;
@@ -240,11 +342,13 @@ const RoutePlanner = {
         }
     },
 
+    // Versión simplificada de snapToRoadResult: devuelve solo las coordenadas.
     async snapToRoad(lngLat, profile = this.profile, maxMeters = this.snapMaxMeters, referenceCoords = null) {
         const result = await this.snapToRoadResult(lngLat, profile, maxMeters, referenceCoords);
         return result.coords;
     },
 
+    // Recalcula el aviso 'fuera de rango' de cada punto: lo limpia en los puntos que ya no se ajustan (tramos manuales).
     refreshPointsOutOfRangeState() {
         if (!Array.isArray(this.points)) return;
 
@@ -256,6 +360,7 @@ const RoutePlanner = {
         });
     },
 
+    // Marca en el panel de mapas el radio del estilo guardado en localStorage.
     syncSavedMapUI() {
         const currentSavedStyle = localStorage.getItem('otromundo_style') || 'styles/otromundo.json';
         const radioToSelect = document.querySelector(`input[name="basemap"][value="${currentSavedStyle}"]`);
@@ -264,7 +369,14 @@ const RoutePlanner = {
         }
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN C: Eventos de la interfaz
+    // setupEvents() conecta todos los botones y paneles del HTML. Cada bloque va
+    // separado por un comentario; si cambia un id en el HTML hay que cambiarlo aquí.
+    // ------------------------------------------------------------------
+    // setupEvents(): registra los eventos de los paneles laterales, botones y controles.
     setupEvents() {
+        // --- Panel de mapas base: abrir/cerrar y cambiar de estilo ---
         const btnMap = document.getElementById("planner-btn-map");
         const mapsDrawer = document.getElementById("side-panel-maps");
         const closeMaps = document.getElementById("btn-close-maps-drawer");
@@ -272,6 +384,8 @@ const RoutePlanner = {
         btnMap?.addEventListener("click", () => mapsDrawer?.classList.add("active"));
         closeMaps?.addEventListener("click", () => mapsDrawer?.classList.remove("active"));
 
+        // Al elegir un mapa base: se borra la ruta pintada, se guarda la elección y se carga el estilo JSON.
+        // Si falla la descarga del JSON se intenta pasar la URL directamente a MapLibre.
         document.querySelectorAll('input[name="basemap"]').forEach(radio => {
             radio.addEventListener("change", (e) => {
                 const targetStyle = e.target.value;
@@ -295,7 +409,7 @@ const RoutePlanner = {
         });
 
         // ==========================================
-        // PANEL DE PERFILES DE ENRUTAMIENTO (CON VALIDACIÓN ✓)
+        // PANEL DE PERFILES DE ENRUTAMIENTO (CON VALIDACIÓN ✓ Y ACORDEONES)
         // ==========================================
         const btnProfiles = document.getElementById("planner-btn-profiles");
         const profilesDrawer = document.getElementById("side-panel-profiles");
@@ -303,24 +417,90 @@ const RoutePlanner = {
         const validateProfiles = document.getElementById("btn-validate-profiles-drawer");
         const warningBox = document.getElementById("profile-overwrite-warning");
 
+        // syncProfileRadiosAndAccordions(valor): marca como activo el radio del perfil indicado y resalta
+        // su grupo; si el perfil está dentro de un acordeón de variantes, lo deja abierto.
+    const syncProfileRadiosAndAccordions = (activeValue) => {
+    document.querySelectorAll('input[name="brouter-profile"]').forEach(r => {
+        r.checked = (r.value === activeValue);
+    });
+
+    document.querySelectorAll('.profile-group').forEach(group => {
+        const headerRadio = group.querySelector('.profile-main-label input[name="brouter-profile"]');
+        const variantLabels = Array.from(group.querySelectorAll('.profile-variant-label'));
+        const acc = group.querySelector('.profile-accordion-content');
+
+        const matchesHeader = Boolean(headerRadio && headerRadio.value === activeValue);
+        let matchedVariantLabel = null;
+
+        variantLabels.forEach(lbl => {
+            const vRadio = lbl.querySelector('input[name="brouter-profile"]');
+            const isMatch = Boolean(vRadio && vRadio.value === activeValue);
+            lbl.classList.toggle('is-active', isMatch);
+            if (isMatch) matchedVariantLabel = lbl;
+        });
+
+        const isGroupActive = matchesHeader || Boolean(matchedVariantLabel);
+        group.classList.toggle('is-active', isGroupActive);
+
+        if (acc && matchedVariantLabel) {
+            acc.style.display = 'flex';
+        }
+    });
+
+    document.querySelectorAll('.profile-manual-row').forEach(manualRow => {
+        const mRadio = manualRow.querySelector('input[name="brouter-profile"]');
+        manualRow.classList.toggle('is-active', Boolean(mRadio && mRadio.value === activeValue));
+    });
+};
+
+
+        // Muestra u oculta el aviso de 'se sobrescribirán los perfiles de los tramos' según applyOnlyToFuture.
         const updateProfileWarningVisibility = () => {
             if (!warningBox) return;
             warningBox.style.display = this.applyOnlyToFuture ? "none" : "block";
         };
 
+        // Delegación de eventos (se registra una sola vez): despliega/pliega los acordeones de perfiles
+        // y sincroniza los radios cuando el usuario cambia de perfil.
+        if (!this._accordionDelegationBound) {
+            this._accordionDelegationBound = true;
+            document.addEventListener('click', (e) => {
+                const btn = e.target.closest('.profile-accordion-toggle');
+                if (!btn) return;
+                e.preventDefault();
+                e.stopPropagation();
+
+                const targetId = btn.dataset.target;
+                const acc = targetId ? document.getElementById(targetId) : null;
+                if (!acc) return;
+
+                const isOpen = acc.style.display === 'flex';
+                acc.style.display = isOpen ? 'none' : 'flex';
+            });
+
+            document.addEventListener('change', (e) => {
+                const target = e.target;
+                if (!target || target.name !== 'brouter-profile') return;
+                syncProfileRadiosAndAccordions(target.value);
+            });
+        }
+
+        // Abrir el panel de perfiles (muestra el perfil activo).
         btnProfiles?.addEventListener("click", () => {
-            const currentRadio = document.querySelector(`input[name="brouter-profile"][value="${this.profile}"]`);
-            if (currentRadio) currentRadio.checked = true;
+            syncProfileRadiosAndAccordions(this.profile);
             updateProfileWarningVisibility();
             profilesDrawer?.classList.add("active");
         });
 
+        // Cerrar el panel de perfiles sin guardar (restaura la selección al perfil activo).
         closeProfiles?.addEventListener("click", () => {
-            const currentRadio = document.querySelector(`input[name="brouter-profile"][value="${this.profile}"]`);
-            if (currentRadio) currentRadio.checked = true;
+            syncProfileRadiosAndAccordions(this.profile);
             profilesDrawer?.classList.remove("active");
         });
 
+        // Botón ✓ de validar: aplica el perfil elegido.
+        //   - 'Solo tramos futuros': únicamente cambia el perfil por defecto.
+        //   - Si no: cambia el perfil de todos los tramos y recalcula la ruta.
         validateProfiles?.addEventListener("click", () => {
             const selectedRadio = document.querySelector('input[name="brouter-profile"]:checked');
             const newProfile = selectedRadio ? selectedRadio.value : this.profile;
@@ -349,6 +529,7 @@ const RoutePlanner = {
             profilesDrawer?.classList.remove("active");
         });
 
+        // Interruptor 'aplicar solo a tramos futuros' (opción del panel de opciones).
         const optFuture = document.getElementById("opt-btn-apply-future");
         const toggleFuture = document.getElementById("toggle-apply-future-mode");
         optFuture?.addEventListener("click", () => {
@@ -358,6 +539,7 @@ const RoutePlanner = {
             this.showToast(this.applyOnlyToFuture ? "Perfil futuro activado" : "Perfil global activado");
         });
 
+        // Tarjeta de 'Ruta circular': delega en CircularRouteManager (otro archivo).
         const circularCard = document.getElementById('planner-circular-route-card');
         circularCard?.addEventListener('click', () => {
             if (this.circularManager) {
@@ -365,6 +547,7 @@ const RoutePlanner = {
             }
         });
 
+        // Selector de nº de rutas alternativas: guarda el valor y recalcula si ya hay ruta.
         document.querySelectorAll('input[name="brouter-alternatives"]').forEach(radio => {
             radio.addEventListener("change", (e) => {
                 this.maxAlternatives = parseInt(e.target.value, 10);
@@ -372,6 +555,7 @@ const RoutePlanner = {
             });
         });
 
+        // --- Panel de opciones: abrir/cerrar ---
         const btnOptions = document.getElementById("planner-btn-options");
         const optionsDrawer = document.getElementById("side-panel-planner-options");
         const closeOptions = document.getElementById("btn-close-planner-options-drawer");
@@ -379,6 +563,7 @@ const RoutePlanner = {
         btnOptions?.addEventListener("click", () => optionsDrawer?.classList.add("active"));
         closeOptions?.addEventListener("click", () => optionsDrawer?.classList.remove("active"));
 
+        // --- Panel de lista de puntos/tramos: abrir/cerrar ---
         const btnList = document.getElementById("btn-planner-list");
         const pointsDrawer = document.getElementById("side-panel-points-list");
         const closePoints = document.getElementById("btn-close-points-drawer");
@@ -389,6 +574,7 @@ const RoutePlanner = {
         });
         closePoints?.addEventListener("click", () => pointsDrawer?.classList.remove("active"));
 
+        // Pestañas del panel: 'Puntos' y 'Tramos' (cambian activeTab y repintan la lista).
         const tabPointsBtn = document.getElementById("tab-btn-points");
         const tabSegmentsBtn = document.getElementById("tab-btn-segments");
 
@@ -410,6 +596,7 @@ const RoutePlanner = {
             this.renderSegmentsListDrawer();
         });
 
+        // Modo zurdos: alterna la clase del <body> ('left-handed' / 'right-handed'); el CSS recoloca los botones.
         const optLefty = document.getElementById("opt-btn-lefty");
         const toggleLefty = document.getElementById("toggle-lefty-mode");
         optLefty?.addEventListener("click", () => {
@@ -418,9 +605,12 @@ const RoutePlanner = {
             document.body.className = this.isLeftHanded ? "left-handed" : "right-handed";
         });
 
+        // Botón de alternar entre rutas alternativas.
         const btnAltSwitcher = document.getElementById("planner-alt-switcher");
         btnAltSwitcher?.addEventListener("click", () => this.cycleAlternativeRoute());
 
+        // Botón '+' (añadir punto en el centro del mapa). Si se está eligiendo el inicio de una ruta circular,
+        // el clic va al gestor circular en lugar de añadir un punto.
         const btnAdd = document.getElementById("planner-btn-add");
         btnAdd?.addEventListener("click", (e) => {
             e.stopPropagation();
@@ -436,19 +626,25 @@ const RoutePlanner = {
             }
         });
 
+        // Botón 'quitar último punto'.
         document.getElementById("planner-btn-remove")?.addEventListener("click", () => {
             if (this.points.length > 0) this.removePoint(this.points.length - 1);
         });
 
+        // Botones de limpiar/cancelar (borran toda la planificación) y de GPS.
         document.getElementById("planner-btn-clear")?.addEventListener("click", () => this.clearAllPoints());
         document.getElementById("planner-btn-cancel")?.addEventListener("click", () => this.clearAllPoints());
         document.getElementById("planner-btn-gps")?.addEventListener("click", () => geolocateControl?.trigger());
 
+        // Botón para mostrar/ocultar la gráfica de elevación.
         document.getElementById("btn-planner-graph")?.addEventListener("click", () => this.toggleGraph());
 
+        // Botones de zoom + y -.
         document.getElementById("btn-planner-zoomin")?.addEventListener("click", () => map?.zoomIn());
         document.getElementById("btn-planner-zoomout")?.addEventListener("click", () => map?.zoomOut());
 
+        // Candado de pantalla en móvil: desbloqueado = los toques añaden/mueven puntos; bloqueado = solo navegar.
+        // Al cambiar se actualiza si los marcadores se pueden arrastrar.
         const btnTouchLock = document.getElementById("planner-btn-touch-lock");
         const lockIcon = document.getElementById("planner-lock-icon");
 
@@ -471,6 +667,12 @@ const RoutePlanner = {
         });
     },
 
+    // ------------------------------------------------------------------
+    // Modales: guía rápida, atribuciones y novedades
+    // Los tres funcionan igual: abrir (carga contenido + cierra el panel de opciones),
+    // cerrar con el botón o pulsando fuera del cuadro.
+    // ------------------------------------------------------------------
+    // Eventos del modal de GUÍA RÁPIDA (contenido en window.PLANNER_GUIDE_DATA).
     setupGuideModalEvents() {
         const card = document.getElementById("planner-quick-guide-card");
         const modal = document.getElementById("planner-guide-modal");
@@ -492,6 +694,7 @@ const RoutePlanner = {
         });
     },
 
+    // Eventos del modal de ATRIBUCIONES (contenido en window.PLANNER_ATTRIBUTIONS_DATA).
     setupAttributionsModalEvents() {
         const modal = document.getElementById("planner-attributions-modal");
         const openBtn = document.getElementById("btn-open-attributions");
@@ -513,6 +716,7 @@ const RoutePlanner = {
         });
     },
 
+    // Eventos del modal de NOVEDADES / changelog (contenido en window.PLANNER_CHANGELOG_DATA).
     setupChangelogModalEvents() {
         const modal = document.getElementById("planner-changelog-modal");
         const openBtn = document.getElementById("btn-open-changelog");
@@ -534,6 +738,8 @@ const RoutePlanner = {
         });
     },
 
+    // Rellena el modal de novedades desde window.PLANNER_CHANGELOG_DATA (título, versión y secciones).
+    // Cada sección puede ser un encabezado (isHeader) o una tarjeta con icono, título y descripción.
     loadChangelogContent() {
         const contentContainer = document.getElementById("changelog-modal-content");
         const titleEl = document.getElementById("changelog-modal-title");
@@ -579,6 +785,7 @@ const RoutePlanner = {
         });
     },
 
+    // Al arrancar: si la versión de novedades es distinta de la última vista, abre el modal y guarda la versión.
     checkAndShowChangelog() {
         const data = window.PLANNER_CHANGELOG_DATA;
         if (!data) return;
@@ -594,6 +801,7 @@ const RoutePlanner = {
         }
     },
 
+    // Botón 'atrás' de Android: al pulsarlo una vez avisa; si se pulsa de nuevo en menos de 2 s, sale de la página.
     setupAndroidBackButton() {
         let lastBackPressTime = 0;
         const BACK_PRESS_INTERVAL = 2000;
@@ -613,6 +821,7 @@ const RoutePlanner = {
         });
     },
 
+    // Rellena el modal de la guía rápida desde window.PLANNER_GUIDE_DATA (solo la primera vez: usa dataset.loaded).
     loadGuideContent() {
         const contentContainer = document.getElementById("guide-modal-content");
         const titleEl = document.getElementById("guide-modal-title");
@@ -662,6 +871,8 @@ const RoutePlanner = {
         contentContainer.dataset.loaded = "true";
     },
 
+    // Rellena el modal de atribuciones desde window.PLANNER_ATTRIBUTIONS_DATA (solo la primera vez).
+    // Cada entrada puede llevar un enlace (link + linkText).
     loadAttributionsContent() {
         const contentContainer = document.getElementById("attributions-modal-content");
         const titleEl = document.getElementById("attributions-modal-title");
@@ -704,9 +915,17 @@ const RoutePlanner = {
         contentContainer.dataset.loaded = "true";
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN D: Interacción con el mapa
+    // Clic, clic derecho, teclado y pulsación larga. Todo requiere que el panel del
+    // planificador (route-planner-bottom-panel) esté visible.
+    // ------------------------------------------------------------------
+    // activateMapInteractions(): registra los gestos del usuario sobre el mapa.
     activateMapInteractions() {
         if (!map || typeof map.on !== 'function') return;
 
+        // En escritorio (puntero preciso) el cursor es una cruz y se puede añadir con un clic. En móvil hace falta
+        // desbloquear la pantalla con el candado (isTouchAddEnabled).
         const isDesktopPointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
         const mapContainer = map.getContainer();
 
@@ -714,6 +933,7 @@ const RoutePlanner = {
             mapContainer.style.cursor = 'crosshair';
         }
 
+        // Guarda la última posición del ratón para añadir puntos con la barra espaciadora.
         let lastMouseLngLat = null;
         map.on('mousemove', (e) => {
             lastMouseLngLat = e.lngLat;
@@ -722,6 +942,7 @@ const RoutePlanner = {
             lastMouseLngLat = null;
         });
 
+        // Clic izquierdo: añade un punto (o elige el inicio de una ruta circular). Se ignora justo tras arrastrar un marcador.
         map.on('click', (e) => {
             if (this.circularManager && this.circularManager.isSelectingStart) {
                 this.circularManager.handleMapClick(e.lngLat);
@@ -739,12 +960,16 @@ const RoutePlanner = {
             this.addPoint([e.lngLat.lng, e.lngLat.lat], "Punto");
         });
 
+        // Clic derecho: inserta un punto intermedio en el tramo más cercano.
         map.on('contextmenu', (e) => {
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none") return;
             this.insertIntermediatePoint(e.lngLat);
         });
 
+        // Atajos de teclado (se ignoran si se escribe en un campo de texto):
+        //   Espacio ...... añade un punto en la posición del ratón (o en el centro del mapa).
+        //   Ctrl/Cmd + Z . elimina el último punto.
         document.addEventListener('keydown', (e) => {
             const activeTag = document.activeElement?.tagName;
             if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
@@ -769,6 +994,8 @@ const RoutePlanner = {
             }
         });
 
+        // Pulsación larga en móvil (600 ms, solo con la pantalla desbloqueada): inserta un punto intermedio.
+        // Se cancela si el dedo se mueve más de 12 px o se levanta antes.
         let touchTimer = null;
         let startTouchCoord = null;
 
@@ -809,6 +1036,13 @@ const RoutePlanner = {
         }, { passive: true });
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN E: Gestión de puntos y tramos
+    // points y segments deben mantenerse sincronizados: siempre hay (puntos - 1) tramos.
+    // syncSegmentsArray() se encarga de ello tras cualquier cambio.
+    // ------------------------------------------------------------------
+    // Inserta un punto en medio de la ruta: busca el tramo cuyo punto medio esté más cerca del clic,
+    // hereda el perfil de ese tramo, lo ajusta a carretera y recalcula. Con menos de 2 puntos solo añade un punto.
     async insertIntermediatePoint(lngLat) {
         if (this.points.length < 2) {
             this.addPoint([lngLat.lng, lngLat.lat], "Punto");
@@ -863,6 +1097,8 @@ const RoutePlanner = {
         this.calcularRutaBRouter();
     },
 
+    // Mantiene segments sincronizado con points: crea tramos que falten (heredando color y perfil actual)
+    // o recorta los que sobren.
     syncSegmentsArray() {
         const expectedCount = Math.max(0, this.points.length - 1);
 
@@ -881,6 +1117,7 @@ const RoutePlanner = {
         }
     },
 
+    // Pone nombres automáticos a los puntos sin nombre personalizado: Inicio, Punto de paso N y Final.
     refreshAutoPointNames() {
         if (!Array.isArray(this.points) || this.points.length === 0) return;
 
@@ -900,7 +1137,12 @@ const RoutePlanner = {
         });
     },
 
-    async addPoint(lngLat, defaultName = "Punto") {
+    // Añade un punto al final (ajustándolo a carretera si el perfil no es manual).
+    // Con 2 o más puntos lanza el cálculo de la ruta.
+    // Tercer parámetro opcional: { skipRouteCalc: true } añade el punto SIN calcular la ruta. Sirve para
+    // añadir varios puntos seguidos (p. ej. la ruta circular) y llamar a calcularRutaBRouter() una sola vez
+    // al final. Si se omite, el comportamiento es el de siempre.
+    async addPoint(lngLat, defaultName = "Punto", options = {}) {
         const rawCoords = Array.isArray(lngLat) ? [lngLat[0], lngLat[1]] : [lngLat.lng, lngLat.lat];
         const snapRes = this.isManualStraightProfile(this.profile)
             ? { coords: rawCoords, snapped: false, skippedManual: true, outOfRange: false }
@@ -918,7 +1160,9 @@ const RoutePlanner = {
         this.renderMarkers();
         this.renderActiveDrawerTab();
 
-        if (this.points.length >= 2) {
+        if (options && options.skipRouteCalc) {
+            if (snapRes.outOfRange) this.showToast("Punto fuera del camino");
+        } else if (this.points.length >= 2) {
             this.showToast(snapRes.outOfRange ? "Punto fuera del camino" : "Calculando...");
             this.calcularRutaBRouter();
         } else {
@@ -927,6 +1171,7 @@ const RoutePlanner = {
         this.updateDynamicCursorLine();
     },
 
+    // Elimina el punto 'index'. Si quedan 2 o más recalcula la ruta; si no, limpia todo lo dibujado.
     removePoint(index) {
         if (this.points.length > 0 && index >= 0) {
             this.points.splice(index, 1);
@@ -964,6 +1209,7 @@ const RoutePlanner = {
         }
     },
 
+    // Intercambia el punto 'index' con el anterior (direction = -1) o el siguiente (+1) y recalcula.
     movePoint(index, direction) {
         const newIndex = index + direction;
         if (newIndex < 0 || newIndex >= this.points.length) return;
@@ -982,6 +1228,7 @@ const RoutePlanner = {
         }
     },
 
+    // Repinta la pestaña activa del panel lateral (puntos o tramos).
     renderActiveDrawerTab() {
         if (this.activeTab === 'points') {
             this.renderPointsListDrawer();
@@ -990,15 +1237,35 @@ const RoutePlanner = {
         }
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN F: Cálculo de la ruta con BRouter
+    // ------------------------------------------------------------------
+    // Devuelve el tiempo como texto ('1h 20m'). Usa el tiempo que da BRouter; si no lo hay, lo estima
+    // dividiendo la distancia por una velocidad media del perfil (tabla 'speeds', en km/h).
+    // Al añadir un perfil nuevo hay que añadir también su velocidad aquí.
     formatBRouterTime(totalSeconds, totalDistMeters, profile) {
         let seconds = totalSeconds;
         if (!seconds || isNaN(seconds) || seconds <= 0) {
             const speeds = {
                 "hiking-mountain": 4.0,
+                "hiking-beta": 3.8,
                 "trekking": 4.5,
+                "safety": 14.0,
+                "trekking-nosteps": 14.0,
+                "trekking-steep": 13.0,
+                "trekking-ignore-cr": 14.5,
                 "mtb": 12.0,
                 "gravel": 15.0,
                 "fastbike": 22.0,
+                "fastbike-lowtraffic": 22.0,
+                "fastbike-verylowtraffic": 21.0,
+                "shortest": 16.0,
+                "vm-forum-velomobile-schnell": 32.0,
+                "vm-forum-liegerad-schnell": 26.0,
+                "car-fast": 70.0,
+                "car-eco": 55.0,
+                "car-vario": 60.0,
+                "moped": 40.0,
                 "manual-straight": 5.0
             };
             const speedKmH = speeds[profile] || 4.5;
@@ -1016,6 +1283,15 @@ const RoutePlanner = {
         }
     },
 
+    // calcularRutaBRouter(): calcula la ruta completa y actualiza la interfaz.
+    // Tiene DOS modos:
+    //   A) Alternativas (maxAlternatives > 0, todos los tramos con el mismo perfil y no manual):
+    //      una única petición con todos los puntos, repetida para cada alternativa.
+    //   B) Por tramos (el resto de casos): una petición por cada par de puntos y luego se unen.
+    //      Los tramos 'manual-straight' no consultan a BRouter: se generan en línea recta.
+    // Las indicaciones de giro (voicehints) vienen en cada respuesta de BRouter con el formato
+    //   [índiceEnLaTraza, comando, nºSalidaRotonda, distanciaAlSiguiente, ángulo]
+    // y se guardan en routesList[].voiceHints para que exporter.js las pueda exportar.
     async calcularRutaBRouter() {
         if (this.points.length < 2) return;
         this.syncSegmentsArray();
@@ -1025,6 +1301,7 @@ const RoutePlanner = {
             const allSameProfile = this.segments.every(s => s.profile === firstProfile);
             const isManual = firstProfile === "manual-straight";
 
+            // --- MODO A: ruta única con alternativas ---
             if (this.maxAlternatives > 0 && allSameProfile && !isManual) {
                 const lonlatsStr = this.points.map(p => `${p.coords[0]},${p.coords[1]}`).join('|');
                 const altPromises = [];
@@ -1071,6 +1348,7 @@ const RoutePlanner = {
                     const distKm = (totalDistM / 1000).toFixed(2);
                     const timeStr = this.formatBRouterTime(totalSeconds, totalDistM, firstProfile);
 
+                    // Guarda las indicaciones de giro tal como las devuelve BRouter (índices relativos a esta ruta).
                     const voiceHints = Array.isArray(props.voicehints) ? props.voicehints : [];
 
                     validRoutes.push({
@@ -1093,6 +1371,7 @@ const RoutePlanner = {
                 }
             }
 
+            // --- MODO B: una petición por tramo (o línea recta si el tramo es manual) ---
             const segmentFetchPromises = [];
 
             for (let i = 0; i < this.points.length - 1; i++) {
@@ -1100,6 +1379,8 @@ const RoutePlanner = {
                 const p2 = this.points[i + 1].coords;
                 const segProfile = this.segments[i]?.profile || this.profile;
 
+                // Tramo manual: se interpola una línea recta con un punto cada ~100 m (mínimo 2 pasos) y
+                // se estima el tiempo a 5 km/h. No lleva indicaciones de giro.
                 if (segProfile === "manual-straight") {
                     const straightCoords = [];
                     const distanceMeters = this.haversine(p1[1], p1[0], p2[1], p2[0]);
@@ -1126,6 +1407,8 @@ const RoutePlanner = {
                         })
                     );
                 } else {
+                    // Tramo con BRouter: si la petición falla se usa una línea recta [p1, p2] como respaldo.
+                    // OJO: aquí hay una URL de BRouter (ver guía de mantenimiento al inicio del archivo).
                     const url = `https://brouter.de/brouter?lonlats=${p1[0]},${p1[1]}|${p2[0]},${p2[1]}&profile=${segProfile}&alternativeidx=0&turnInstructionMode=6&format=geojson`;
 
                     segmentFetchPromises.push(
@@ -1156,6 +1439,8 @@ const RoutePlanner = {
                 }
             }
 
+            // Espera a todos los tramos y los une en una sola traza. En cada tramo siguiente al primero se omite
+            // el primer punto (coincide con el último del tramo anterior).
             const segmentResults = await Promise.all(segmentFetchPromises);
 
             let combinedCoordinates = [];
@@ -1186,6 +1471,10 @@ const RoutePlanner = {
                     coordOffset += coords.length;
                 }
 
+                // Une las indicaciones de giro de los tramos: los índices locales de cada tramo se desplazan para que
+                // apunten a la traza combinada (startOffsetForHints + índice - 1 a partir del segundo tramo).
+                // NOTA: al pedir tramo a tramo, un giro justo en un punto intermedio puede no aparecer.
+                // exporter.js repite este mismo cálculo como respaldo (mapSegmentHintIndex).
                 if (Array.isArray(segRes.voiceHints) && segRes.voiceHints.length > 0) {
                     segRes.voiceHints.forEach(hint => {
                         if (!Array.isArray(hint) || hint.length < 2) return;
@@ -1201,6 +1490,7 @@ const RoutePlanner = {
                     });
                 }
 
+                // Suma distancia, desnivel positivo y negativo recorriendo la traza del tramo.
                 for (let j = 0; j < coords.length - 1; j++) {
                     const c1 = coords[j], c2 = coords[j + 1];
                     const dSeg = this.haversine(c1[1], c1[0], c2[1], c2[0]);
@@ -1210,7 +1500,7 @@ const RoutePlanner = {
                 }
             });
 
-            // Revalidar estado de proximidad contra la geometría real calculada por BRouter
+            // Marca como 'fuera del camino' los puntos que quedan a más de snapMaxMeters de la traza calculada.
             let anyOutOfRange = false;
             this.points.forEach((pt, pIdx) => {
                 const segProfile = this.segments[pIdx]?.profile || this.segments[pIdx - 1]?.profile || this.profile;
@@ -1225,6 +1515,8 @@ const RoutePlanner = {
                 }
             });
 
+            // Guarda la ruta resultante y la activa. El perfil por defecto (this.profile) solo se usa para estimar el tiempo
+            // cuando BRouter no lo devuelve (ver formatBRouterTime).
             const distKm = (totalDistM / 1000).toFixed(2);
             const timeStr = this.formatBRouterTime(totalSeconds, totalDistM, this.profile);
 
@@ -1251,12 +1543,18 @@ const RoutePlanner = {
         }
     },
 
+    // ------------------------------------------------------------------
+    // Rutas alternativas
+    // ------------------------------------------------------------------
+    // Pasa a la siguiente ruta alternativa (cíclico).
     cycleAlternativeRoute() {
         if (this.routesList.length <= 1) return;
         this.currentRouteIndex = (this.currentRouteIndex + 1) % this.routesList.length;
         this.activateRouteVariant(this.currentRouteIndex);
     },
 
+    // Activa la ruta 'index': guarda currentRouteData (lo que usa exporter.js), actualiza estadísticas,
+    // repinta la ruta, marcadores, etiquetas, máx/mín y la gráfica si está abierta, y el contador 'n/total'.
     activateRouteVariant(index) {
         this.currentRouteIndex = index;
         const activeRoute = this.routesList[index];
@@ -1283,6 +1581,7 @@ const RoutePlanner = {
         }
     },
 
+    // Muestra el botón de alternar rutas solo si hay más de una.
     updateAltButtonVisibility() {
         const btn = document.getElementById("planner-alt-switcher");
         if (btn) {
@@ -1290,6 +1589,10 @@ const RoutePlanner = {
         }
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN G: Utilidades y estadísticas
+    // ------------------------------------------------------------------
+    // Distancia en metros entre dos coordenadas (fórmula de Haversine). Ojo al orden: (lat1, lon1, lat2, lon2).
     haversine(lat1, lon1, lat2, lon2) {
         const R = 6371e3;
         const dLat = (lat2 - lat1) * Math.PI / 180;
@@ -1298,6 +1601,8 @@ const RoutePlanner = {
         return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     },
 
+    // Escribe distancia, tiempo y desniveles en la barra de estadísticas.
+    // Para vaciarla se llama con '--' en los cuatro valores.
     updateStats(dist, time, asc, desc) {
         document.getElementById("planner-stat-dist").innerText = `${dist} km`;
         document.getElementById("planner-stat-time").innerText = time;
@@ -1305,6 +1610,11 @@ const RoutePlanner = {
         document.getElementById("planner-stat-descent").innerText = `-${desc} m`;
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN H: Elementos visuales del mapa
+    // ------------------------------------------------------------------
+    // Línea discontinua negra desde el último punto hasta el centro del mapa, con la distancia como texto.
+    // Se actualiza en cada movimiento del mapa. Si no hay puntos, se elimina.
     updateDynamicCursorLine() {
         const sourceId = 'cursor-helper-source';
         const lineLayerId = 'cursor-helper-layer';
@@ -1374,6 +1684,8 @@ const RoutePlanner = {
         }
     },
 
+    // Pone una etiqueta con la distancia de cada tramo sobre la traza, cerca del punto medio del tramo.
+    // Los límites de cada tramo se buscan como el primer punto de la traza a menos de 50 m del inicio y del final.
     updateSegmentLabels() {
         if (this._segmentMarkers && Array.isArray(this._segmentMarkers)) {
             this._segmentMarkers.forEach(m => m.remove());
@@ -1447,6 +1759,7 @@ const RoutePlanner = {
         }
     },
 
+    // Dibuja dos marcadores en la traza: el punto más alto (▲ cian) y el más bajo (▼ naranja) con su altitud.
     renderMinMaxMarkers() {
         if (this._minMaxMarkers) {
             this._minMaxMarkers.forEach(m => m.remove());
@@ -1518,6 +1831,8 @@ const RoutePlanner = {
         });
     },
 
+    // Pinta la ruta en el mapa. Primero registra (una vez) la imagen SVG de la flecha de dirección y
+    // después llama a _executeLayerPainting(). Es asíncrono por la carga de la imagen.
     paintAllRoutes() {
         if (!map) return;
         this.clearRoute();
@@ -1545,6 +1860,11 @@ const RoutePlanner = {
         }
     },
 
+    // Crea las capas de la ruta (borrando antes las anteriores):
+    //   1. Alternativas inactivas: líneas discontinuas de colores con borde.
+    //   2. Ruta activa: si hay alternativas, una sola línea cian; si no, una línea por tramo con el color
+    //      de cada tramo (discontinua si el tramo es manual).
+    //   3. Flechas de dirección sobre la ruta activa.
     _executeLayerPainting() {
         if (!map || this.routesList.length === 0) return;
 
@@ -1552,7 +1872,6 @@ const RoutePlanner = {
 
         const altColors = ['#ff9800', '#ab47bc', '#4caf50'];
 
-        // 1. Rutas alternativas no seleccionadas
         this.routesList.forEach((route, idx) => {
             if (idx === this.currentRouteIndex) return;
 
@@ -1587,7 +1906,6 @@ const RoutePlanner = {
         const activeRoute = this.routesList[this.currentRouteIndex];
         if (!activeRoute || !activeRoute.coordinates || activeRoute.coordinates.length < 2) return;
 
-        // 2. Ruta activa en cian (#00e5ff)
         const activeGeojson = {
             type: 'Feature',
             geometry: { type: 'LineString', coordinates: activeRoute.coordinates }
@@ -1665,7 +1983,6 @@ const RoutePlanner = {
             }
         }
 
-        // 3. Flechas de sentido sobre la ruta activa
         if (!map.getSource('planned-route-arrows-source')) {
             map.addSource('planned-route-arrows-source', { type: 'geojson', data: activeGeojson });
         } else {
@@ -1689,6 +2006,9 @@ const RoutePlanner = {
         }
     },
 
+    // Elimina del mapa todas las capas y fuentes de la ruta.
+    // LÍMITES: borra hasta 10 alternativas y hasta 20 tramos. Con más de 20 tramos quedarían capas sin borrar:
+    // si se necesitan más, hay que ampliar los bucles de abajo.
     clearRoute() {
         if (!map) return;
         try {
@@ -1713,6 +2033,10 @@ const RoutePlanner = {
         } catch (e) {}
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN I: Limpieza, gráfica y avisos
+    // ------------------------------------------------------------------
+    // Borra TODA la planificación: puntos, tramos, rutas, marcadores, línea de cursor, etiquetas y gráfica.
     clearAllPoints() {
         this.points = [];
         this.segments = [];
@@ -1749,6 +2073,7 @@ const RoutePlanner = {
         this.showToast("Planificación limpia.");
     },
 
+    // Abre o cierra el panel de la gráfica de elevación y recoloca los botones de zoom y candado para que no la tapen.
     toggleGraph() {
         this.isGraphOpen = !this.isGraphOpen;
         const graphContainer = document.getElementById("planner-graph-container");
@@ -1773,6 +2098,7 @@ const RoutePlanner = {
         }
     },
 
+    // Cierra la gráfica de elevación y restablece la posición de los botones.
     hideGraph() {
         this.isGraphOpen = false;
         const graphContainer = document.getElementById("planner-graph-container");
@@ -1785,6 +2111,8 @@ const RoutePlanner = {
         if (touchLockBtn) touchLockBtn.style.bottom = "140px";
     },
 
+    // Muestra un mensaje breve en la franja de estado superior (banner-status-text). A los 2,8 s vuelve
+    // a mostrar el perfil activo. Se eliminan los emojis del texto.
     showToast(message) {
         const statusTextEl = document.getElementById("banner-status-text");
         if (!statusTextEl) return;
@@ -1800,16 +2128,32 @@ const RoutePlanner = {
         }, 2800);
     },
 
+    // Muestra en la franja de estado el nombre legible del perfil activo.
+    // Al añadir un perfil nuevo hay que añadir su nombre en la tabla 'profileNames'.
     updateDefaultProfileStatus() {
         const statusTextEl = document.getElementById("banner-status-text");
         if (!statusTextEl) return;
 
         const profileNames = {
             "hiking-mountain": "Senderismo",
+            "hiking-beta": "Senderismo (Beta)",
             "trekking": "Trekking",
+            "safety": "Trekking (Seguro)",
+            "trekking-nosteps": "Trekking (Sin escaleras)",
+            "trekking-steep": "Trekking (Pendientes)",
+            "trekking-ignore-cr": "Trekking (Sin rutas CR)",
             "mtb": "MTB",
             "gravel": "Gravel",
             "fastbike": "Carretera",
+            "fastbike-lowtraffic": "Carretera (Poco tráfico)",
+            "fastbike-verylowtraffic": "Carretera (Muy bajo tráfico)",
+            "shortest": "Carretera (Más corta)",
+            "vm-forum-velomobile-schnell": "Velomóvil rápido",
+            "vm-forum-liegerad-schnell": "Reclinada rápida",
+            "car-fast": "Coche (Rápido)",
+            "car-eco": "Coche (Económico)",
+            "car-vario": "Coche (Equilibrado)",
+            "moped": "Ciclomotor",
             "manual-straight": "Punto a punto (Recto)"
         };
 
@@ -1817,11 +2161,16 @@ const RoutePlanner = {
         statusTextEl.style.color = "var(--primary-cyan)";
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN J: Marcadores y listas laterales
+    // ------------------------------------------------------------------
+    // Un marcador se puede arrastrar en escritorio siempre, y en móvil solo con la pantalla desbloqueada.
     isPointDraggingAllowed() {
         const isDesktopPointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
         return isDesktopPointer ? true : Boolean(this.isTouchAddEnabled);
     },
 
+    // Activa o desactiva el arrastre de todos los marcadores y cambia el cursor (mano / puntero).
     updateMarkersDraggableState() {
         const canDrag = this.isPointDraggingAllowed();
         (this.markers || []).forEach((marker) => {
@@ -1835,6 +2184,9 @@ const RoutePlanner = {
         });
     },
 
+    // Redibuja los marcadores numerados de todos los puntos (naranja si el punto está fuera del camino).
+    // Al arrastrar un marcador: durante el arrastre actualiza las coordenadas; al soltar lo ajusta a
+    // carretera (si procede) y recalcula la ruta.
     renderMarkers() {
         if (!map) return;
         this.markers.forEach(m => m.remove());
@@ -1882,6 +2234,8 @@ const RoutePlanner = {
                 this.updateDynamicCursorLine();
             });
 
+            // Al soltar el marcador: ajuste a carretera, actualización del punto y recálculo de la ruta.
+            // isDraggingMarker se mantiene 300 ms para que el clic de soltar no añada un punto nuevo.
             marker.on('dragend', async () => {
                 el.style.borderWidth = "2px";
                 const lngLat = marker.getLngLat();
@@ -1927,6 +2281,8 @@ const RoutePlanner = {
         });
     },
 
+    // Pestaña 'Puntos' del panel lateral: lista editable. Cada fila tiene número, nombre (editable),
+    // subir, bajar, centrar el mapa en el punto y borrar.
     renderPointsListDrawer() {
         const container = document.getElementById("planner-points-items-container");
         const countLabel = document.getElementById("planner-points-count");
@@ -2020,6 +2376,8 @@ const RoutePlanner = {
         });
     },
 
+    // Pestaña 'Tramos' del panel lateral: para cada tramo permite cambiar el nombre, el color y el perfil.
+    // Cambiar el perfil recalcula la ruta.
     renderSegmentsListDrawer() {
         const container = document.getElementById("planner-points-items-container");
         const countLabel = document.getElementById("planner-points-count");
@@ -2034,13 +2392,60 @@ const RoutePlanner = {
             return;
         }
 
-        const profileOptions = [
-            { value: "hiking-mountain", label: "Senderismo" },
-            { value: "trekking", label: "Trekking" },
-            { value: "mtb", label: "MTB" },
-            { value: "gravel", label: "Gravel" },
-            { value: "fastbike", label: "Carretera" },
-            { value: "manual-straight", label: "Punto a punto (Recto)" }
+        // Lista de perfiles del selector de cada tramo, agrupados. Al añadir un perfil nuevo hay que
+        // añadirlo aquí (y en formatBRouterTime, updateDefaultProfileStatus y el HTML).
+        const profileGroups = [
+            {
+                label: "Senderismo",
+                options: [
+                    { value: "hiking-mountain", label: "Montaña estándar" },
+                    { value: "hiking-beta", label: "Senderos técnicos (Beta)" }
+                ]
+            },
+            {
+                label: "Trekking",
+                options: [
+                    { value: "trekking", label: "Estándar" },
+                    { value: "safety", label: "Seguro / Carril bici" },
+                    { value: "trekking-nosteps", label: "Sin escaleras" },
+                    { value: "trekking-steep", label: "Pendientes fuertes" },
+                    { value: "trekking-ignore-cr", label: "Ignorar rutas ciclistas" }
+                ]
+            },
+            {
+                label: "Bici de montaña y gravel",
+                options: [
+                    { value: "mtb", label: "MTB" },
+                    { value: "gravel", label: "Gravel" }
+                ]
+            },
+           {
+    label: "Ciclismo de carretera",
+    options: [
+        { value: "fastbike", label: "Carretera rápida estándar" },
+        { value: "fastbike-lowtraffic", label: "Carretera poco tráfico" },
+        { value: "fastbike-verylowtraffic", label: "Carretera tráfico muy bajo" },
+        { value: "shortest", label: "Carretera más corta" },
+        { value: "vm-forum-velomobile-schnell", label: "Velomóvil rápido" },
+        { value: "vm-forum-liegerad-schnell", label: "Bicicleta reclinada rápida" }
+    ]
+},
+
+            {
+                label: "Coche y ciclomotor",
+                options: [
+                    { value: "car-fast", label: "Coche rápido" },
+                    { value: "car-eco", label: "Coche económico" },
+                    { value: "car-vario", label: "Coche equilibrado" },
+                    { value: "moped", label: "Ciclomotor" }
+                ]
+            },
+            {
+                label: "Manual",
+                options: [
+                    { value: "manual-straight", label: "Punto a punto (Recto)" }
+                ]
+            }
         ];
 
         this.segments.forEach((seg, index) => {
@@ -2108,14 +2513,19 @@ const RoutePlanner = {
                 border-radius: 6px; padding: 2px 6px; font-size: 0.75rem; outline: none; cursor: pointer;
             `;
 
-            profileOptions.forEach(opt => {
-                const optEl = document.createElement("option");
-                optEl.value = opt.value;
-                optEl.innerText = opt.label;
-                if (seg.profile === opt.value) {
-                    optEl.selected = true;
-                }
-                profileSelect.appendChild(optEl);
+            profileGroups.forEach(group => {
+                const optGroup = document.createElement("optgroup");
+                optGroup.label = group.label;
+                group.options.forEach(opt => {
+                    const optEl = document.createElement("option");
+                    optEl.value = opt.value;
+                    optEl.innerText = opt.label;
+                    if (seg.profile === opt.value) {
+                        optEl.selected = true;
+                    }
+                    optGroup.appendChild(optEl);
+                });
+                profileSelect.appendChild(optGroup);
             });
 
             ['click', 'focus', 'touchstart', 'pointerdown'].forEach(evt => {
@@ -2141,6 +2551,12 @@ const RoutePlanner = {
         });
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN K: Gráfica de elevación
+    // ------------------------------------------------------------------
+    // Dibuja el perfil de elevación como un SVG dentro de 'elevation-svg-wrapper':
+    // eje X = distancia acumulada, eje Y = altitud (con margen del 10 %), rejilla y etiquetas.
+    // Muestra el rango mínimo/máximo en 'graph-elevation-range'.
     renderElevationGraph(coordinates) {
         const wrapper = document.getElementById("elevation-svg-wrapper");
         const rangeLabel = document.getElementById("graph-elevation-range");
@@ -2246,5 +2662,7 @@ const RoutePlanner = {
     }
 };
 
+// Se expone el planificador globalmente (lo usan otros archivos, p. ej. exporter.js).
 window.RoutePlanner = RoutePlanner;
+// Arranque: inicializa el planificador cuando el DOM está listo.
 document.addEventListener("DOMContentLoaded", () => RoutePlanner.init());

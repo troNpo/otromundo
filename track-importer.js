@@ -3,14 +3,64 @@
 // Incluye capa de referencia semitransparente violeta (#b55cff) bajo el track importado
 // y marcadores nativos de MapLibre GL con popup al estilo geocoder.js para waypoints (<wpt> / KML <Point>)
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este módulo gestiona la importación de archivos externos .gpx y .kml desde el panel
+// lateral de opciones ('#import-gpx-input'), ofreciendo dos flujos de trabajo:
+//   1. Track Original Editable ('original-track', opción por defecto):
+//        - Conserva intacta la geometría original del track, dividiéndolo en hasta 8 nodos
+//          de control editables en el mapa.
+//        - Intercepta 'RoutePlanner.calcularRutaBRouter' (hookPlannerForOriginalSegments) para
+//          que los tramos no modificados mantengan sus coordenadas exactas; si el usuario
+//          mueve un nodo más de 25 metros, ese tramo pasa automáticamente a calcularse con BRouter.
+//   2. Adaptación con BRouter (perfiles trekking, MTB, carretera, etc.):
+//        - Simplifica la traza original a ~10 puntos clave mediante el algoritmo
+//          Ramer-Douglas-Peucker (simplifyTrack / rdp) y delega el enrutado a BRouter.
+//   3. En ambos modos:
+//        - Dibuja una línea de referencia violeta semitransparente ('otromundo-imported-track-ref-layer')
+//          debajo de la ruta para comparar cualquier modificación con el track original.
+//        - Extrae los waypoints (<wpt> en GPX o <Point> en KML) y los pinta como pines ámbar (#ffab00)
+//          con píldoras flotantes que se muestran/ocultan automáticamente según la distancia al
+//          centro del mapa (checkPopupVisibilityByCenter).
+//
+// Dependencias externas:
+//   - window.map / maplibregl: instancia global de MapLibre GL y librería MapLibre.
+//   - window.RoutePlanner: planificador principal (usa clearAllPoints, calcularRutaBRouter,
+//     syncSegmentsArray, renderMarkers, renderActiveDrawerTab, activateRouteVariant,
+//     updateAltButtonVisibility, updateDefaultProfileStatus, formatBRouterTime, haversine, showToast).
+//   - HTML (index.html): '#import-gpx-input', '#import-profile-select',
+//     '#side-panel-planner-options', 'input[name="brouter-profile"]'.
+//   - Iconos: 'ui-icons/fi-rr-trash.svg'.
+//
+// Puntos críticos / detalles técnicos:
+//   - Tolerancia de anclaje en 'original-track': 25 metros entre los extremos del segmento y
+//     los nodos de control ('startMoved' / 'endMoved'). Si se supera, el segmento deja de ser
+//     'original-track' y se recalcula con el perfil activo.
+//   - Filtrado de waypoints en KML (parseKML): ignora <Point> situados dentro de carpetas de
+//     traza/ruta/segmento o cuyos nombres coincidan con los nodos generados al exportar desde
+//     OtroMundo ("Inicio", "Fin", "Paso", "Punto N") para evitar duplicar vértices de ruta como POIs.
+//   - Persistencia tras 'style.load' y limpieza: hookPlannerClearAndStyleEvents() redibuja
+//     la línea violeta y los waypoints si cambia el mapa base, y los borra al ejecutar clearAllPoints().
+// ------------------------------------------------------------------
 
 const TrackImporter = {
+    // ESTADO E IDENTIFICADORES DE CAPA:
+    //   referenceSourceId . ID de la fuente GeoJSON para la traza de referencia violeta.
+    //   referenceLayerId .. ID de la capa lineal violeta en MapLibre GL.
+    //   referenceCoords ... array de pares [lon, lat] del track importado completo.
+    //   importedWaypoints . lista de waypoints extraídos ({ lat, lon, ele, name, desc }).
+    //   waypointItems ..... registros activos { coords, marker, popup } para gestionar ciclo de vida.
     referenceSourceId: "otromundo-imported-track-ref-source",
     referenceLayerId: "otromundo-imported-track-ref-layer",
     referenceCoords: null,
     importedWaypoints: [],
     waypointItems: [],
 
+    // ------------------------------------------------------------------
+    // SECCIÓN A: Inicialización y acceso al mapa
+    // ------------------------------------------------------------------
+    // init(): punto de entrada. Configura el selector de modo, el input de archivo y los hooks.
     init() {
         this.setupImportModeOptions();
         this.setupFileInputListener();
@@ -18,13 +68,17 @@ const TrackImporter = {
         this.hookPlannerClearAndStyleEvents();
     },
 
+    // Devuelve la instancia activa de MapLibre GL comprobando tanto 'map' global como 'window.map'.
     getMap() {
         if (typeof map !== "undefined" && map) return map;
         if (window.map) return window.map;
         return null;
     },
 
-    // Elimina los marcadores nativos y popups de waypoints importados
+    // ------------------------------------------------------------------
+    // SECCIÓN B: Gestión de Waypoints importados (marcadores y popups)
+    // ------------------------------------------------------------------
+    // Elimina del mapa todos los marcadores nativos y popups de waypoints importados.
     clearWaypointMarkers() {
         if (Array.isArray(this.waypointItems)) {
             this.waypointItems.forEach(item => {
@@ -37,13 +91,13 @@ const TrackImporter = {
         this.waypointItems = [];
     },
 
-    // Limpia waypoints y marcadores nativos
+    // Vacía tanto la lista de datos de waypoints como sus marcadores en el mapa.
     clearImportedWaypoints() {
         this.importedWaypoints = [];
         this.clearWaypointMarkers();
     },
 
-    // Crea el marcador nativo de MapLibre siguiendo la estética de geocoder.js
+    // Crea el elemento DOM circular ámbar (#ffab00) para un marcador de waypoint.
     createNativeWaypointElement(wp) {
         const el = document.createElement("div");
         el.className = "waypoint-marker-pin";
@@ -59,6 +113,7 @@ const TrackImporter = {
     },
 
     // Construye el contenido DOM del popup con la misma estructura de píldora que geocoder.js
+    // (nombre + altitud/descripción opcionales + botón de papelera para eliminar el waypoint).
     buildWaypointPopupContent(wp, idx, onDelete) {
         const title = wp.name || `Waypoint ${idx + 1}`;
         const metaParts = [];
@@ -93,7 +148,8 @@ const TrackImporter = {
         return popupContent;
     },
 
-    // Igual que checkPopupVisibilityByCenter() de geocoder.js para cada waypoint importado
+    // Igual que checkPopupVisibilityByCenter() de geocoder.js para cada waypoint importado:
+    // abre automáticamente los popups cercanos al centro de pantalla según el nivel de zoom y cierra los lejanos.
     checkPopupVisibilityByCenter() {
         const mapObj = this.getMap();
         if (!mapObj || !Array.isArray(this.waypointItems) || this.waypointItems.length === 0) return;
@@ -115,7 +171,7 @@ const TrackImporter = {
         });
     },
 
-    // Renderiza los waypoints importados usando marcadores nativos de MapLibre GL
+    // Renderiza los waypoints importados usando marcadores nativos de MapLibre GL y sus popups asociados.
     renderWaypointMarkers(waypoints = null) {
         if (Array.isArray(waypoints)) {
             this.importedWaypoints = waypoints;
@@ -183,7 +239,11 @@ const TrackImporter = {
         this.checkPopupVisibilityByCenter();
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN C: Capa de referencia violeta (#b55cff) y eventos del mapa
+    // ------------------------------------------------------------------
     // Dibuja o actualiza la capa semitransparente violeta de referencia bajo la ruta
+    // para conservar una guía visual de la traza original importada.
     renderReferenceLayer(coords) {
         if (Array.isArray(coords) && coords.length >= 2) {
             this.referenceCoords = coords.map(c => [Number(c[0]), Number(c[1])]);
@@ -245,7 +305,7 @@ const TrackImporter = {
         }
     },
 
-    // Elimina la capa violeta de referencia
+    // Elimina la capa y fuente GeoJSON violeta de referencia del mapa.
     clearReferenceLayer() {
         this.referenceCoords = null;
         const mapObj = this.getMap();
@@ -261,7 +321,8 @@ const TrackImporter = {
         } catch (err) {}
     },
 
-    // Mantiene la capa violeta y los waypoints al cambiar de estilo, actualiza visibilidad en move y limpia al borrar
+    // Mantiene la capa violeta y los waypoints al cambiar de estilo ('style.load'),
+    // actualiza visibilidad de popups en 'move' y limpia todo al pulsar borrar en RoutePlanner.
     hookPlannerClearAndStyleEvents() {
         const waitForMap = setInterval(() => {
             const mapObj = this.getMap();
@@ -298,7 +359,11 @@ const TrackImporter = {
         }, 150);
     },
 
-    // Configura las opciones del desplegable de importación
+    // ------------------------------------------------------------------
+    // SECCIÓN D: Selector de modo e interceptación híbrida de BRouter
+    // ------------------------------------------------------------------
+    // Configura las opciones del desplegable '#import-profile-select' eliminando 'manual-straight'
+    // e insertando 'Track Original (Sin recalcular)' como primera opción activa.
     setupImportModeOptions() {
         const profileSelect = document.getElementById('import-profile-select');
         if (!profileSelect) return;
@@ -317,7 +382,10 @@ const TrackImporter = {
         }
     },
 
-    // Intercepta el cálculo de BRouter para preservar intactos los segmentos marcados como 'original-track'
+    // Intercepta el cálculo de BRouter para preservar intactos los segmentos marcados como 'original-track'.
+    // Si algún segmento tiene profile === 'original-track', resuelve tramo por tramo:
+    //   - Si sus nodos extremos no se han desplazado más de 25 m, reutiliza sus coordenadas originales.
+    //   - Si el usuario movió un extremo o cambió el perfil del tramo, consulta BRouter o traza recta.
     hookPlannerForOriginalSegments() {
         const waitForPlanner = setInterval(() => {
             const planner = window.RoutePlanner;
@@ -345,6 +413,7 @@ const TrackImporter = {
                         const seg = this.segments[i];
                         const segProfile = seg?.profile || this.profile;
 
+                        // Comprueba si el tramo original conserva sus extremos dentro de un margen de 25 m
                         if (segProfile === 'original-track' && Array.isArray(seg.coordinates) && seg.coordinates.length >= 2) {
                             const firstC = seg.coordinates[0];
                             const lastC = seg.coordinates[seg.coordinates.length - 1];
@@ -401,6 +470,7 @@ const TrackImporter = {
 
                     const segmentResults = await Promise.all(segmentPromises);
 
+                    // Ensambla las coordenadas de todos los tramos y calcula distancia, desnivel y tiempo
                     let combinedCoordinates = [];
                     let totalDistM = 0;
                     let totalAscent = 0;
@@ -452,6 +522,10 @@ const TrackImporter = {
         }, 150);
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN E: Lectura de archivos (GPX / KML), simplificación RDP e inyección
+    // ------------------------------------------------------------------
+    // Escucha el cambio en '#import-gpx-input' y resetea su valor tras leer para permitir reimportar.
     setupFileInputListener() {
         const fileInput = document.getElementById('import-gpx-input');
         fileInput?.addEventListener('change', (e) => {
@@ -463,6 +537,7 @@ const TrackImporter = {
         });
     },
 
+    // Lee el archivo seleccionado (.gpx o .kml), extrae traza y waypoints y ejecuta el modo elegido.
     async processFile(file) {
         try {
             const text = await file.text();
@@ -506,7 +581,8 @@ const TrackImporter = {
         }
     },
 
-    // Carga el track original exacto (sin modificar su geometría) y crea nodos editables sobre él
+    // Carga el track original exacto (sin modificar su geometría) y crea hasta 8 nodos editables sobre él,
+    // repartiendo los puntos intermedios en segmentos de tipo 'original-track'.
     async injectOriginalTrackEditable(rawCoordinates, refCoords = null, waypoints = []) {
         if (typeof window.RoutePlanner === 'undefined') return;
         const planner = window.RoutePlanner;
@@ -581,6 +657,7 @@ const TrackImporter = {
         }
     },
 
+    // Analiza XML GPX extrayendo puntos de traza/ruta ('trkpt, rtept') y waypoints ('wpt').
     parseGPX(gpxText) {
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(gpxText, "text/xml");
@@ -620,6 +697,8 @@ const TrackImporter = {
         return { coordinates, waypoints };
     },
 
+    // Analiza XML KML extrayendo líneas ('LineString coordinates') y puntos de interés ('Placemark > Point'),
+    // descartando puntos que pertenezcan a carpetas de traza o nodos genéricos ("Inicio", "Fin", "Paso", "Punto N").
     parseKML(kmlText) {
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(kmlText, "text/xml");
@@ -643,6 +722,7 @@ const TrackImporter = {
             });
         });
 
+        // Respaldo: si no había <LineString>, lee <coordinates> que no pertenezcan a un <Point>
         if (coordinates.length === 0) {
             const allCoordsElements = xmlDoc.querySelectorAll('coordinates');
             allCoordsElements.forEach(el => {
@@ -704,6 +784,7 @@ const TrackImporter = {
         return { coordinates, waypoints };
     },
 
+    // Calcula la distancia perpendicular (en grados) de un punto 'p' al segmento 'p1-p2' para RDP.
     getPerpendicularDistance(p, p1, p2) {
         let x = p.lon, y = p.lat;
         let x1 = p1.lon, y1 = p1.lat;
@@ -728,6 +809,7 @@ const TrackImporter = {
         return Math.sqrt(dx * dx + dy * dy);
     },
 
+    // Algoritmo recursivo Ramer-Douglas-Peucker para reducir vértices manteniendo la forma del track.
     rdp(points, epsilon) {
         if (points.length <= 2) return points;
 
@@ -752,6 +834,7 @@ const TrackImporter = {
         }
     },
 
+    // Ajusta iterativamente la tolerancia 'epsilon' de RDP para aproximar la traza a 'targetPoints' (10 por defecto).
     simplifyTrack(points, targetPoints = 10) {
         if (points.length <= targetPoints) return points;
 
@@ -788,6 +871,8 @@ const TrackImporter = {
         return simplified;
     },
 
+    // Carga los puntos simplificados en RoutePlanner bajo el perfil BRouter seleccionado
+    // y lanza el recálculo manteniendo visible la capa de referencia violeta y los waypoints.
     async injectIntoPlanner(waypoints, profile, refCoords = null, importedWaypoints = []) {
         if (typeof window.RoutePlanner === 'undefined') return;
 
@@ -849,6 +934,7 @@ const TrackImporter = {
     }
 };
 
+// Se expone globalmente y se inicializa cuando el DOM esté listo.
 window.TrackImporter = TrackImporter;
 document.addEventListener('DOMContentLoaded', () => {
     TrackImporter.init();

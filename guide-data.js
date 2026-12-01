@@ -33,8 +33,8 @@ window.PLANNER_GUIDE_DATA = {
     },
     {
       "icon": "ui-icons/fi-rr-map-marker-plus.svg",
-      "title": "Puntos de Interés (POIs)",
-      "desc": "Activa el botón flotante de POI para colocar puntos de interés (fuentes, cimas, refugios, miradores, precauciones...) sin modificar el trazado de la ruta, elegir icono del catálogo y moverlos desde su ficha de edición."
+      "title": "Puntos de Interés (POIs) e Integración en Ruta",
+      "desc": "Activa el botón flotante de POI para situar puntos personalizados (lugares, fuentes, cimas, giros o salidas de glorieta). Desde su ficha o desde la pestaña POIs puedes elegir icono, moverlos en el mapa o integrarlos como puntos de paso activos dentro del trazado calculado."
     },
     {
       "icon": "ui-icons/fi-rr-square-minus.svg",
@@ -59,7 +59,7 @@ window.PLANNER_GUIDE_DATA = {
     {
       "icon": "ui-icons/fi-rr-user-roadmap.svg",
       "title": "Perfiles de Enrutamiento",
-      "desc": "Elige entre Senderismo, Trekking, MTB, Gravel, Carretera o Punto a Punto (recto manual) y confirma con ✓. Activa 'Aplicar solo a nuevos puntos' si quieres combinar distintos perfiles en una misma ruta."
+      "desc": "Selecciona el perfil adaptado a tu actividad (Senderismo, Trekking, MTB, Gravel, Carretera, modalidades ampliadas o Punto a Punto manual) y confirma con ✓. Activa 'Aplicar solo a nuevos puntos' para combinar distintos perfiles en una misma ruta."
     },
     {
       "icon": "ui-icons/fi-rr-grow-graphs-box.svg",
@@ -69,7 +69,7 @@ window.PLANNER_GUIDE_DATA = {
     {
       "icon": "ui-icons/fi-rr-list-timeline.svg",
       "title": "Gestión de Puntos, Tramos, Acciones y POIs",
-      "desc": "Accede a la lista lateral para gestionar tus Puntos, Tramos, Acciones y POIs: renombrar marcadores, reordenar su secuencia, cambiar el perfil individual de un tramo, asignar colores, controlar etiquetas de POIs y usar Acciones rápidas (viaje de ida y vuelta por el mismo camino o final a principio, invertir sentido, y ocultar o eliminar puntos intermedios)."
+      "desc": "Accede al panel lateral para gestionar Puntos, Tramos, Acciones y POIs: renombrar marcadores, reordenar su secuencia, cambiar el perfil o color de cada tramo, usar Acciones rápidas (ida y vuelta, invertir sentido, ocultar/eliminar puntos intermedios) y crear POIs al instante desde el centro del mapa, pegando coordenadas/enlaces geo: o buscando lugares en Nominatim."
     },
     {
       "isHeader": true,

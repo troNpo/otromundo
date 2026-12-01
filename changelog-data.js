@@ -1,7 +1,37 @@
 window.PLANNER_CHANGELOG_DATA = {
-    "version": "V1.4.1",
+    "version": "V1.5",
     "title": "Novedades en OtroMundo",
     "sections": [
+        {
+            "isHeader": true,
+            "title": "V1.5 (01/12/26) - Novedades",
+            "icon": "ui-icons/fi-rr-star.svg"
+        },
+        {
+            "title": "Exportación en formato KMZ con iconos offline integrados",
+            "desc": "Nueva opción de exportación en archivo comprimido .kmz que empaqueta el trazado junto con los iconos SVG locales de indicaciones de giro, glorietas y POIs personalizados para su visualización completa sin conexión en OruxMaps y visores compatibles.",
+            "icon": "ui-icons/fi-rr-file-download.svg"
+        },
+        {
+            "title": "POIs integrables en el trazado de la ruta",
+            "desc": "Posibilidad de incluir cualquier Punto de Interés como punto de paso activo en la ruta (desde su ficha o con acceso rápido en la lista), conservando su icono personalizado en el mapa con indicador numérico de orden.",
+            "icon": "ui-icons/fi-rr-route.svg"
+        },
+        {
+            "title": "Creación rápida de POIs por coordenadas, enlace geo: y Nominatim",
+            "desc": "Nueva tarjeta unificada en la pestaña POIs para añadir puntos desde la diana central, pegando coordenadas decimales o URIs geo:, o buscando lugares directamente mediante el buscador Nominatim.",
+            "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+        },
+        {
+            "title": "Catálogo de iconos de dirección, giros y glorietas",
+            "desc": "Nueva pestaña Dirección / Giros con 26 iconos de señalización (giros, desvíos, bifurcaciones y las 7 salidas de glorieta) para señalizar maniobras clave sobre el mapa y en exportación.",
+            "icon": "ui-icons/fi-rr-map.svg"
+        },
+        {
+            "title": "Ampliación de perfiles de planificación",
+            "desc": "Incorporación de nuevos perfiles de enrutamiento para adaptar con mayor precisión el cálculo de trazados según la actividad y el terreno.",
+            "icon": "ui-icons/fi-rr-user-roadmap.svg"
+        },
         {
             "isHeader": true,
             "title": "V1.4.1 (29/11/26) - Mejoras",

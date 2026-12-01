@@ -1,8 +1,52 @@
 // ==========================================
 // RELIEF-LAYER.JS - Sombreado de Relieve 3D (Hillshade) en tiempo real usando Mapterhorn DEM (Terrarium)
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este módulo añade una capa nativa de sombreado orográfico ('hillshade' por GPU en MapLibre GL JS)
+// usando teselas de elevación DEM de Mapterhorn en formato Terrarium, con control en tiempo real
+// del ángulo solar y de la intensidad del sombreado.
+//
+// Flujo de funcionamiento:
+//   1. Al arrancar (init), recupera el estado activo y los ajustes desde localStorage.
+//   2. Inyecta la tarjeta desplegable ('otromundo-relief-card') en el panel lateral de mapas base
+//      ('#side-panel-maps .side-drawer-body'), situándola justo debajo de la última tarjeta
+//      temática disponible (orientación, pendientes o curvas de nivel).
+//   3. Espera a que 'window.map' esté listo (setupMapListeners), elimina cualquier capa
+//      hillshade fija que trajera el estilo JSON externo (cleanupFixedHillshadeLayers) y
+//      reaplica la capa dinámica cada vez que cambia el estilo base ('style.load').
+//   4. Antes de crear una fuente DEM nueva, comprueba si el estilo ya tiene una fuente
+//      'raster-dem' (por ejemplo 'terrarium-dem' usada para el terreno 3D) para reutilizarla
+//      sin duplicar descargas de teselas.
+//
+// Dependencias externas:
+//   - window.map: instancia global de MapLibre GL (creada en app-planner.js).
+//   - window.RoutePlanner.showToast (opcional): notificaciones breves en el banner superior.
+//   - HTML (index.html): '#side-panel-maps .side-drawer-body' y clases CSS '.switch', '.slider-round'.
+//   - Icono: 'ui-icons/fi-rr-mountains.svg'.
+//
+// Almacenamiento local (localStorage):
+//   - otromundo_relief_enabled ... 'true' / 'false' (si el sombreado estaba activado).
+//   - otromundo_relief_settings .. JSON con { exaggeration, sunDirection, shadowColor, highlightColor }.
+//
+// Puntos críticos / detalles técnicos:
+//   - Orden de capas (getBeforeLayerId): soporta dos propiedades personalizadas en la raíz del
+//     JSON del estilo ('otromundoReliefBefore' y 'otromundoReliefAfter') para controlar con
+//     precisión dónde se inserta el sombreado en estilos complejos; si no existen, lo coloca
+//     por debajo de pendientes, curvas de nivel, rutas, vías y etiquetas.
+//   - Si se reutiliza una fuente DEM del estilo (p. ej. 'terrarium-dem'), removeReliefLayer()
+//     elimina la capa 'otromundo-relief-hillshade-layer' pero solo borra 'otromundo-relief-dem-source'
+//     si fue creada por este módulo.
+// ------------------------------------------------------------------
 
 const ReliefLayerManager = {
+    // ESTADO, IDENTIFICADORES Y CONFIGURACIÓN POR DEFECTO:
+    //   isEnabled ...... si el sombreado de relieve está activo en el mapa.
+    //   sourceId ....... ID de la fuente raster-dem propia (si el estilo no trae 'terrarium-dem').
+    //   layerId ........ ID de la capa hillshade en MapLibre GL.
+    //   demUrlTemplate . teselas DEM de Mapterhorn codificadas en Terrarium (hasta zoom 14).
+    //   settings ....... intensidad (exaggeration), azimut solar (grados) y paleta de luces/sombras.
     isEnabled: false,
     sourceId: "otromundo-relief-dem-source",
     layerId: "otromundo-relief-hillshade-layer",
@@ -14,12 +58,17 @@ const ReliefLayerManager = {
         highlightColor: "#ffffff"
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN A: Arranque y persistencia en localStorage
+    // ------------------------------------------------------------------
+    // init(): punto de entrada. Carga preferencias, crea la tarjeta UI y engancha el mapa.
     init() {
         this.loadSavedSettings();
         this.injectUIControls();
         this.setupMapListeners();
     },
 
+    // Recupera el estado de activación y los parámetros visuales guardados en localStorage.
     loadSavedSettings() {
         try {
             const savedEnabled = localStorage.getItem("otromundo_relief_enabled");
@@ -36,6 +85,7 @@ const ReliefLayerManager = {
         }
     },
 
+    // Guarda el estado activo y los ajustes actuales en localStorage.
     saveSettings() {
         try {
             localStorage.setItem("otromundo_relief_settings", JSON.stringify(this.settings));
@@ -43,9 +93,14 @@ const ReliefLayerManager = {
         } catch (e) {}
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN B: Interfaz de usuario (panel lateral de mapas)
+    // ------------------------------------------------------------------
     // ==========================================
     // 1. INYECTAR TARJETA EN EL PANEL DE MAPAS BASE
     // ==========================================
+    // Crea 'otromundo-relief-card' en '#side-panel-maps .side-drawer-body' con interruptor
+    // principal, selector de orientación solar (315°, 270°, 180°, 90°) y deslizador de intensidad.
     injectUIControls() {
         const mapsDrawerBody = document.querySelector("#side-panel-maps .side-drawer-body");
         if (!mapsDrawerBody || document.getElementById("otromundo-relief-card")) return;
@@ -113,6 +168,7 @@ const ReliefLayerManager = {
             </div>
         `;
 
+        // Inserta la tarjeta tras orientación, pendientes o curvas de nivel (si ya existen) para mantener orden visual
         const aspectCard = document.getElementById("otromundo-aspect-card");
         const slopeCard = document.getElementById("otromundo-slope-card");
         const contourCard = document.getElementById("otromundo-contour-card");
@@ -124,6 +180,7 @@ const ReliefLayerManager = {
             mapsDrawerBody.appendChild(card);
         }
 
+        // Referencias DOM y listeners de controles
         const checkbox = document.getElementById("toggle-relief-layer");
         const toggleRow = document.getElementById("relief-toggle-row");
         const settingsBtn = document.getElementById("btn-toggle-relief-settings");
@@ -167,6 +224,7 @@ const ReliefLayerManager = {
             handleActivationChange(e.target.checked);
         });
 
+        // Actualizaciones en vivo de azimut solar e intensidad sin recargar fuentes DEM
         sunSelect?.addEventListener("change", (e) => {
             this.settings.sunDirection = parseFloat(e.target.value);
             this.saveSettings();
@@ -181,9 +239,14 @@ const ReliefLayerManager = {
         });
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN C: Gestión de capa Hillshade en MapLibre GL JS
+    // ------------------------------------------------------------------
     // ==========================================
     // 2. GESTIÓN DE LA CAPA HILLSHADE NATIVA (GPU) EN MAPLIBRE GL JS
     // ==========================================
+    // Espera a que 'window.map' exista (polling cada 150 ms), limpia posibles sombreados estáticos
+    // del estilo cargado y vuelve a inyectar el sombreado dinámico tras cada 'style.load' (200 ms).
     setupMapListeners() {
         const waitForMap = setInterval(() => {
             const mapObj = window.map;
@@ -284,6 +347,8 @@ const ReliefLayerManager = {
         return undefined;
     },
 
+    // Añade la capa 'otromundo-relief-hillshade-layer' al mapa reutilizando una fuente DEM existente
+    // o creando 'otromundo-relief-dem-source' si el mapa base no incluye relieve DEM.
     applyReliefLayer() {
         const mapObj = window.map;
         if (!mapObj) return;
@@ -325,6 +390,7 @@ const ReliefLayerManager = {
         );
     },
 
+    // Modifica en tiempo real la intensidad y la dirección solar de la capa hillshade sin recargar teselas.
     updatePaintProperties() {
         const mapObj = window.map;
         if (!mapObj || !mapObj.getLayer(this.layerId)) return;
@@ -332,6 +398,7 @@ const ReliefLayerManager = {
         mapObj.setPaintProperty(this.layerId, "hillshade-illumination-direction", this.settings.sunDirection);
     },
 
+    // Elimina la capa hillshade y, si fue creada por este módulo, también su fuente DEM propia.
     removeReliefLayer() {
         const mapObj = window.map;
         if (!mapObj) return;
@@ -342,6 +409,7 @@ const ReliefLayerManager = {
     }
 };
 
+// Se expone globalmente y se inicializa cuando el DOM esté listo.
 window.ReliefLayerManager = ReliefLayerManager;
 if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => ReliefLayerManager.init());

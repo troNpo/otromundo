@@ -1,20 +1,50 @@
-const CACHE_NAME = 'otromundo-v1.4.2';
+const CACHE_NAME = 'otromundo-v1.5.1';
+
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
+    './style.css',
+    './manifest.json',
+    // Módulos principales y UI
     './app-planner.js',
     './geocoder.js',
-    './manifest.json',
+    './poi-manager.js',
+    './exporter.js',
+    './route-actions.js',
+    './track-importer.js',
+    './circular_route_modal.js',
+    './ui-enhancements.js',
+    './cursor-fix.js',
+    // Capas DEM y leyenda
+    './relief-layer.js',
+    './slope-layer.js',
+    './aspect-layer.js',
+    './contour-layer.js',
+    './map-overlays.js',
+    './map-legend.js',
+    // Datos, guía y atribuciones
+    './changelog-data.js',
+    './guide-data.js',
+    './attributions-manager.js',
+    './planner-attributions-data.js',
+    // Integración OruxMaps
+    './orux_intent_handler.js',
+    './orux-integration.js',
+    // Estilos de mapa base
     './styles/osm.json',
     './styles/ignraster.json',
     './styles/opentopomaps.json',
     './styles/esri.json',
+    // Iconos de interfaz
     './ui-icons/brujula.PNG',
     './ui-icons/cen-map.svg',
     './ui-icons/fi-rr-search.svg',
     './ui-icons/fi-rr-measuring-tape.svg',
     './ui-icons/fi-rr-map.svg',
+    './ui-icons/fi-rr-map-marker-plus.svg',
+    './ui-icons/fi-rr-route.svg',
+    './ui-icons/fi-rr-pencil.svg',
     './ui-icons/fi-rr-location-crosshairs.svg',
     './ui-icons/fi-rr-square-plus.svg',
     './ui-icons/fi-rr-square-minus.svg',

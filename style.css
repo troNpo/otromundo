@@ -1,3 +1,34 @@
+/* ==================================================================
+   STYLE.CSS - Hoja de estilos principal de OtroMundo
+   ==================================================================
+   GUÍA DE MANTENIMIENTO (resumen del archivo)
+
+   Define el tema oscuro de alto contraste y la disposición en capas (z-index)
+   de la interfaz sobre el lienzo de MapLibre GL:
+     - Variables globales (:root): paleta corporativa (#121212 fondo, #00e5ff cian).
+     - Base y mapa (#map): ocupación 100% viewport sin desbordamientos en móvil/Android.
+     - Paneles laterales (.side-drawer): cajones deslizantes desde la derecha (z-index: 20005).
+     - Lateralidad (body.right-handed / body.left-handed): reposiciona los botones
+       verticales flotantes para diestros o zurdos.
+     - Banner superior (.top-left-banner-container): píldora con brújula, escala y buscador.
+     - Diana central (.map-cursor-container): retícula fija en el centro (z-index: 5).
+     - Controles verticales (.planner-vertical-controls) y tarjeta inferior del
+       planificador (.planner-bottom-card, z-index: 2000): estadísticas, perfil altimétrico
+       y barra de herramientas.
+     - Componentes reutilizables y anulaciones de MapLibre GL: interruptores tipo iOS
+       (.switch), ocultación del botón geolocate nativo y estilizado oscuro de popups.
+
+   Jerarquía de capas (z-index):
+     - 1 ...... #map (lienzo cartográfico base)
+     - 5 ...... .map-cursor-container (diana central)
+     - 1000 ... .top-left-banner-container (1001 para .search-dropdown)
+     - 2000 ... .planner-vertical-controls y .planner-bottom-card
+     - 20005 .. .side-drawer (paneles laterales superpuestos a todo)
+   ================================================================== */
+
+/* ------------------------------------------------------------------
+   SECCIÓN A: Variables de tema y reset base
+   ------------------------------------------------------------------ */
 :root {
     --bg-main: #121212;
     --bg-card: #1a1a1a;
@@ -10,6 +41,7 @@
 /* Clave para evitar desbordamientos y sombras fantasma en Android */
 *, *:before, *:after { box-sizing: border-box; }
 
+/* Bloquea el scroll del documento para que solo se desplace el mapa o el interior de los paneles */
 html, body {
     margin: 0; 
     padding: 0; 
@@ -22,9 +54,14 @@ html, body {
     position: relative;
 }
 
+/* Contenedor principal de MapLibre GL a pantalla completa */
 #map { width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 1; }
 
+/* ------------------------------------------------------------------
+   SECCIÓN B: Paneles laterales deslizantes (.side-drawer)
+   ------------------------------------------------------------------ */
 /* --- PANELES LATERALES (DRAWER) CORREGIDOS --- */
+/* Oculto fuera del borde derecho (-1000px); al añadir .active entra hasta right: 0 */
 .side-drawer {
     position: fixed;
     top: 0;
@@ -53,6 +90,7 @@ html, body {
 .drawer-close-btn { background: transparent; border: none; color: var(--text-main); font-size: 1.2rem; cursor: pointer; }
 .side-drawer-body { flex: 1; overflow-y: auto; padding: 10px 0; }
 
+/* Lista de selección de mapas base dentro del cajón de mapas */
 .map-options-list { display: flex; flex-direction: column; }
 .map-options-list label {
     display: flex; align-items: center; gap: 14px; padding: 14px 20px;
@@ -60,22 +98,30 @@ html, body {
 }
 .map-options-list input[type="radio"] { accent-color: var(--primary-cyan); width: 18px; height: 18px; }
 
+/* ------------------------------------------------------------------
+   SECCIÓN C: Preferencia de lateralidad (diestros / zurdos)
+   ------------------------------------------------------------------ */
 /* --- MODO ZURDOS / DIESTROS PARA CONTROLES VERTICALES --- */
 body.right-handed .planner-vertical-controls { right: 16px; left: auto; }
 body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
 
+/* ------------------------------------------------------------------
+   SECCIÓN D: Banner superior izquierdo, escala y buscador (Geocoder)
+   ------------------------------------------------------------------ */
 /* --- BANNER SUPERIOR Y BUSCADOR --- */
 .top-left-banner-container {
     position: absolute; top: 12px; left: 12px; z-index: 1000;
     display: flex; align-items: center; gap: 0;
     filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.5));
 }
+/* Medallón circular izquierdo con la rosa de los vientos / logotipo */
 .banner-key-head {
     width: 46px; height: 46px; border-radius: 50%;
     background: #121212; border: 2px solid var(--border-color);
     display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 2;
 }
 #compass-icon { width: 42px; height: 42px; object-fit: contain; }
+/* Cuerpo horizontal solapado (-10px) que contiene escala y lupa de búsqueda */
 .banner-key-body {
     display: flex; align-items: center; background: #121212;
     border: 1px solid var(--border-color); border-left: none;
@@ -86,8 +132,10 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
     display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--primary-cyan);
     border-right: 1px solid var(--border-color); padding-right: 10px; white-space: nowrap;
 }
+/* Filtro CSS para teñir los SVG negros al cian corporativo (#00e5ff) */
 .scale-icon { width: 14px; height: 14px; filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg); }
 
+/* Caja de búsqueda desplegable alimentada por geocoder.js */
 .search-item { position: relative; display: flex; align-items: center; gap: 4px; }
 .search-toggle-btn { background: transparent; border: none; cursor: pointer; padding: 2px; display: flex; align-items: center; justify-content: center; }
 .search-icon-img { width: 16px; height: 16px; filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg); }
@@ -104,7 +152,11 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
 .search-result-item { padding: 10px 12px; font-size: 13px; border-bottom: 1px solid rgba(255,255,255,0.05); cursor: pointer; color: var(--text-main); }
 .search-result-item:hover { background: rgba(0, 229, 255, 0.15); color: var(--primary-cyan); }
 
+/* ------------------------------------------------------------------
+   SECCIÓN E: Diana central y botones flotantes laterales
+   ------------------------------------------------------------------ */
 /* --- CURSOR CENTRAL --- */
+/* Retícula centrada para marcar puntos en táctil (oculta en PC por ui-enhancements.js) */
 .map-cursor-container {
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
     pointer-events: none; z-index: 5; width: 35px; height: 35px;
@@ -112,6 +164,7 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
 .map-cursor-container img { width: 100%; height: 100%; display: block; }
 
 /* --- CONTROLES VERTICALES FLOTANTES --- */
+/* Columna de botones circulares sobre la tarjeta inferior (GPS, candado táctil, etc.) */
 .planner-vertical-controls {
     position: absolute; bottom: 140px;
     display: flex; flex-direction: column; gap: 10px; z-index: 2000;
@@ -129,6 +182,9 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
     filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg);
 }
 
+/* ------------------------------------------------------------------
+   SECCIÓN F: Tarjeta inferior del planificador (perfil, métricas y herramientas)
+   ------------------------------------------------------------------ */
 /* --- PANEL INFERIOR PLANIFICADOR --- */
 .planner-bottom-card {
     position: absolute; bottom: 0; left: 0; width: 100%;
@@ -138,6 +194,7 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
     z-index: 2000; display: flex; flex-direction: column; box-sizing: border-box;
     box-shadow: 0 -6px 20px rgba(0,0,0,0.8); color: #fff;
 }
+/* Cajón desplegable superior con la gráfica de perfil altimétrico */
 .planner-expandable-drawer {
     display: flex; flex-direction: column; padding: 14px 16px;
     border-bottom: 1px solid var(--border-color); background: rgba(15, 15, 18, 0.98);
@@ -147,6 +204,8 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
     font-size: 0.75rem; color: var(--text-muted); font-weight: 600;
 }
 #graph-elevation-range { color: var(--primary-cyan); }
+
+/* Barra de telemetría (distancia, tiempo, desnivel positivo y negativo) */
 .planner-stats-bar {
     display: flex; align-items: center; justify-content: space-around;
     padding: 12px 16px; border-bottom: 1px solid var(--border-color); font-size: 0.85rem;
@@ -156,6 +215,7 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
 .stat-item strong { color: var(--text-main); font-size: 0.95rem; font-weight: 600; }
 .stat-divider { width: 1px; height: 24px; background: var(--border-color); }
 
+/* Barra inferior de botones de acción (añadir punto, deshacer, perfil, mapas, opciones, borrar) */
 .planner-toolbar {
     display: flex; align-items: center; justify-content: space-between; padding: 10px 16px;
 }
@@ -173,7 +233,10 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
 }
 .icon-btn.danger img { filter: brightness(0) saturate(100%) invert(43%) sepia(93%) saturate(1352%) hue-rotate(334deg); }
 
-/* Switch estilo iOS */
+/* ------------------------------------------------------------------
+   SECCIÓN G: Componentes UI reutilizables y anulaciones MapLibre GL
+   ------------------------------------------------------------------ */
+/* Switch estilo iOS (usado en capas de curvas de nivel, pendientes y ajustes) */
 .switch { position: relative; display: inline-block; width: 44px; height: 24px; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .slider-round {
@@ -187,11 +250,12 @@ body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
 .switch input:checked + .slider-round { background-color: var(--primary-cyan); border-color: var(--primary-cyan); }
 .switch input:checked + .slider-round:before { transform: translateX(20px); background-color: #121212; }
 
-/* Ocultar el control de geolocalización nativo de MapLibre */
+/* Ocultar el control de geolocalización nativo de MapLibre (se usa botón propio) */
 .maplibregl-ctrl-geolocate {
     display: none !important;
 }
 
+/* Anulación de estilos por defecto de popups MapLibre para integrarlos en el tema oscuro */
 /* 
    ELIMINAR FONDO BLANCO DE POPUP*/
 .maplibregl-popup-content {

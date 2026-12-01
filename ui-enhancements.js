@@ -1,11 +1,51 @@
 // ==========================================
 // UI-ENHANCEMENTS.JS - Diana inteligente en PC (visible en móvil), Botón Finalizar y Control 2D/3D
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este módulo añade tres mejoras transversales de ergonomía e interfaz sobre el mapa:
+//   1. Diana central adaptativa (setupCrosshairMouseDetection):
+//        - En escritorio con ratón ('pointer: fine' + 'mousemove'), oculta la retícula/diana
+//          central para despejar el mapa; en móvil/táctil la mantiene siempre visible.
+//   2. Botón flotante "Finalizar / Reanudar edición" ('#planner-btn-finish'):
+//        - Aparece encima de '#planner-btn-touch-lock' cuando la ruta tiene al menos 2 puntos.
+//        - Al activarlo ('isRouteFinalized = true'), bloquea la creación/inserción/arrastre de
+//          vértices, oculta la línea guía del cursor ('cursor-helper-layer') y cambia el botón
+//          a fondo cian con icono de lápiz para permitir volver a editar.
+//   3. Brújula y botón rápido 2D/3D ('#otromundo-btn-2d3d'):
+//        - Intercepta la brújula nativa de MapLibre ('.maplibregl-ctrl-compass') para orientar
+//          al Norte ('bearing: 0') respetando la inclinación actual ('pitch').
+//        - Añade el botón circular '2D' / '3D' en la esquina superior izquierda (top: 120px, left: 19px)
+//          para alternar suavemente entre vista cenital (pitch 0°) y perspectiva 3D (pitch 60°).
+//
+// Dependencias externas:
+//   - window.map: instancia global de MapLibre GL (creada en app-planner.js).
+//   - window.RoutePlanner: planificador principal (usa points, markers, _cursorMarker,
+//     addPoint, insertIntermediatePoint, renderMarkers, updateDynamicCursorLine, showToast).
+//   - HTML / MapLibre DOM: '#planner-btn-touch-lock', '.maplibregl-ctrl-compass',
+//     capa 'cursor-helper-layer' y elementos de retícula/diana central.
+//   - Iconos: 'ui-icons/fi-rr-check.svg' y 'ui-icons/fi-rr-pencil.svg'.
+//
+// Puntos críticos / detalles técnicos:
+//   - Sincronización continua: syncFinishButtonState() se ejecuta cada 200 ms para alinear
+//     '#planner-btn-finish' exactamente 54 px por encima de '#planner-btn-touch-lock' y
+//     resetear 'isRouteFinalized' si el usuario borra la ruta (< 2 puntos).
+//   - Orden de envoltura (hookPlannerMethods): envuelve RoutePlanner.addPoint,
+//     insertIntermediatePoint y renderMarkers en cuanto RoutePlanner esté disponible.
+// ------------------------------------------------------------------
 
 const UIEnhancementsManager = {
+  // ESTADO GLOBAL DEL MÓDULO:
+  //   isMouseDetected  . true cuando se detecta puntero fino / movimiento de ratón real.
+  //   isRouteFinalized . true cuando el usuario bloquea la edición de la ruta mediante '#planner-btn-finish'.
   isMouseDetected: false,
   isRouteFinalized: false,
   
+  // ------------------------------------------------------------------
+  // SECCIÓN A: Punto de entrada y diana central adaptativa (PC vs Móvil)
+  // ------------------------------------------------------------------
+  // init(): arranca los tres bloques de mejora de interfaz al cargar el DOM.
   init() {
     this.setupCrosshairMouseDetection();
     this.setupFinishFloatingButton();
@@ -15,6 +55,8 @@ const UIEnhancementsManager = {
   // ==========================================
   // 1. OCULTAR DIANA CENTRAL SOLO EN PC (VISIBLE EN MÓVIL)
   // ==========================================
+  // Detecta el tipo de dispositivo mediante media query '(pointer: fine)', eventos de ratón/táctil
+  // y un MutationObserver para ocultar la diana central en PC aunque se reinyecte dinámicamente.
   setupCrosshairMouseDetection() {
     const isFinePointer = window.matchMedia && window.matchMedia("(pointer: fine)").matches;
     if (isFinePointer) {
@@ -47,6 +89,8 @@ const UIEnhancementsManager = {
     }
   },
   
+  // Localiza el elemento de la diana/retícula (por selectores conocidos o por geometría centrada
+  // en pantalla con pointer-events: none) y aplica 'display: none !important' solo en PC con ratón.
   applyCrosshairVisibility() {
     const isFinePointer = window.matchMedia && window.matchMedia("(pointer: fine)").matches;
     // Si estamos en móvil/táctil, nos aseguramos de que la diana NUNCA se oculte
@@ -75,6 +119,7 @@ const UIEnhancementsManager = {
       } catch (e) {}
     });
 
+    // Búsqueda geométrica de respaldo si ningún selector coincidió en el DOM
     if (foundElements.size === 0) {
       const centerX = window.innerWidth / 2;
       const centerY = window.innerHeight / 2;
@@ -105,9 +150,14 @@ const UIEnhancementsManager = {
     });
   },
   
+  // ------------------------------------------------------------------
+  // SECCIÓN B: Botón flotante "Finalizar / Reanudar edición" de ruta
+  // ------------------------------------------------------------------
   // ==========================================
   // 2. BOTÓN FLOTANTE "FINALIZAR / REANUDAR EDICIÓN" (ESTILO CORPORATIVO INVERTIDO)
   // ==========================================
+  // Crea '#planner-btn-finish', bloquea marcadores y métodos de inserción de RoutePlanner
+  // mientras 'isRouteFinalized' esté activo y mantiene su posición sincronizada con '#planner-btn-touch-lock'.
   setupFinishFloatingButton() {
     if (document.getElementById("planner-btn-finish")) return;
     
@@ -142,6 +192,7 @@ const UIEnhancementsManager = {
     btnFinish.innerHTML = checkIconHtml;
     document.body.appendChild(btnFinish);
 
+    // Activa o desactiva el arrastre e interacción con puntero de todos los vértices de la ruta
     const updateMarkersLockState = (locked) => {
       const planner = window.RoutePlanner;
       if (!planner || !Array.isArray(planner.markers)) return;
@@ -158,6 +209,8 @@ const UIEnhancementsManager = {
       });
     };
     
+    // Envuelve addPoint, insertIntermediatePoint y renderMarkers de RoutePlanner para impedir
+    // modificaciones accidentales mientras la ruta esté marcada como finalizada
     const hookPlannerMethods = setInterval(() => {
       const planner = window.RoutePlanner;
       if (planner && typeof planner.addPoint === "function" && !planner._finishHooked) {
@@ -196,6 +249,8 @@ const UIEnhancementsManager = {
       }
     }, 200);
     
+    // Alterna el aspecto del botón (check oscuro vs lápiz cian), el bloqueo de marcadores,
+    // la visibilidad del candado táctil y la línea elástica del cursor
     const applyFinalizedVisualState = () => {
       const planner = window.RoutePlanner;
       const lockBtn = document.getElementById("planner-btn-touch-lock");
@@ -246,6 +301,7 @@ const UIEnhancementsManager = {
       }
     });
     
+    // Muestra el botón solo cuando existe una ruta (>= 2 puntos) y lo posiciona justo encima de '#planner-btn-touch-lock'
     const syncFinishButtonState = () => {
       const planner = window.RoutePlanner;
       const lockBtn = document.getElementById("planner-btn-touch-lock");
@@ -273,9 +329,16 @@ const UIEnhancementsManager = {
     setInterval(syncFinishButtonState, 200);
   },
   
+  // ------------------------------------------------------------------
+  // SECCIÓN C: Brújula (solo Norte) y botón flotante 2D / 3D
+  // ------------------------------------------------------------------
   // ==========================================
   // 3. BRÚJULA (SOLO NORTE) + BOTÓN FLOTANTE 2D / 3D
   // ==========================================
+  // Espera a 'window.map' (polling cada 150 ms):
+  //   - Intercepta en fase de captura el clic sobre '.maplibregl-ctrl-compass' para resetear
+  //     únicamente el rumbo ('bearing: 0') sin aplanar la inclinación 3D ('pitch').
+  //   - Inyecta '#otromundo-btn-2d3d' para alternar entre pitch 0° (2D) y pitch 60° (3D).
   setupCompassAnd2D3DControls() {
     const waitForMap = setInterval(() => {
       const mapObj = window.map;
@@ -326,6 +389,7 @@ const UIEnhancementsManager = {
                 padding: 0;
             `;
       
+      // Muestra "2D" cuando el mapa está inclinado (> 15°) y "3D" cuando está plano
       const updateButtonLabel = () => {
         const currentPitch = mapObj.getPitch();
         btn2D3D.innerText = currentPitch > 15 ? "2D" : "3D";
@@ -349,6 +413,7 @@ const UIEnhancementsManager = {
   }
 };
 
+// Se expone globalmente y se inicializa cuando el DOM esté listo.
 window.UIEnhancementsManager = UIEnhancementsManager;
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", () => UIEnhancementsManager.init());

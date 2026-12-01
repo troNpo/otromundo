@@ -1,8 +1,46 @@
 // ==========================================
 // CONTOUR-LAYER.JS - Curvas de nivel dinámicas en tiempo real (Mapterhorn DEM + maplibre-contour)
 // ==========================================
+// ------------------------------------------------------------------
+// GUÍA DE MANTENIMIENTO (resumen del archivo)
+//
+// Este archivo genera y gestiona en el navegador las curvas de nivel vectoriales
+// a partir de teselas de elevación DEM (Mapterhorn, codificación Terrarium) usando
+// la librería 'maplibre-contour'.
+//
+// Flujo de funcionamiento:
+//   1. Al cargar el DOM (init), recupera el estado y preferencias guardadas en localStorage.
+//   2. Comprueba si 'window.mlcontour' ya existe; si no, carga el script desde CDN.
+//   3. Inyecta una tarjeta plegable ('otromundo-contour-card') dentro del panel lateral
+//      de mapas base ('#side-panel-maps .side-drawer-body').
+//   4. Espera a que 'window.map' esté listo (setupMapListeners), registra el protocolo
+//      DEM en MapLibre y vuelve a aplicar las capas cada vez que cambia el estilo base ('style.load').
+//
+// Dependencias externas:
+//   - maplibregl / window.map: librería MapLibre GL e instancia global del mapa (creada en app-planner.js).
+//   - window.mlcontour: librería 'maplibre-contour@0.0.5' (cargada dinámicamente desde unpkg).
+//   - window.RoutePlanner.showToast (opcional): muestra avisos breves en el banner superior.
+//   - HTML (index.html): contenedor '#side-panel-maps .side-drawer-body' y clases CSS de interruptores
+//     ('.switch', '.slider-round').
+//   - Icono: ui-icons/fi-rr-mountains.svg.
+//
+// Almacenamiento local (localStorage):
+//   - otromundo_contour_enabled ... 'true' / 'false' (si la capa estaba activada).
+//   - otromundo_contour_settings .. JSON con { minorStep, majorStep, color, opacity, showLabels }.
+//
+// Puntos críticos / parámetros ajustables:
+//   - Fuente DEM: 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp' con maxzoom 14 y encoding 'terrarium'
+//     en setupMapListeners().
+//   - Umbrales de equidistancia por zoom ('thresholds') en applyContourLayers().
+//   - Orden de capas: getBeforeLayerId() inserta las curvas siempre por debajo de la ruta planificada
+//     (capas 'inactive-alt-*', 'active-segment-*', 'planned-route-arrows' y 'cursor-helper-layer').
+// ------------------------------------------------------------------
 
 const ContourLayerManager = {
+    // ESTADO Y CONFIGURACIÓN POR DEFECTO:
+    //   isEnabled . si las curvas de nivel están activas en el mapa.
+    //   demSource . instancia de mlcontour.DemSource que convierte teselas DEM a teselas vectoriales.
+    //   settings .. preferencias visuales y métricas persistidas en localStorage.
     isEnabled: false,
     demSource: null,
     settings: {
@@ -13,11 +51,16 @@ const ContourLayerManager = {
         showLabels: true    // Etiquetas de cota en curvas maestras
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN A: Arranque, persistencia y carga de librería
+    // ------------------------------------------------------------------
+    // init(): punto de entrada. Carga preferencias guardadas y asegura la disponibilidad de maplibre-contour.
     init() {
         this.loadSavedSettings();
         this.ensureLibraryAndStart();
     },
 
+    // Recupera de localStorage si la capa estaba activa y mezcla las preferencias guardadas con las por defecto.
     loadSavedSettings() {
         try {
             const savedEnabled = localStorage.getItem("otromundo_contour_enabled");
@@ -34,7 +77,8 @@ const ContourLayerManager = {
         }
     },
 
-    // Calcula el color de halo/fondo con contraste automático (YIQ) según el color de las curvas
+    // Calcula el color de halo/fondo con contraste automático (YIQ) según el color de las curvas.
+    // Si el color elegido es oscuro (YIQ < 115), usa halo blanco; si es claro, halo oscuro (#121214).
     getContrastHaloColor(hexColor) {
         if (!hexColor || !hexColor.startsWith("#")) return "#121214";
         let hex = hexColor.slice(1);
@@ -48,6 +92,7 @@ const ContourLayerManager = {
         return yiq < 115 ? "#ffffff" : "#121214";
     },
 
+    // Guarda el estado actual y los ajustes en localStorage.
     saveSettings() {
         try {
             localStorage.setItem("otromundo_contour_settings", JSON.stringify(this.settings));
@@ -55,6 +100,7 @@ const ContourLayerManager = {
         } catch (e) {}
     },
 
+    // Comprueba si 'window.mlcontour' ya está cargado; si no, inyecta el script desde CDN y arranca al cargarse.
     ensureLibraryAndStart() {
         if (window.mlcontour) {
             this.setupManager();
@@ -69,14 +115,20 @@ const ContourLayerManager = {
         document.head.appendChild(script);
     },
 
+    // Inicializa la tarjeta de controles en el panel lateral y los listeners del mapa.
     setupManager() {
         this.injectUIControls();
         this.setupMapListeners();
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN B: Interfaz de usuario (panel lateral de mapas)
+    // ------------------------------------------------------------------
     // ==========================================
     // 1. INYECTAR TARJETA + DESPLEGABLE EN PANEL MAPAS BASE
     // ==========================================
+    // Crea la tarjeta 'otromundo-contour-card' al final del cuerpo de '#side-panel-maps'
+    // con interruptor de activación, selector de equidistancia, paleta de colores, opacidad y cotas.
     injectUIControls() {
         const mapsDrawerBody = document.querySelector("#side-panel-maps .side-drawer-body");
         if (!mapsDrawerBody || document.getElementById("otromundo-contour-card")) return;
@@ -164,6 +216,7 @@ const ContourLayerManager = {
 
         mapsDrawerBody.appendChild(card);
 
+        // Referencias a los controles recién inyectados
         const checkbox = document.getElementById("toggle-contour-layer");
         const toggleRow = document.getElementById("contour-toggle-row");
         const settingsBtn = document.getElementById("btn-toggle-contour-settings");
@@ -175,6 +228,7 @@ const ContourLayerManager = {
         const labelsCheckbox = document.getElementById("contour-labels-checkbox");
         const labelsRow = document.getElementById("contour-labels-row");
 
+        // Control de despliegue del panel de ajustes (flecha ▾ rota 180° al abrir)
         let isDrawerExpanded = this.isEnabled;
         if (settingsBtn) settingsBtn.style.transform = isDrawerExpanded ? "rotate(180deg)" : "rotate(0deg)";
 
@@ -189,6 +243,7 @@ const ContourLayerManager = {
             toggleSettingsDrawer();
         });
 
+        // Activa o desactiva las capas en el mapa y guarda el nuevo estado
         const handleActivationChange = (newState) => {
             this.isEnabled = newState;
             if (checkbox) checkbox.checked = this.isEnabled;
@@ -210,6 +265,7 @@ const ContourLayerManager = {
             handleActivationChange(e.target.checked);
         });
 
+        // Cambio de equidistancia: obliga a regenerar la fuente vectorial ('applyContourLayers')
         intervalSelect?.addEventListener("change", (e) => {
             const [minor, major] = e.target.value.split("-").map(Number);
             this.settings.minorStep = minor;
@@ -218,6 +274,7 @@ const ContourLayerManager = {
             if (this.isEnabled) this.applyContourLayers();
         });
 
+        // Botones rápidos de color predefinido (actualizan solo propiedades de pintura sin regenerar teselas)
         card.querySelectorAll(".contour-color-preset").forEach(btn => {
             btn.addEventListener("click", (e) => {
                 e.stopPropagation();
@@ -229,6 +286,7 @@ const ContourLayerManager = {
             });
         });
 
+        // Selector libre de color y deslizador de opacidad (actualización en vivo)
         colorPicker?.addEventListener("input", (e) => {
             this.settings.color = e.target.value;
             this.saveSettings();
@@ -242,6 +300,7 @@ const ContourLayerManager = {
             if (this.isEnabled) this.updatePaintProperties();
         });
 
+        // Interruptor de visibilidad de etiquetas numéricas de cota
         labelsRow?.addEventListener("click", (e) => {
             if (e.target !== labelsCheckbox && labelsCheckbox) {
                 labelsCheckbox.checked = !labelsCheckbox.checked;
@@ -252,9 +311,14 @@ const ContourLayerManager = {
         });
     },
 
+    // ------------------------------------------------------------------
+    // SECCIÓN C: Protocolo DEM, capas vectoriales y actualización de estilos
+    // ------------------------------------------------------------------
     // ==========================================
     // 2. GESTIÓN DE CAPAS EN MAPLIBRE GL JS
     // ==========================================
+    // Espera a que exista 'window.map' (polling cada 150 ms), registra el protocolo DEM en MapLibre
+    // y vuelve a inyectar las curvas tras cada cambio de estilo base ('style.load', retardo 220 ms).
     setupMapListeners() {
         const waitForMap = setInterval(() => {
             const mapObj = window.map;
@@ -291,6 +355,8 @@ const ContourLayerManager = {
         }, 150);
     },
 
+    // Busca la primera capa de ruta planificada o línea de cursor para insertar las curvas justo debajo
+    // y evitar que tapen el trazado del usuario. Devuelve undefined si aún no hay capas de ruta.
     getBeforeLayerId(mapObj) {
         const layers = mapObj.getStyle()?.layers || [];
         for (const layer of layers) {
@@ -306,6 +372,12 @@ const ContourLayerManager = {
         return undefined;
     },
 
+    // Crea la fuente vectorial 'otromundo-contour-source' y añade las 3 capas al mapa:
+    //   1. 'otromundo-contour-minor': curvas normales (level == 0), más finas y semitransparentes.
+    //   2. 'otromundo-contour-major': curvas maestras (level == 1), más gruesas.
+    //   3. 'otromundo-contour-labels': etiquetas de altitud en metros sobre curvas maestras.
+    // Si el estilo base no define 'glyphs' (p. ej. mapas raster puros), asigna los glyphs públicos de MapLibre
+    // para que las etiquetas de cota puedan renderizarse sin error.
     applyContourLayers() {
         const mapObj = window.map;
         if (!mapObj || !this.demSource) return;
@@ -365,6 +437,7 @@ const ContourLayerManager = {
             beforeId
         );
 
+        // Asegura fuente tipográfica (glyphs) compatible con el estilo activo (vectorial o raster)
         const currentStyle = mapObj.getStyle();
         if (!currentStyle.glyphs) {
             mapObj.setGlyphs("https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf");
@@ -406,6 +479,7 @@ const ContourLayerManager = {
         );
     },
 
+    // Actualiza en tiempo real color, halo y opacidad de las 3 capas sin recargar las teselas.
     updatePaintProperties() {
         const mapObj = window.map;
         if (!mapObj) return;
@@ -425,6 +499,7 @@ const ContourLayerManager = {
         }
     },
 
+    // Muestra u oculta únicamente las etiquetas numéricas de altitud ('otromundo-contour-labels').
     updateLabelsVisibility() {
         const mapObj = window.map;
         if (!mapObj || !mapObj.getLayer("otromundo-contour-labels")) return;
@@ -435,6 +510,7 @@ const ContourLayerManager = {
         );
     },
 
+    // Elimina las 3 capas y la fuente vectorial de curvas de nivel del mapa.
     removeContourLayers() {
         const mapObj = window.map;
         if (!mapObj) return;
@@ -447,6 +523,7 @@ const ContourLayerManager = {
     }
 };
 
+// Se expone globalmente y se inicializa cuando el DOM esté listo.
 window.ContourLayerManager = ContourLayerManager;
 if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => ContourLayerManager.init());
