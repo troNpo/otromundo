@@ -737,7 +737,7 @@ const PoiManager = {
                 planner._poiAddPointHooked = true;
 
                 const originalAddPoint = planner.addPoint.bind(planner);
-                planner.addPoint = (lngLat, defaultName) => {
+                planner.addPoint = (lngLat, defaultName, ...rest) => {
                     if (this.isPlacingMode) {
                         const coords = Array.isArray(lngLat)
                             ? [lngLat[0], lngLat[1]]
@@ -746,7 +746,7 @@ const PoiManager = {
                         this.openEditModal(newPoi.id);
                         return;
                     }
-                    return originalAddPoint(lngLat, defaultName);
+                    return originalAddPoint(lngLat, defaultName, ...rest);
                 };
             }
 
@@ -1723,24 +1723,34 @@ const PoiManager = {
             exp._poisHooked = true;
             clearInterval(waitForExporter);
 
+            // CDATA seguro (escapa ']]>'): usa el del exportador si existe
+            const cd = (v) => typeof exp.cdata === "function"
+                ? exp.cdata(v)
+                : `<![CDATA[${String(v ?? "").replace(/]]>/g, "]]]]><![CDATA[>")}]]>`;
+
             const origBuildGpx = exp.buildGpx.bind(exp);
             exp.buildGpx = (filename, planner) => {
                 let gpx = origBuildGpx(filename, planner);
-                if (this.pois.length === 0) return gpx;
+                // Si en el modal de exportación se desactivaron los POIs, no se añaden
+                if (this.pois.length === 0 || (typeof exp.includePois === "function" && !exp.includePois())) return gpx;
 
                 const poiWaypoints = this.pois.map(poi => {
                     const visual = this.getPoiVisualMeta(poi);
-                    const descTag = poi.description ? `\n    <desc><![CDATA[${poi.description}]]></desc>` : "";
-                    return `  <wpt lat="${poi.coords[1]}" lon="${poi.coords[0]}">\n    <name><![CDATA[${poi.name}]]></name>${descTag}\n    <type><![CDATA[${visual.label}]]></type>\n  </wpt>`;
+                    const descTag = poi.description ? `\n    <desc>${cd(poi.description)}</desc>` : "";
+                    return `  <wpt lat="${poi.coords[1]}" lon="${poi.coords[0]}">\n    <name>${cd(poi.name)}</name>${descTag}\n    <type>${cd(visual.label)}</type>\n  </wpt>`;
                 }).join("\n");
 
-                return gpx.replace("</gpx>", `${poiWaypoints}\n</gpx>`);
+                // GPX 1.1 exige el orden metadata > wpt* > rte* > trk*: los POIs se insertan ANTES de <trk>
+                // (si no hay track, justo antes de </gpx>)
+                const trkIdx = gpx.indexOf("  <trk>");
+                const insertAt = trkIdx !== -1 ? trkIdx : gpx.lastIndexOf("</gpx>");
+                return gpx.slice(0, insertAt) + poiWaypoints + "\n" + gpx.slice(insertAt);
             };
 
                        const origBuildKml = exp.buildKmlHierarchical.bind(exp);
             exp.buildKmlHierarchical = (filename, planner, isKmz = false) => {
                 let kml = origBuildKml(filename, planner, isKmz);
-                if (this.pois.length === 0) return kml;
+                if (this.pois.length === 0 || (typeof exp.includePois === "function" && !exp.includePois())) return kml;
 
                 const uniqueIcons = [...new Set(this.pois.map(p => this.getPoiVisualMeta(p).icon))];
                 const styleIdMap = {};
@@ -1764,22 +1774,25 @@ const PoiManager = {
                     ].join("\n");
                 }).join("\n");
 
-                let poiFolder = `  <Folder>\n    <name><![CDATA[Puntos de Interés (POIs)]]></name>\n`;
+                // Nombre de carpeta elegido en el modal de exportación (si el exportador lo ofrece)
+                const folderName = typeof exp.name === "function" ? exp.name("folderPois") : "Puntos de Interés (POIs)";
+                let poiFolder = `  <Folder>\n    <name>${cd(folderName)}</name>\n`;
                 this.pois.forEach(poi => {
                     const visual = this.getPoiVisualMeta(poi);
                     const styleId = styleIdMap[visual.icon];
                     poiFolder += `    <Placemark>\n`;
-                    poiFolder += `      <name><![CDATA[${poi.name}]]></name>\n`;
+                    poiFolder += `      <name>${cd(poi.name)}</name>\n`;
                     poiFolder += `      <styleUrl>#${styleId}</styleUrl>\n`;
                     if (poi.description) {
-                        poiFolder += `      <description><![CDATA[${poi.description}]]></description>\n`;
+                        poiFolder += `      <description>${cd(poi.description)}</description>\n`;
                     }
                     poiFolder += `      <Point>\n        <coordinates>${poi.coords[0]},${poi.coords[1]},0</coordinates>\n      </Point>\n`;
                     poiFolder += `    </Placemark>\n`;
                 });
                 poiFolder += `  </Folder>\n`;
 
-                return kml.replace("</Document>", `${poiStyles}\n${poiFolder}</Document>`);
+                // Función de reemplazo: un nombre con '$&' o "$'" no debe interpretarse como patrón de replace()
+                return kml.replace("</Document>", () => `${poiStyles}\n${poiFolder}</Document>`);
             };
         }, 200);
     }

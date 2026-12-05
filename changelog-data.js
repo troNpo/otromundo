@@ -1,7 +1,52 @@
 window.PLANNER_CHANGELOG_DATA = {
-    "version": "V1.5",
+    "version": "V1.6.1",
     "title": "Novedades en OtroMundo",
     "sections": [
+        {
+            "isHeader": true,
+            "title": "V1.6.1 (05/12/26) - Mejoras y Correcciones",
+            "icon": "ui-icons/fi-rr-tools.svg"
+        },
+        {
+            "title": "Generación y dibujado fiable de rutas circulares",
+            "desc": "Corregido el fallo por el que las rutas circulares llegaban a dibujarse en línea recta entre los vértices cuando había alternativas activas o se disparaban varias peticiones simultáneas a BRouter. Ahora se cola el tráfico de consultas con reintento automático, se descartan respuestas obsoletas y se valida la correspondencia de tramos antes de pintar el trazado.",
+            "icon": "ui-icons/fi-rr-rotate-right.svg"
+        },
+        {
+            "title": "Gestión inteligente de indicaciones de giro en GPX y KML/KMZ",
+            "desc": "Al exportar en formato GPX con rutas alternativas, los giros de las variantes secundarias se desactivan por defecto (dejando activos los de la ruta principal) y se muestra un aviso contextual sobre las limitaciones de agrupación de GPX, recomendando KMZ o KML para mantenerlos separados por carpetas.",
+            "icon": "ui-icons/fi-rr-file-download.svg"
+        },
+        {
+            "isHeader": true,
+            "title": "V1.6 (04/12/26) - Novedades",
+            "icon": "ui-icons/fi-rr-star.svg"
+        },
+        {
+            "title": "Nuevo modal de configuración para Descargar y Compartir",
+            "desc": "Al descargar o compartir una ruta se abre una ventana unificada donde elegir formato (KMZ, KML o GPX), personalizar el nombre del archivo, título y carpetas jerárquicas, activar o desactivar indicaciones de giro y POIs guardados mediante interruptores deslizantes con contador en tiempo real y conservar tus preferencias entre sesiones.",
+            "icon": "ui-icons/fi-rr-file-download.svg"
+        },
+        {
+            "title": "Explorador de POIs de OpenStreetMap (Nominatim)",
+            "desc": "Nueva herramienta en la pestaña POIs para descubrir cimas, collados, miradores, fuentes, refugios, patrimonio y servicios dentro del área visible del mapa. Combina búsqueda por etiquetas OSM y topónimos clave, acumula hallazgos sin duplicados, filtra por distancia a la ruta activa y permite guardarlos en un toque o integrarlos directamente en el trazado.",
+            "icon": "ui-icons/fi-rr-search.svg"
+        },
+        {
+            "title": "Mini guía desplegable en el explorador de POIs",
+            "desc": "Nueva guía interactiva («Saber más») en el selector de categorías con recomendaciones de encuadre, uso de filtros sobre ruta y funcionamiento de la cobertura de nombres en OpenStreetMap.",
+            "icon": "ui-icons/fi-rr-map.svg"
+        },
+        {
+            "isHeader": true,
+            "title": "V1.6 - Mejoras y Correcciones",
+            "icon": "ui-icons/fi-rr-tools.svg"
+        },
+        {
+            "title": "Exportación limpia sin POIs duplicados en KML, KMZ y GPX",
+            "desc": "Optimización del motor de exportación para evitar que los POIs incluidos como puntos de paso en la ruta se dupliquen en la carpeta de waypoints genéricos, conservándolos una única vez en la sección de Puntos de Interés con su icono SVG y descripción.",
+            "icon": "ui-icons/fi-rr-file-download.svg"
+        },
         {
             "isHeader": true,
             "title": "V1.5 (01/12/26) - Novedades",

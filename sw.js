@@ -1,4 +1,4 @@
-const CACHE_NAME = 'otromundo-v1.5.1';
+const CACHE_NAME = 'otromundo-v1.6.1';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -16,6 +16,7 @@ const ASSETS_TO_CACHE = [
     './circular_route_modal.js',
     './ui-enhancements.js',
     './cursor-fix.js',
+    ',/nominatim-poi-search.js',
     // Capas DEM y leyenda
     './relief-layer.js',
     './slope-layer.js',

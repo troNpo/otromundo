@@ -1097,6 +1097,29 @@ const RoutePlanner = {
         this.calcularRutaBRouter();
     },
 
+    // ¿Los tramos (segments[i].coordinates) describen exactamente la ruta 'route'? Solo es así cuando se calculó por
+    // tramos (modo B): cada tramo trae su traza y, unidas (sin repetir el punto de enlace), igualan la ruta.
+    // Con alternativas (modo A) los tramos no tienen traza, y entonces la ruta se dibuja entera.
+    segmentsMatchRoute(route) {
+        const coords = route && route.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) return false;
+        const n = this.points.length - 1;
+        if (n < 1 || this.segments.length < n) return false;
+
+        let total = 0;
+        for (let i = 0; i < n; i++) {
+            const c = this.segments[i] && this.segments[i].coordinates;
+            if (!Array.isArray(c) || c.length < 2) return false;
+            total += c.length - (i > 0 ? 1 : 0);
+        }
+        if (total !== coords.length) return false;
+
+        const same = (a, b) => Array.isArray(a) && Array.isArray(b) && Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6;
+        const first = this.segments[0].coordinates;
+        const last = this.segments[n - 1].coordinates;
+        return same(first[0], coords[0]) && same(last[last.length - 1], coords[coords.length - 1]);
+    },
+
     // Mantiene segments sincronizado con points: crea tramos que falten (heredando color y perfil actual)
     // o recorta los que sobren.
     syncSegmentsArray() {
@@ -1283,7 +1306,42 @@ const RoutePlanner = {
         }
     },
 
+    // Petición a BRouter con control de ráfagas: máximo 4 a la vez (cola) y UN reintento tras 1,2 s si el servidor
+    // limita (403/429/5xx) o la red falla. Devuelve el JSON o lanza un error con e.throttled = true cuando el fallo
+    // es de servidor/red (no de contenido), para distinguirlo de un 'no hay ruta'.
+    async fetchBRouterJson(url) {
+        this._brQueue = this._brQueue || { active: 0, waiting: [] };
+        const q = this._brQueue;
+        if (q.active >= 4) await new Promise(r => q.waiting.push(r));
+        q.active++;
+        try {
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const res = await fetch(url);
+                    if (res.status === 403 || res.status === 429 || res.status >= 500) {
+                        const err = new Error(`HTTP ${res.status}`);
+                        err.throttled = true;
+                        throw err;
+                    }
+                    return await res.json();
+                } catch (e) {
+                    if (e && e.name === "SyntaxError") throw e; // respuesta no JSON con HTTP 200: no se reintenta
+                    if (e && e.throttled === undefined) e.throttled = true; // fallo de red
+                    if (attempt === 1) throw e;
+                    await new Promise(r => setTimeout(r, 1200));
+                }
+            }
+        } finally {
+            q.active--;
+            const next = q.waiting.shift();
+            if (next) next();
+        }
+    },
+
     // calcularRutaBRouter(): calcula la ruta completa y actualiza la interfaz.
+    // Cada llamada lleva un número (this._calcToken): si mientras esperaba a BRouter se lanza otro cálculo,
+    // el resultado antiguo se descarta. Si BRouter falla (403/red) NO se sustituye una ruta buena por líneas
+    // rectas: se conserva la anterior y se avisa.
     // Tiene DOS modos:
     //   A) Alternativas (maxAlternatives > 0, todos los tramos con el mismo perfil y no manual):
     //      una única petición con todos los puntos, repetida para cada alternativa.
@@ -1295,6 +1353,9 @@ const RoutePlanner = {
     async calcularRutaBRouter() {
         if (this.points.length < 2) return;
         this.syncSegmentsArray();
+        const token = this._calcToken = (this._calcToken || 0) + 1;
+        const isStale = () => token !== this._calcToken;
+        const hadGoodRoute = Array.isArray(this.routesList) && this.routesList.length > 0;
 
         try {
             const firstProfile = this.segments[0]?.profile || this.profile;
@@ -1309,17 +1370,17 @@ const RoutePlanner = {
                 for (let altIdx = 0; altIdx <= this.maxAlternatives; altIdx++) {
                     const url = `https://brouter.de/brouter?lonlats=${lonlatsStr}&profile=${firstProfile}&alternativeidx=${altIdx}&turnInstructionMode=6&format=geojson`;
                     altPromises.push(
-                        fetch(url)
-                            .then(res => res.json())
+                        this.fetchBRouterJson(url)
                             .then(data => ({ altIdx, data }))
                             .catch(err => {
                                 console.warn(`No se pudo obtener la alternativa ${altIdx}:`, err);
-                                return null;
+                                return { altIdx, failed: true, throttled: !!(err && err.throttled) };
                             })
                     );
                 }
 
                 const results = await Promise.all(altPromises);
+                if (isStale()) return;
                 const validRoutes = [];
 
                 results.forEach((item) => {
@@ -1363,10 +1424,21 @@ const RoutePlanner = {
                 });
 
                 if (validRoutes.length > 0) {
+                    // En este modo los tramos no tienen traza propia: se borran las de un cálculo anterior (modo B)
+                    // para que nada las dibuje ni las exporte por error.
+                    this.segments.forEach(seg => { delete seg.coordinates; seg.voiceHints = []; });
                     this.routesList = validRoutes;
                     this.currentRouteIndex = 0;
                     this.activateRouteVariant(0);
                     this.updateAltButtonVisibility();
+                    if (results.some(r => r && r.failed)) this.showToast("Alguna alternativa no se pudo calcular");
+                    return;
+                }
+
+                // Sin ninguna ruta por fallo del servidor: el modo por tramos fallaría igual. Se conserva lo que había.
+                if (results.some(r => r && r.throttled)) {
+                    this.showToast("BRouter no responde. Inténtalo de nuevo en unos segundos");
+                    if (!hadGoodRoute) console.warn("calcularRutaBRouter: sin ruta previa que conservar");
                     return;
                 }
             }
@@ -1412,8 +1484,7 @@ const RoutePlanner = {
                     const url = `https://brouter.de/brouter?lonlats=${p1[0]},${p1[1]}|${p2[0]},${p2[1]}&profile=${segProfile}&alternativeidx=0&turnInstructionMode=6&format=geojson`;
 
                     segmentFetchPromises.push(
-                        fetch(url)
-                            .then(res => res.json())
+                        this.fetchBRouterJson(url)
                             .then(data => {
                                 const feature = data?.features?.[0];
                                 const coords = feature?.geometry?.coordinates || [p1, p2];
@@ -1429,11 +1500,13 @@ const RoutePlanner = {
                                     voiceHints
                                 };
                             })
-                            .catch(() => ({
+                            .catch((err) => ({
                                 coordinates: [p1, p2],
                                 travelTime: 0,
                                 profile: segProfile,
-                                voiceHints: []
+                                voiceHints: [],
+                                failed: true,
+                                throttled: !!(err && err.throttled)
                             }))
                     );
                 }
@@ -1442,6 +1515,14 @@ const RoutePlanner = {
             // Espera a todos los tramos y los une en una sola traza. En cada tramo siguiente al primero se omite
             // el primer punto (coincide con el último del tramo anterior).
             const segmentResults = await Promise.all(segmentFetchPromises);
+            if (isStale()) return;
+
+            // Si algún tramo falló por servidor/red y ya había una ruta buena, no se pisa con líneas rectas.
+            if (hadGoodRoute && segmentResults.some(r => r.failed && r.throttled)) {
+                this.showToast("BRouter no responde. Se conserva la ruta anterior");
+                return;
+            }
+            const failedSegs = segmentResults.filter(r => r.failed).length;
 
             let combinedCoordinates = [];
             let totalDistM = 0;
@@ -1534,7 +1615,9 @@ const RoutePlanner = {
             this.activateRouteVariant(0);
             this.updateAltButtonVisibility();
 
-            if (anyOutOfRange) {
+            if (failedSegs > 0) {
+                this.showToast(`${failedSegs} tramo(s) sin calcular: se muestran en línea recta`);
+            } else if (anyOutOfRange) {
                 this.showToast("Punto fuera del camino");
             }
 
@@ -1911,7 +1994,10 @@ const RoutePlanner = {
             geometry: { type: 'LineString', coordinates: activeRoute.coordinates }
         };
 
-        if (this.routesList.length > 1) {
+        // Una sola línea cian para la ruta activa si hay alternativas o si los tramos no describen la ruta
+        // (con alternativas BRouter calcula la ruta completa y los tramos no traen traza: dibujarlos daba líneas
+        // rectas entre puntos, p. ej. un pentágono en la ruta circular).
+        if (this.routesList.length > 1 || !this.segmentsMatchRoute(activeRoute)) {
             const activeSourceId = 'active-alt-route-source';
             if (!map.getSource(activeSourceId)) {
                 map.addSource(activeSourceId, { type: 'geojson', data: activeGeojson });
