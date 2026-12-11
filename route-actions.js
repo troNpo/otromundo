@@ -14,7 +14,10 @@
 //      marcadores intermedios (índices 1 .. N-2) dejando visibles solo inicio y final.
 //   4. Eliminar puntos intermedios (removeIntermediateKeepGeometry): reduce 'planner.points' a
 //      [inicio, fin] conservando intactas la geometría ya calculada, estadísticas e indicaciones
-//      de voz/giro sin volver a consultar BRouter.
+//      de voz/giro sin volver a consultar BRouter. Es "Unir todos" (planner.mergeSegments): deja un único
+//      tramo fijado (locked); con perfiles distintos pide cuál asignar; se puede deshacer 8 s.
+//      Los tramos fijados (ver app-planner.js, 'Tramos unidos y fijados') se respetan en Invertir sentido
+//      (se intercambian lockedFrom/lockedTo) y en Ida y vuelta "Mismo camino" (la vuelta hereda la traza invertida).
 //
 // Flujo de funcionamiento:
 //   1. Instanciado desde 'app-planner.js' pasando la referencia al planificador ('new RouteActionsManager(this)')
@@ -39,9 +42,8 @@
 //   - Interacción con 'poi-manager.js': tanto este módulo como 'PoiManager' inyectan botones
 //     en la barra de pestañas de '#side-panel-points-list' y envuelven 'renderActiveDrawerTab';
 //     al hacer clic en Puntos o Segmentos se resetean los estilos de los botones propios.
-//   - Preservación de indicaciones (removeIntermediateKeepGeometry): copia arrays de pistas
-//     ('voiceHints', 'voice_hints', 'turnHints', 'instructions') antes de colapsar los tramos
-//     a un único 'Tramo 1' para no perder la guía giro a giro ni el perfil altimétrico.
+//   - Preservación de indicaciones (removeIntermediateKeepGeometry): las indicaciones de giro se desplazan
+//     al unir tramos (planner.getMergeBlock) para no perder la guía giro a giro ni el perfil altimétrico.
 // ------------------------------------------------------------------
 
 class RouteActionsManager {
@@ -55,6 +57,7 @@ class RouteActionsManager {
         this.planner = planner;
         this.hideIntermediatePoints = false;
         this.roundTripMode = "same-path"; // "same-path" | "end-to-start"
+        this.pendingMergeAll = false;      // true = "Eliminar puntos intermedios" espera que se elija el perfil del tramo unido
     }
 
     // init(): punto de entrada llamado desde RoutePlanner. Inyecta la pestaña y enlaza métodos.
@@ -118,18 +121,31 @@ class RouteActionsManager {
         const p = this.planner;
 
         const originalRenderMarkers = p.renderMarkers.bind(p);
-        p.renderMarkers = () => {
-            originalRenderMarkers();
+        p.renderMarkers = (...args) => {
+            const res = originalRenderMarkers(...args);
             this.applyIntermediateVisibility();
+            return res;
         };
 
+        // Al borrar toda la planificación se restablece el filtro: si no, los puntos de la ruta nueva nacían ocultos
+        // sin que el usuario lo supiera (el interruptor solo se ve dentro de la pestaña Acciones).
+        if (typeof p.clearAllPoints === "function") {
+            const originalClearAll = p.clearAllPoints.bind(p);
+            p.clearAllPoints = (...args) => {
+                const res = originalClearAll(...args);
+                this.hideIntermediatePoints = false;
+                if (p.activeTab === "actions") this.renderActionsDrawer();
+                return res;
+            };
+        }
+
         const originalRenderTab = p.renderActiveDrawerTab.bind(p);
-        p.renderActiveDrawerTab = () => {
+        p.renderActiveDrawerTab = (...args) => {
             if (p.activeTab === "actions") {
                 this.renderActionsDrawer();
-            } else {
-                originalRenderTab();
+                return;
             }
+            return originalRenderTab(...args);
         };
     }
 
@@ -140,9 +156,13 @@ class RouteActionsManager {
     // cuando 'hideIntermediatePoints' está activado. No altera el array planner.points.
     applyIntermediateVisibility() {
         const markers = this.planner.markers || [];
+        const points = this.planner.points || [];
         markers.forEach((marker, idx) => {
             const el = marker.getElement && marker.getElement();
             if (!el) return;
+            // Un punto vinculado a un POI se dibuja con el icono del POI: su círculo numérico genérico debe seguir oculto
+            // (poi-manager lo oculta al repintar; aquí no se le puede devolver 'flex').
+            if (points[idx] && points[idx].linkedPoiId) { el.style.display = "none"; return; }
             const isIntermediate = idx > 0 && idx < markers.length - 1;
             el.style.display = (this.hideIntermediatePoints && isIntermediate) ? "none" : "flex";
         });
@@ -173,6 +193,10 @@ class RouteActionsManager {
             return;
         }
 
+        // Tramos unidos (fijados) antes de ampliar la ruta: la vuelta "mismo camino" los reutiliza invertidos
+        const originalSegs = (p.segments || []).map((sg, i) => (p.isSegmentLocked && p.isSegmentLocked(i)) ? { ...sg } : null);
+        const originalSegCount = Math.max(0, p.points.length - 1);
+
         if (this.roundTripMode === "end-to-start") {
             const firstPt = p.points[0];
             p.points = [
@@ -193,9 +217,34 @@ class RouteActionsManager {
         }
 
         p.syncSegmentsArray();
+
+        // Vuelta por el mismo camino: el tramo de vuelta k es el espejo del tramo (N-1-k). Si el de ida estaba fijado,
+        // el de vuelta hereda su traza invertida (si no, BRouter podría elegir otro sendero al regresar).
+        if (this.roundTripMode !== "end-to-start") {
+            for (let i = 0; i < originalSegCount; i++) {
+                const src = originalSegs[i];
+                if (!src) continue;
+                const mirrorIdx = 2 * originalSegCount - 1 - i;
+                p.segments[mirrorIdx] = {
+                    name: `Tramo ${mirrorIdx + 1}`,
+                    color: src.color,
+                    profile: src.profile,
+                    coordinates: [...src.coordinates].reverse(),
+                    voiceHints: [], // los índices de las indicaciones no valen al invertir la traza
+                    travelTime: src.travelTime || 0,
+                    merged: true,
+                    locked: true,
+                    lockedFrom: [src.lockedTo[0], src.lockedTo[1]],
+                    lockedTo: [src.lockedFrom[0], src.lockedFrom[1]],
+                    lockedProfile: src.profile
+                };
+            }
+        }
+
         if (typeof p.refreshAutoPointNames === "function") {
             p.refreshAutoPointNames();
         }
+        if (typeof p.refreshPointsOutOfRangeState === "function") p.refreshPointsOutOfRangeState();
         p.renderMarkers();
         p.renderActiveDrawerTab();
         p.showToast("Ruta de ida y vuelta generada");
@@ -213,11 +262,21 @@ class RouteActionsManager {
 
         p.points = [...p.points].reverse();
         if (Array.isArray(p.segments) && p.segments.length > 0) {
-            p.segments = [...p.segments].reverse().map((seg, i) => ({
-                ...seg,
-                name: `Tramo ${i + 1}`,
-                coordinates: Array.isArray(seg.coordinates) ? [...seg.coordinates].reverse() : seg.coordinates
-            }));
+            p.segments = [...p.segments].reverse().map((seg, i) => {
+                const out = {
+                    ...seg,
+                    name: `Tramo ${i + 1}`,
+                    coordinates: Array.isArray(seg.coordinates) ? [...seg.coordinates].reverse() : seg.coordinates
+                };
+                // Un tramo unido sigue fijado en sentido contrario: se intercambian sus extremos.
+                // Sus indicaciones de giro dejan de valer (los índices apuntan a la traza original).
+                if (seg.locked && Array.isArray(seg.lockedFrom) && Array.isArray(seg.lockedTo)) {
+                    out.lockedFrom = [...seg.lockedTo];
+                    out.lockedTo = [...seg.lockedFrom];
+                    out.voiceHints = [];
+                }
+                return out;
+            });
         }
 
         if (typeof p.refreshAutoPointNames === "function") {
@@ -229,106 +288,26 @@ class RouteActionsManager {
         p.calcularRutaBRouter();
     }
 
-    // Elimina todos los puntos de paso dejando únicamente [origen, destino], pero conserva:
-    //   - La polilínea completa ya calculada ('existingCoords') en un único tramo ('Tramo 1').
-    //   - Las indicaciones de voz/giro ('voiceHints', 'voice_hints', 'turnHints', 'instructions').
-    //   - Distancia, tiempo estimado, desnivel acumulado, etiquetas y perfil altimétrico sin llamar a BRouter.
-    removeIntermediateKeepGeometry() {
+    // Elimina todos los puntos de paso dejando únicamente [origen, destino] y conserva la geometría ya calculada
+    // (es "Unir todos" de la pestaña Segmentos): un único tramo fijado con la traza, estadísticas e indicaciones
+    // actuales, sin consultar BRouter. Si los tramos tienen perfiles distintos se pide cuál asignar al tramo unido.
+    // Se puede deshacer durante 8 s.
+    removeIntermediateKeepGeometry(chosenProfile) {
         const p = this.planner;
         if (!p.points || p.points.length <= 2) {
             p.showToast("No hay puntos intermedios que eliminar");
             return;
         }
-
-        const activeRoute = Array.isArray(p.routesList)
-            ? p.routesList[p.currentRouteIndex || 0]
-            : null;
-
-        // Rescata cualquier array de indicaciones de giro/voz presente en la ruta o sus tramos
-        const hintKeys = ["voiceHints", "voice_hints", "turnHints", "instructions"];
-        const preservedHints = {};
-
-        for (const key of hintKeys) {
-            const val =
-                p.currentRouteData?.[key] ||
-                activeRoute?.[key] ||
-                p.segments?.find(seg => Array.isArray(seg?.[key]) && seg[key].length > 0)?.[key];
-
-            if (Array.isArray(val) && val.length > 0) {
-                preservedHints[key] = val.map(h => (Array.isArray(h) ? [...h] : h));
-            }
+        const last = p.segments.length - 1;
+        if (chosenProfile === undefined && p.getRangeProfiles(0, last).length > 1) {
+            this.pendingMergeAll = true;
+            this.renderActionsDrawer();
+            return;
         }
-
-        const firstPoint = p.points[0];
-        const lastPoint = p.points[p.points.length - 1];
-        p.points = [firstPoint, lastPoint];
-
-        const existingCoords =
-            p.currentRouteData?.coordinates ||
-            activeRoute?.coordinates ||
-            [];
-
-        const baseColor = p.segments?.[0]?.color || "#00e5ff";
-        const baseProfile = p.segments?.[0]?.profile || p.profile;
-
-        p.segments = [{
-            name: "Tramo 1",
-            color: baseColor,
-            profile: baseProfile,
-            coordinates: existingCoords,
-            ...preservedHints
-        }];
-
-        // Recalcula métricas locales (Haversine y desniveles de cota Z) y repinta la ruta consolidada
-        if (existingCoords.length >= 2) {
-            let totalDistM = 0;
-            let totalAscent = 0;
-            let totalDescent = 0;
-
-            for (let i = 0; i < existingCoords.length - 1; i++) {
-                const c1 = existingCoords[i];
-                const c2 = existingCoords[i + 1];
-                totalDistM += p.haversine(c1[1], c1[0], c2[1], c2[0]);
-                const diff = (c2[2] || 0) - (c1[2] || 0);
-                if (diff > 0) totalAscent += diff;
-                else totalDescent += Math.abs(diff);
-            }
-
-            const distKm = (totalDistM / 1000).toFixed(2);
-            const timeStr = p.formatBRouterTime(0, totalDistM, baseProfile);
-            const asc = Math.round(totalAscent);
-            const desc = Math.round(totalDescent);
-
-            p.routesList = [{
-                index: 0,
-                coordinates: existingCoords,
-                distKm,
-                timeStr,
-                ascent: asc,
-                descent: desc,
-                ...preservedHints
-            }];
-            p.currentRouteIndex = 0;
-            p.currentRouteData = {
-                coordinates: existingCoords,
-                ...preservedHints
-            };
-            p.updateStats(distKm, timeStr, asc, desc);
-            p.paintAllRoutes();
-            p.updateSegmentLabels();
-            p.renderMinMaxMarkers();
-            if (p.isGraphOpen) {
-                p.renderElevationGraph(existingCoords);
-            }
-        }
-
-        if (typeof p.refreshAutoPointNames === "function") {
-            p.refreshAutoPointNames();
-        }
-        p.renderMarkers();
-        p.renderActiveDrawerTab();
-        p.updateDynamicCursorLine();
-        p.showToast("Puntos intermedios eliminados sin alterar el trazado");
+        this.pendingMergeAll = false;
+        const ok = p.mergeSegments(0, last, chosenProfile ? { profile: chosenProfile } : {});
+        if (!ok) this.renderActionsDrawer();
+        else if (p.activeTab === "actions") this.renderActionsDrawer();
     }
 
     // ------------------------------------------------------------------
@@ -346,6 +325,10 @@ class RouteActionsManager {
 
         if (countLabel) countLabel.innerText = "(4)";
         container.innerHTML = "";
+
+        // Tras unir tramos: barra "Deshacer" (8 s)
+        const undoBar = typeof this.planner.buildMergeUndoBar === "function" ? this.planner.buildMergeUndoBar() : null;
+        if (undoBar) container.appendChild(undoBar);
 
         // Tarjeta unificada: Ida y vuelta (Mismo camino / Final → Principio)
         const rtCard = document.createElement("div");
@@ -471,12 +454,62 @@ class RouteActionsManager {
             onClick: () => this.toggleIntermediatePoints()
         }));
 
-        container.appendChild(createActionButton({
-            title: "Eliminar puntos intermedios",
-            subtitle: "Mantiene inicio y final sin modificar el trazado actual",
-            danger: true,
-            onClick: () => this.removeIntermediateKeepGeometry()
-        }));
+        // Perfiles distintos: se elige aquí mismo el del tramo unido antes de confirmar
+        const pl = this.planner;
+        const lastSeg = (pl.segments || []).length - 1;
+        if (this.pendingMergeAll && lastSeg >= 1) {
+            const profiles = pl.getRangeProfiles(0, lastSeg);
+            const dominant = pl.getDominantProfile(0, lastSeg);
+            const card = document.createElement("div");
+            card.style.cssText = `
+                display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: 100%;
+                background: rgba(255, 82, 82, 0.06); border: 1px solid rgba(255, 82, 82, 0.35);
+                border-radius: 10px; padding: 10px 12px;
+            `;
+            card.innerHTML = `
+                <div style="font-size: 0.86rem; font-weight: bold; color: #ff6b6b;">Eliminar puntos intermedios</div>
+                <div style="font-size: 0.74rem; color: #ffb300;">Perfiles distintos → asignar al tramo unido:</div>
+            `;
+            const sel = document.createElement("select");
+            sel.style.cssText = `
+                background: rgba(18,18,20,0.9); color: #00e5ff; border: 1px solid rgba(0,229,255,0.3);
+                border-radius: 6px; padding: 5px 6px; font-size: 0.8rem; outline: none; width: 100%; box-sizing: border-box;
+            `;
+            profiles.forEach(pr => {
+                const o = document.createElement("option");
+                o.value = pr;
+                o.innerText = pl.getProfileLabel(pr);
+                if (pr === dominant) o.selected = true;
+                sel.appendChild(o);
+            });
+            ["click", "focus", "touchstart", "pointerdown"].forEach(evt => sel.addEventListener(evt, (e) => e.stopPropagation()));
+            const row = document.createElement("div");
+            row.style.cssText = "display: flex; gap: 6px;";
+            const mk = (label, primary, fn) => {
+                const b = document.createElement("button");
+                b.type = "button";
+                b.innerText = label;
+                b.style.cssText = `flex: 1; border: none; border-radius: 7px; padding: 8px; font-size: 0.78rem; font-weight: bold; cursor: pointer; background: ${primary ? "#ff5252" : "rgba(255,255,255,0.1)"}; color: ${primary ? "#fff" : "#ddd"};`;
+                b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
+                return b;
+            };
+            row.appendChild(mk("Confirmar unión", true, () => this.removeIntermediateKeepGeometry(sel.value)));
+            row.appendChild(mk("Cancelar", false, () => { this.pendingMergeAll = false; this.renderActionsDrawer(); }));
+            card.appendChild(sel);
+            card.appendChild(row);
+            const hint = document.createElement("div");
+            hint.style.cssText = "font-size: 0.7rem; color: #aaa;";
+            hint.innerText = "Se unifican todos los tramos en uno. El trazado no cambia; el perfil solo se guarda por si luego se recalcula.";
+            card.appendChild(hint);
+            container.appendChild(card);
+        } else {
+            container.appendChild(createActionButton({
+                title: "Eliminar puntos intermedios",
+                subtitle: "Une todos los tramos en uno solo y mantiene inicio y final sin modificar el trazado actual",
+                danger: true,
+                onClick: () => this.removeIntermediateKeepGeometry()
+            }));
+        }
     }
 }
 

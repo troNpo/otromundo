@@ -1,164 +1,323 @@
 // ==========================================
 // MAP-OVERLAYS.JS - Gestor Resiliente de Capas Complementarias (Waymarked Trails)
 // ==========================================
-// ------------------------------------------------------------------
-// GUÍA DE MANTENIMIENTO (resumen del archivo)
-//
-// Este archivo gestiona las capas raster superpuestas de rutas balizadas de
-// Waymarked Trails (Senderismo, Ciclismo y MTB) dentro del panel lateral de mapas base.
-//
-// Flujo de funcionamiento:
-//   1. Al cargar el DOM (init), conecta los checkboxes y deslizadores de opacidad de las 3 capas.
-//   2. Guarda en 'activeLayers' (un Set en memoria) qué capas tiene activadas el usuario.
-//   3. Cuando cambia el mapa base (radio 'basemap' o evento 'style.load' de MapLibre),
-//      MapLibre elimina las fuentes y capas anteriores; este módulo espera un margen
-//      de seguridad (400-500 ms) y vuelve a inyectar las capas activas (restoreActiveLayers).
-//
-// Dependencias externas:
-//   - map: instancia global de MapLibre GL (creada en app-planner.js).
-//     NOTA: en index.html, map-overlays.js se carga antes que app-planner.js; funciona porque
-//     init() se ejecuta en 'DOMContentLoaded' y cada método comprueba 'typeof map !== "undefined"'.
-//   - HTML (index.html, dentro de '#side-panel-maps'):
-//       * toggle-layer-hiking / cycling / mtb .. checkboxes de activación.
-//       * range-opacity-hiking / cycling / mtb . deslizadores de opacidad (0 a 1).
-//       * input[name="basemap"] ................ radios de cambio de mapa base.
-//
-// Cómo añadir una capa complementaria nueva:
-//   1. Añadir su entrada en 'layersConfig' (id, sourceId, url, defaultOpacity).
-//   2. Añadir su clave en el array ['hiking', 'cycling', 'mtb'] dentro de setupEvents().
-//   3. Crear en index.html el checkbox 'toggle-layer-<clave>' y el deslizador 'range-opacity-<clave>'.
-// ------------------------------------------------------------------
 
 const MapOverlays = {
-    // CONFIGURACIÓN DE CAPAS DISPONIBLES:
-    //   id ............. identificador de la capa raster en MapLibre.
-    //   sourceId ....... identificador de la fuente raster en MapLibre.
-    //   url ............ plantilla de teselas XYZ (256x256 px) de Waymarked Trails.
-    //   defaultOpacity . opacidad inicial (0.0 a 1.0) si no se encuentra el deslizador en el DOM.
     layersConfig: {
         hiking: {
             id: 'overlay-hiking-layer',
             sourceId: 'overlay-hiking-source',
             url: 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png',
+            title: 'Senderos (Hiking)',
+            subtitle: 'Rutas balizadas Waymarked Trails',
+            icon: 'ui-icons/fi-rr-map-location-track.svg',
             defaultOpacity: 0.8
         },
         cycling: {
             id: 'overlay-cycling-layer',
             sourceId: 'overlay-cycling-source',
             url: 'https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png',
+            title: 'Rutas Bici (Cycling)',
+            subtitle: 'Vías ciclistas Waymarked Trails',
+            icon: 'ui-icons/fi-rr-route.svg',
             defaultOpacity: 0.8
         },
         mtb: {
             id: 'overlay-mtb-layer',
             sourceId: 'overlay-mtb-source',
             url: 'https://tile.waymarkedtrails.org/mtb/{z}/{x}/{y}.png',
+            title: 'MTB (Bicicleta Montaña)',
+            subtitle: 'Rutas BTT Waymarked Trails',
+            icon: 'ui-icons/fi-rr-mountains.svg',
             defaultOpacity: 0.8
         }
     },
 
-    // Conjunto de claves ('hiking', 'cycling', 'mtb') actualmente activas durante la sesión.
-    // Se usa para restaurarlas automáticamente cuando cambia el estilo del mapa base.
+    // Orden oficial de todas las tarjetas en el panel de mapas
+    orderedCardIds: [
+        'otromundo-sicami-card',
+        'otromundo-wmt-card-hiking',
+        'otromundo-wmt-card-cycling',
+        'otromundo-wmt-card-mtb',
+        'otromundo-relief-card',
+        'otromundo-contour-card',
+        'otromundo-slope-card',
+        'otromundo-aspect-card'
+    ],
+
     activeLayers: new Set(),
+    opacities: {
+        hiking: 0.8,
+        cycling: 0.8,
+        mtb: 0.8
+    },
 
     // ------------------------------------------------------------------
-    // SECCIÓN A: Inicialización y vinculación de eventos
+    // SECCIÓN A: Arranque y persistencia en localStorage
     // ------------------------------------------------------------------
-    // init(): punto de entrada. Conecta controles del panel lateral y listeners de recarga de estilo.
     init() {
-        this.setupEvents();
+        this.loadSavedSettings();
+        this.injectUIControls();
+        this.setupCardOrderObserver();
         this.setupStyleReloadListener();
         this.bindBasemapChangeEvents();
     },
 
-    // Conecta el checkbox de activación y el deslizador de opacidad de cada capa en '#side-panel-maps'.
-    setupEvents() {
-        const bindLayerEvents = (key) => {
-            const chk = document.getElementById(`toggle-layer-${key}`);
-            const range = document.getElementById(`range-opacity-${key}`);
-
-            chk?.addEventListener('change', (e) => {
-                if (e.target.checked) {
-                    this.activeLayers.add(key);
-                    this.addLayer(key);
-                } else {
-                    this.activeLayers.delete(key);
-                    this.removeLayer(key);
+    loadSavedSettings() {
+        try {
+            const savedActive = localStorage.getItem('otromundo_wmt_active');
+            if (savedActive) {
+                const parsed = JSON.parse(savedActive);
+                if (Array.isArray(parsed)) {
+                    this.activeLayers = new Set(parsed.filter((k) => this.layersConfig[k]));
                 }
-            });
+            }
+            const savedOpacities = localStorage.getItem('otromundo_wmt_opacities');
+            if (savedOpacities) {
+                this.opacities = { ...this.opacities, ...JSON.parse(savedOpacities) };
+                Object.keys(this.layersConfig).forEach((k) => {
+                    this.opacities[k] = window.OtromundoLayers.num(this.opacities[k], this.layersConfig[k].defaultOpacity);
+                });
+            }
+        } catch (e) {
+            console.warn('No se pudieron cargar las preferencias de Waymarked Trails:', e);
+        }
+    },
 
-            range?.addEventListener('input', (e) => {
-                this.setOpacity(key, parseFloat(e.target.value));
-            });
-        };
-
-        ['hiking', 'cycling', 'mtb'].forEach(bindLayerEvents);
+    saveSettings() {
+        try {
+            localStorage.setItem('otromundo_wmt_active', JSON.stringify([...this.activeLayers]));
+            localStorage.setItem('otromundo_wmt_opacities', JSON.stringify(this.opacities));
+        } catch (e) {}
     },
 
     // ------------------------------------------------------------------
-    // SECCIÓN B: Persistencia tras cambio de mapa base (style.load)
-    // MapLibre borra todas las capas personalizadas al ejecutar map.setStyle().
-    // Se usan dos disparadores (el radio button y el evento 'style.load') con retardos
-    // escalonados para cubrir estilos tanto rápidos como pesados (p. ej. OpenTopoMap).
+    // SECCIÓN B: Inyección y ordenación unificada de tarjetas
     // ------------------------------------------------------------------
-    // Programa la restauración de capas activas 400 ms después de pulsar un radio de mapa base.
+    injectUIControls() {
+        const container = document.querySelector('#side-panel-maps .side-drawer-body');
+        if (!container) return;
+
+        Object.entries(this.layersConfig).forEach(([key, cfg]) => {
+            if (document.getElementById(`otromundo-wmt-card-${key}`)) return;
+
+            const isEnabled = this.activeLayers.has(key);
+            const currentOpacity = this.opacities[key] ?? cfg.defaultOpacity;
+
+            const card = document.createElement('div');
+            card.id = `otromundo-wmt-card-${key}`;
+            card.style.cssText = `
+                margin: 0;
+                padding: 12px 14px;
+                background: rgba(255, 255, 255, 0.04);
+                border: 1.5px solid rgba(0, 229, 255, 0.4);
+                border-radius: 12px;
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+                box-sizing: border-box;
+                max-width: 100%;
+                flex-shrink: 0;
+                font-family: sans-serif;
+                transition: all 0.2s ease;
+            `;
+
+            card.innerHTML = `
+                <!-- Cabecera con interruptor principal -->
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                    <div id="wmt-toggle-row-${key}" style="display: flex; align-items: center; gap: 10px; flex: 1; cursor: pointer;">
+                        <div style="background: rgba(0, 229, 255, 0.12); border-radius: 8px; padding: 7px; display: flex; align-items: center; justify-content: center;">
+                            <img src="${cfg.icon}" width="18" height="18" style="filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg);" alt="${cfg.title}">
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 2px;">
+                            <span style="font-size: 0.88rem; font-weight: bold; color: #fff;">${cfg.title}</span>
+                            <span style="font-size: 0.72rem; color: #aaa;">${cfg.subtitle}</span>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <button id="btn-toggle-wmt-settings-${key}" type="button" title="Configurar opacidad" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: #00e5ff; border-radius: 8px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 0.8rem; transition: transform 0.2s ease;">
+                            ▾
+                        </button>
+                        <label class="switch" style="cursor: pointer;">
+                            <input type="checkbox" id="toggle-layer-${key}" ${isEnabled ? 'checked' : ''}>
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Desplegable de Opacidad -->
+                <div id="wmt-settings-drawer-${key}" style="display: ${isEnabled ? 'flex' : 'none'}; flex-direction: column; gap: 11px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 11px; margin-top: 2px;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                        <span style="font-size: 0.78rem; color: #ccc;">Opacidad:</span>
+                        <input type="range" id="range-opacity-${key}" min="0.1" max="1" step="0.05" value="${currentOpacity}" style="flex: 1; accent-color: #00e5ff; cursor: pointer;">
+                        <span id="wmt-opacity-val-${key}" style="font-size: 0.76rem; color: #00e5ff; font-weight: bold; min-width: 34px; text-align: right;">${Math.round(currentOpacity * 100)}%</span>
+                    </div>
+                </div>
+            `;
+
+            container.appendChild(card);
+
+            // Referencias y eventos
+            const chk = document.getElementById(`toggle-layer-${key}`);
+            const toggleRow = document.getElementById(`wmt-toggle-row-${key}`);
+            const settingsBtn = document.getElementById(`btn-toggle-wmt-settings-${key}`);
+            const settingsDrawer = document.getElementById(`wmt-settings-drawer-${key}`);
+            const range = document.getElementById(`range-opacity-${key}`);
+            const opacityVal = document.getElementById(`wmt-opacity-val-${key}`);
+
+            let isDrawerExpanded = isEnabled;
+            if (settingsBtn) settingsBtn.style.transform = isDrawerExpanded ? 'rotate(180deg)' : 'rotate(0deg)';
+
+            const toggleSettingsDrawer = (forceState) => {
+                isDrawerExpanded = typeof forceState === 'boolean' ? forceState : !isDrawerExpanded;
+                if (settingsDrawer) settingsDrawer.style.display = isDrawerExpanded ? 'flex' : 'none';
+                if (settingsBtn) settingsBtn.style.transform = isDrawerExpanded ? 'rotate(180deg)' : 'rotate(0deg)';
+            };
+
+            settingsBtn?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleSettingsDrawer();
+            });
+
+            const handleActivationChange = (newState) => {
+                if (chk) chk.checked = newState;
+
+                if (newState) {
+                    this.activeLayers.add(key);
+                    toggleSettingsDrawer(true);
+                    this.addLayer(key);
+                    window.RoutePlanner?.showToast?.(`${cfg.title} activado`);
+                } else {
+                    this.activeLayers.delete(key);
+                    this.removeLayer(key);
+                    window.RoutePlanner?.showToast?.(`${cfg.title} desactivado`);
+                }
+                this.saveSettings();
+            };
+
+            toggleRow?.addEventListener('click', () => handleActivationChange(!this.activeLayers.has(key)));
+            chk?.addEventListener('change', (e) => {
+                e.stopPropagation();
+                handleActivationChange(e.target.checked);
+            });
+
+            range?.addEventListener('input', (e) => {
+                const val = parseFloat(e.target.value);
+                this.opacities[key] = val;
+                if (opacityVal) opacityVal.innerText = `${Math.round(val * 100)}%`;
+                this.saveSettings();
+                this.setOpacity(key, val);
+            });
+        });
+
+        this.sortOverlayCards();
+    },
+
+    // Reordena las tarjetas en el orden exacto y unifica sus márgenes
+    sortOverlayCards() {
+        const drawerBody = document.querySelector('#side-panel-maps .side-drawer-body');
+        if (!drawerBody || this._isSorting) return;
+
+        this._isSorting = true;
+        try {
+            const sectionHeader = drawerBody.querySelector('.map-layers-section');
+            let anchor = sectionHeader || drawerBody.querySelector('.map-options-list');
+
+            this.orderedCardIds.forEach((id) => {
+                const card = document.getElementById(id);
+                if (!card) return;
+
+                // Normaliza márgenes superiores/inferiores que traen otros módulos (12px/14px)
+                card.style.marginTop = '0px';
+                card.style.marginBottom = '0px';
+
+                if (anchor && anchor.parentElement === drawerBody) {
+                    if (anchor.nextElementSibling !== card) {
+                        anchor.insertAdjacentElement('afterend', card);
+                    }
+                } else if (card.parentElement !== drawerBody) {
+                    drawerBody.appendChild(card);
+                }
+                anchor = card;
+            });
+        } finally {
+            this._isSorting = false;
+        }
+    },
+
+    // Vigila la llegada tardía de tarjetas asíncronas (como contour-layer.js tras cargar CDN)
+    setupCardOrderObserver() {
+        const drawerBody = document.querySelector('#side-panel-maps .side-drawer-body');
+        if (!drawerBody || typeof MutationObserver === 'undefined') return;
+
+        const observer = new MutationObserver(() => {
+            this.sortOverlayCards();
+        });
+        observer.observe(drawerBody, { childList: true });
+    },
+
+    // ------------------------------------------------------------------
+    // SECCIÓN C: Persistencia tras cambio de mapa base (style.load)
+    // ------------------------------------------------------------------
     bindBasemapChangeEvents() {
         const basemapInputs = document.querySelectorAll('input[name="basemap"]');
-        basemapInputs.forEach(input => {
+        basemapInputs.forEach((input) => {
             input.addEventListener('change', () => {
-                // Al cambiar de mapa base mediante radio buttons, agendamos la restauración
                 setTimeout(() => this.restoreActiveLayers(), 400);
             });
         });
     },
 
-    // Escucha los eventos 'idle' y 'style.load' del mapa para reinyectar las capas activas 500 ms
-    // después de que se cargue un nuevo estilo.
     setupStyleReloadListener() {
-        if (typeof map === 'undefined') return;
+        const waitForMap = setInterval(() => {
+            const mapObj = window.map;
+            if (mapObj && typeof mapObj.on === 'function') {
+                clearInterval(waitForMap);
 
-        // Escuchamos cuando MapLibre termina de renderizar el nuevo estilo por completo
-        map.on('idle', () => {
-            this._isMapIdle = true;
-        });
+                if (mapObj.isStyleLoaded() && this.activeLayers.size > 0) {
+                    this.restoreActiveLayers();
+                }
 
-        map.on('style.load', () => {
-            this._isMapIdle = false;
-            // Esperamos un margen generoso para que OpenTopoMap u otros mapas complejos terminen de reconstruirse
-            setTimeout(() => {
-                this.restoreActiveLayers();
-            }, 500);
-        });
+                mapObj.on('idle', () => {
+                    this._isMapIdle = true;
+                });
+
+                mapObj.on('style.load', () => {
+                    this._isMapIdle = false;
+                    setTimeout(() => {
+                        this.restoreActiveLayers();
+                    }, 500);
+                });
+            }
+        }, 150);
     },
 
-    // Recorre 'activeLayers' y vuelve a añadir únicamente las capas cuya fuente aún no exista
-    // en el estilo actual (evita duplicados si ambos temporizadores de 400 ms y 500 ms coinciden).
     restoreActiveLayers() {
-        if (typeof map === 'undefined') return;
+        if (typeof window.map === 'undefined') return;
 
-        this.activeLayers.forEach(key => {
-            // Verificamos si la fuente ya existe en el nuevo estilo; si no, la recreamos con seguridad
+        this.activeLayers.forEach((key) => {
             const config = this.layersConfig[key];
-            if (config && !map.getSource(config.sourceId)) {
+            if (config && !window.map.getSource(config.sourceId)) {
                 this.addLayer(key);
             }
         });
     },
 
     // ------------------------------------------------------------------
-    // SECCIÓN C: Operaciones sobre fuentes y capas raster en MapLibre
+    // SECCIÓN D: Operaciones sobre fuentes y capas raster en MapLibre
     // ------------------------------------------------------------------
-    // Añade al mapa la fuente raster (256 px) y la capa correspondiente a 'key', leyendo la opacidad
-    // actual del deslizador del DOM. Incluye bloques try/catch para tolerar estados intermedios de carga.
-    addLayer(key) {
+    addLayer(key, retried) {
+        if (!retried) window.OtromundoLayers.cancelRetry(`overlay-${key}`);
         const config = this.layersConfig[key];
-        if (!config || typeof map === 'undefined') return;
+        const mapObj = window.map;
+        if (!config || !mapObj || !mapObj.getStyle()) return;
 
         try {
-            // Limpieza preventiva por si queda rastro previo
-            if (map.getLayer(config.id)) map.removeLayer(config.id);
-            if (map.getSource(config.sourceId)) map.removeSource(config.sourceId);
+            if (mapObj.getLayer(config.id)) mapObj.removeLayer(config.id);
+            if (mapObj.getSource(config.sourceId)) mapObj.removeSource(config.sourceId);
 
-            map.addSource(config.sourceId, {
+            mapObj.addSource(config.sourceId, {
                 type: 'raster',
                 tiles: [config.url],
                 tileSize: 256,
@@ -166,51 +325,69 @@ const MapOverlays = {
             });
 
             const rangeInput = document.getElementById(`range-opacity-${key}`);
-            const currentOpacity = rangeInput ? parseFloat(rangeInput.value) : config.defaultOpacity;
+            const currentOpacity = rangeInput
+                ? parseFloat(rangeInput.value)
+                : (this.opacities[key] ?? config.defaultOpacity);
 
-            map.addLayer({
-                id: config.id,
-                type: 'raster',
-                source: config.sourceId,
-                paint: {
-                    'raster-opacity': currentOpacity
-                }
-            });
+            // Inserta debajo de curvas de nivel, tracks importados y rutas planificadas
+            const beforeId = this.getBeforeLayerId(mapObj);
+
+            mapObj.addLayer(
+                {
+                    id: config.id,
+                    type: 'raster',
+                    source: config.sourceId,
+                    paint: {
+                        'raster-opacity': currentOpacity
+                    }
+                },
+                beforeId
+            );
         } catch (err) {
-            // Evita que un error de sincronización de estilo detenga la app
+            console.warn(`[overlay ${key}] no se pudo añadir la capa:`, err && err.message ? err.message : err);
+            if (!retried) {
+                window.OtromundoLayers.retryOnIdle(
+                    `overlay-${key}`,
+                    () => this.activeLayers.has(key),
+                    () => this.addLayer(key, true)
+                );
+            }
         }
     },
 
-    // Elimina la capa y la fuente raster de 'key' del mapa.
+    getBeforeLayerId(mapObj) {
+
+        return window.OtromundoLayers.getBeforeLayerId(mapObj, 2);
+
+    },
+
     removeLayer(key) {
         const config = this.layersConfig[key];
-        if (!config || typeof map === 'undefined') return;
+        const mapObj = window.map;
+        if (!config || !mapObj) return;
 
         try {
-            if (map.getLayer(config.id)) map.removeLayer(config.id);
-            if (map.getSource(config.sourceId)) map.removeSource(config.sourceId);
-        } catch (err) {
-            // Silencioso
-        }
+            if (mapObj.getLayer(config.id)) mapObj.removeLayer(config.id);
+            if (mapObj.getSource(config.sourceId)) mapObj.removeSource(config.sourceId);
+        } catch (err) {}
     },
 
-    // Modifica en tiempo real la opacidad ('raster-opacity') de una capa ya añadida al mapa.
     setOpacity(key, opacity) {
         const config = this.layersConfig[key];
-        if (!config || typeof map === 'undefined') return;
+        const mapObj = window.map;
+        if (!config || !mapObj) return;
 
         try {
-            if (map.getLayer(config.id)) {
-                map.setPaintProperty(config.id, 'raster-opacity', opacity);
+            if (mapObj.getLayer(config.id)) {
+                mapObj.setPaintProperty(config.id, 'raster-opacity', opacity);
             }
-        } catch (err) {
-            // Silencioso
-        }
+        } catch (err) {}
     }
 };
 
-// Se expone globalmente y se inicializa cuando el DOM está listo.
 window.MapOverlays = MapOverlays;
-document.addEventListener('DOMContentLoaded', () => {
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => MapOverlays.init());
+} else {
     MapOverlays.init();
-});
+}

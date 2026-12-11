@@ -89,6 +89,9 @@ const SlopeLayerManager = {
             if (savedSettings) {
                 const parsed = JSON.parse(savedSettings);
                 this.settings = { ...this.settings, ...parsed };
+                const N = window.OtromundoLayers.num;
+                this.settings.opacity = N(this.settings.opacity, 0.55);
+                this.settings.minAngle = N(this.settings.minAngle, 25);
             }
         } catch (e) {
             console.warn("No se pudieron cargar las preferencias de pendientes:", e);
@@ -296,6 +299,9 @@ const SlopeLayerManager = {
             display: flex;
             flex-direction: column;
             gap: 10px;
+            box-sizing: border-box;
+            max-width: 100%;
+            flex-shrink: 0;
             font-family: sans-serif;
             transition: all 0.2s ease;
         `;
@@ -334,8 +340,8 @@ const SlopeLayerManager = {
 
                 <!-- Filtro de ángulo mínimo -->
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                    <span style="font-size: 0.78rem; color: #ccc;">Mostrar desde:</span>
-                    <select id="slope-min-angle-select" style="background: #121214; color: #00e5ff; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; padding: 5px 8px; font-size: 0.78rem; outline: none; cursor: pointer;">
+                    <span style="font-size: 0.78rem; color: #ccc; flex-shrink: 0;">Mostrar desde:</span>
+                    <select id="slope-min-angle-select" style="flex: 1 1 0; min-width: 0; max-width: 100%; box-sizing: border-box; text-overflow: ellipsis; background: #121214; color: #00e5ff; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; padding: 5px 8px; font-size: 0.78rem; outline: none; cursor: pointer;">
                         <option value="20" ${this.settings.minAngle === 20 ? "selected" : ""}>20° (Todo relieve)</option>
                         <option value="25" ${this.settings.minAngle === 25 ? "selected" : ""}>25° (Montaña estándar)</option>
                         <option value="30" ${this.settings.minAngle === 30 ? "selected" : ""}>30° (Zona avalanchas)</option>
@@ -345,8 +351,8 @@ const SlopeLayerManager = {
 
                 <!-- Paleta de colores -->
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                    <span style="font-size: 0.78rem; color: #ccc;">Esquema de color:</span>
-                    <select id="slope-scheme-select" style="background: #121214; color: #00e5ff; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; padding: 5px 8px; font-size: 0.78rem; outline: none; cursor: pointer;">
+                    <span style="font-size: 0.78rem; color: #ccc; flex-shrink: 0;">Esquema de color:</span>
+                    <select id="slope-scheme-select" style="flex: 1 1 0; min-width: 0; max-width: 100%; box-sizing: border-box; text-overflow: ellipsis; background: #121214; color: #00e5ff; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; padding: 5px 8px; font-size: 0.78rem; outline: none; cursor: pointer;">
                         <option value="ates" ${this.settings.scheme === "ates" ? "selected" : ""}>Alpino / ATES (Amarillo-Violeta)</option>
                         <option value="thermal" ${this.settings.scheme === "thermal" ? "selected" : ""}>Térmico (Cian-Rojo)</option>
                     </select>
@@ -406,6 +412,7 @@ const SlopeLayerManager = {
                 window.RoutePlanner?.showToast?.("Mapa de pendientes activado");
             } else {
                 this.removeSlopeLayer();
+                this.tileCache.clear(); // libera memoria (Safari iOS)
                 window.RoutePlanner?.showToast?.("Mapa de pendientes desactivado");
             }
         };
@@ -503,26 +510,16 @@ const SlopeLayerManager = {
     // Localiza la primera capa vectorial/de ruta (curvas de nivel, tracks importados, ruta planificada)
     // para insertar el mapa de pendientes justo debajo y mantener legibles líneas y etiquetas.
     getBeforeLayerId(mapObj) {
-        const layers = mapObj.getStyle()?.layers || [];
-        for (const layer of layers) {
-            if (
-                layer.id === "otromundo-contour-minor" ||
-                layer.id === "otromundo-contour-major" ||
-                layer.id === "otromundo-imported-track-ref-layer" ||
-                layer.id.startsWith("inactive-alt-") ||
-                layer.id.startsWith("active-segment-") ||
-                layer.id === "planned-route-arrows" ||
-                layer.id === "cursor-helper-layer"
-            ) {
-                return layer.id;
-            }
-        }
-        return undefined;
+        return window.OtromundoLayers.getBeforeLayerId(mapObj, 1);
     },
 
     // Crea la fuente ráster 'otromundo-slope-source' apuntando al protocolo 'otromundo-slope://'
     // y añade la capa 'otromundo-slope-layer' al mapa.
     applySlopeLayer() {
+        window.OtromundoLayers.run("slope", () => this.isEnabled, () => this._applySlopeLayerNow());
+    },
+
+    _applySlopeLayerNow() {
         const mapObj = window.map;
         if (!mapObj) return;
 

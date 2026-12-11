@@ -77,6 +77,9 @@ const AspectLayerManager = {
             if (savedSettings) {
                 const parsed = JSON.parse(savedSettings);
                 this.settings = { ...this.settings, ...parsed };
+                const N = window.OtromundoLayers.num;
+                this.settings.opacity = N(this.settings.opacity, 0.48);
+                this.settings.minSlope = N(this.settings.minSlope, 5);
             }
         } catch (e) {
             console.warn("No se pudieron cargar las preferencias de orientación:", e);
@@ -421,6 +424,7 @@ const AspectLayerManager = {
                 window.RoutePlanner?.showToast?.("Capa de orientación activada");
             } else {
                 this.removeAspectLayer();
+                this.tileCache.clear(); // libera memoria (Safari iOS)
                 window.RoutePlanner?.showToast?.("Capa de orientación desactivada");
             }
         };
@@ -532,26 +536,16 @@ const AspectLayerManager = {
     // y devuelve su id. La capa de orientación se inserta justo antes, para quedar DEBAJO de todas ellas.
     // Si añades nuevas capas que deban quedar encima, agrégalas aquí.
     getBeforeLayerId(mapObj) {
-        const layers = mapObj.getStyle()?.layers || [];
-        for (const layer of layers) {
-            if (
-                layer.id === "otromundo-contour-minor" ||
-                layer.id === "otromundo-contour-major" ||
-                layer.id === "otromundo-imported-track-ref-layer" ||
-                layer.id.startsWith("inactive-alt-") ||
-                layer.id.startsWith("active-segment-") ||
-                layer.id === "planned-route-arrows" ||
-                layer.id === "cursor-helper-layer"
-            ) {
-                return layer.id;
-            }
-        }
-        return undefined;
+        return window.OtromundoLayers.getBeforeLayerId(mapObj, 1);
     },
 
     // Crea la fuente ráster (usa el protocolo propio; maxzoom 14 = zoom máximo de las teselas DEM) y la capa
     // con la opacidad guardada. Antes elimina la capa anterior para regenerarla con los ajustes actuales.
     applyAspectLayer() {
+        window.OtromundoLayers.run("aspect", () => this.isEnabled, () => this._applyAspectLayerNow());
+    },
+
+    _applyAspectLayerNow() {
         const mapObj = window.map;
         if (!mapObj) return;
 

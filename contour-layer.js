@@ -71,6 +71,10 @@ const ContourLayerManager = {
             if (savedSettings) {
                 const parsed = JSON.parse(savedSettings);
                 this.settings = { ...this.settings, ...parsed };
+                const N = window.OtromundoLayers.num;
+                this.settings.minorStep = N(this.settings.minorStep, 20);
+                this.settings.majorStep = N(this.settings.majorStep, 100);
+                this.settings.opacity = N(this.settings.opacity, 0.75);
             }
         } catch (e) {
             console.warn("No se pudieron cargar las preferencias de curvas de nivel:", e);
@@ -144,6 +148,9 @@ const ContourLayerManager = {
             display: flex;
             flex-direction: column;
             gap: 10px;
+            box-sizing: border-box;
+            max-width: 100%;
+            flex-shrink: 0;
             font-family: sans-serif;
             transition: all 0.2s ease;
         `;
@@ -177,8 +184,8 @@ const ContourLayerManager = {
                 
                 <!-- Equidistancia -->
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                    <span style="font-size: 0.78rem; color: #ccc;">Equidistancia:</span>
-                    <select id="contour-interval-select" style="background: #121214; color: #00e5ff; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; padding: 5px 8px; font-size: 0.78rem; outline: none; cursor: pointer;">
+                    <span style="font-size: 0.78rem; color: #ccc; flex-shrink: 0;">Equidistancia:</span>
+                    <select id="contour-interval-select" style="flex: 1 1 0; min-width: 0; max-width: 100%; box-sizing: border-box; text-overflow: ellipsis; background: #121214; color: #00e5ff; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; padding: 5px 8px; font-size: 0.78rem; outline: none; cursor: pointer;">
                         <option value="10-50" ${this.settings.minorStep === 10 ? "selected" : ""}>10 m / 50 m (Detalle)</option>
                         <option value="20-100" ${this.settings.minorStep === 20 ? "selected" : ""}>20 m / 100 m (Estándar)</option>
                         <option value="25-100" ${this.settings.minorStep === 25 ? "selected" : ""}>25 m / 100 m (IGN)</option>
@@ -358,18 +365,7 @@ const ContourLayerManager = {
     // Busca la primera capa de ruta planificada o línea de cursor para insertar las curvas justo debajo
     // y evitar que tapen el trazado del usuario. Devuelve undefined si aún no hay capas de ruta.
     getBeforeLayerId(mapObj) {
-        const layers = mapObj.getStyle()?.layers || [];
-        for (const layer of layers) {
-            if (
-                layer.id.startsWith("inactive-alt-") ||
-                layer.id.startsWith("active-segment-") ||
-                layer.id === "planned-route-arrows" ||
-                layer.id === "cursor-helper-layer"
-            ) {
-                return layer.id;
-            }
-        }
-        return undefined;
+        return window.OtromundoLayers.getBeforeLayerId(mapObj, 3);
     },
 
     // Crea la fuente vectorial 'otromundo-contour-source' y añade las 3 capas al mapa:
@@ -379,6 +375,10 @@ const ContourLayerManager = {
     // Si el estilo base no define 'glyphs' (p. ej. mapas raster puros), asigna los glyphs públicos de MapLibre
     // para que las etiquetas de cota puedan renderizarse sin error.
     applyContourLayers() {
+        window.OtromundoLayers.run("contour", () => this.isEnabled, () => this._applyContourLayersNow());
+    },
+
+    _applyContourLayersNow() {
         const mapObj = window.map;
         if (!mapObj || !this.demSource) return;
 

@@ -308,7 +308,9 @@ const RouteExporter = {
         const hasSegments = this.usableSegments(planner);
         let turns = 0;
         const routes = []; // rutas que tienen giros: { key, label, count }
+        const originalTrack = this.isOriginalTrack(planner);
         try {
+            if (originalTrack) throw new Error("track original: sin giros");
             const mainCount = this.extractRouteTurnHints(planner).length;
             if (mainCount > 0) routes.push({ key: "main", label: this.name("trackName") || "Ruta principal", count: mainCount });
             this.getAltRoutes(planner).forEach(({ route, idx }) => {
@@ -323,13 +325,77 @@ const RouteExporter = {
             pointsAll: wpAll,
             turns,
             routes,
+            originalTrack,
             alts: this.getAltRoutes(planner).length,
             pois: poiMgr && Array.isArray(poiMgr.pois) ? poiMgr.pois.length : 0
         };
     },
 
-    // Abre el modal. share=false -> botón final "Descargar"; share=true -> "Compartir".
+    // Punto de entrada de los botones Descargar / Compartir. Si hay un cálculo en curso o la ruta está desfasada
+    // (los últimos cambios no se calcularon: BRouter no respondió) pasa antes por un aviso; si no, abre el modal directo.
     openExportModal(share = false) {
+        const planner = window.RoutePlanner || (typeof RoutePlanner !== "undefined" ? RoutePlanner : null);
+        if (planner && ((planner._pendingCalcs || 0) > 0 || planner.routeStale)) {
+            this.gateStaleRoute(planner, share);
+            return;
+        }
+        this.buildExportModal(share);
+    },
+
+    async gateStaleRoute(planner, share) {
+        if ((planner._pendingCalcs || 0) > 0 && typeof planner.waitForCalc === "function") {
+            this.showExportNotice("Esperando a que termine el cálculo de la ruta...");
+            await planner.waitForCalc();
+        }
+        let retried = false;
+        while (planner.routeStale) {
+            const choice = await this.showStaleRouteModal(retried);
+            if (choice === "cancel") return;
+            if (choice === "anyway") break;
+            // 'refresh': recalcula con los puntos actuales y vuelve a comprobar
+            this.showExportNotice("Actualizando ruta...");
+            retried = true;
+            try { await planner.calcularRutaBRouter(); } catch (e) { console.warn("Recalcular desde exportar:", e); }
+            if (typeof planner.waitForCalc === "function") await planner.waitForCalc();
+        }
+        this.buildExportModal(share);
+    },
+
+    // Modal de aviso. Devuelve una promesa con 'refresh' | 'anyway' | 'cancel'.
+    showStaleRouteModal(retried = false) {
+        return new Promise((resolve) => {
+            document.getElementById("export-stale-modal")?.remove();
+            const done = (v) => { overlay.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
+            const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); done("cancel"); } };
+            const mk = (label, v, css) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.style.cssText = css; b.addEventListener("click", () => done(v)); return b; };
+            const box = document.createElement("div");
+            box.style.cssText = "background:#121214; color:#eee; border:1.5px solid rgba(255,193,7,0.55); border-radius:16px; width:min(420px, 94vw); box-shadow:0 18px 50px rgba(0,0,0,0.8); font-family:sans-serif; padding:16px;";
+            const title = document.createElement("div");
+            title.style.cssText = "font-weight:bold; font-size:1rem; color:#ffd479; margin-bottom:8px;";
+            title.textContent = "La ruta no está actualizada";
+            const msg = document.createElement("div");
+            msg.style.cssText = "font-size:0.84rem; line-height:1.5; color:#ddd;";
+            msg.textContent = (retried ? "BRouter sigue sin responder. " : "Tus últimos cambios no se han podido calcular (BRouter no respondió). ")
+                + "Si exportas ahora, el archivo llevará la última ruta calculada, que puede no coincidir con tus puntos, y sin rutas alternativas.";
+            const row1 = document.createElement("div");
+            row1.style.cssText = "display:flex; flex-direction:column; gap:8px; margin-top:14px;";
+            row1.append(
+                mk("Actualizar ahora", "refresh", "background:#00e5ff; color:#121214; border:none; border-radius:10px; padding:11px; font-weight:bold; font-size:0.88rem; cursor:pointer;"),
+                mk("Exportar de todos modos", "anyway", "background:transparent; color:#ffd479; border:1px solid rgba(255,193,7,0.5); border-radius:10px; padding:10px; font-size:0.82rem; cursor:pointer;"),
+                mk("Cancelar", "cancel", "background:transparent; color:#ddd; border:1px solid rgba(255,255,255,0.22); border-radius:10px; padding:10px; font-size:0.82rem; cursor:pointer;"));
+            box.append(title, msg, row1);
+            const overlay = document.createElement("div");
+            overlay.id = "export-stale-modal";
+            overlay.style.cssText = "position:fixed; inset:0; z-index:59500; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; padding:10px; box-sizing:border-box;";
+            overlay.addEventListener("click", (e) => { if (e.target === overlay) done("cancel"); });
+            overlay.appendChild(box);
+            document.body.appendChild(overlay);
+            document.addEventListener("keydown", onKey, true);
+        });
+    },
+
+    // Construye y abre el modal de exportación. share=false -> botón final "Descargar"; share=true -> "Compartir".
+    buildExportModal(share = false) {
         document.getElementById("export-config-modal")?.remove();
         const planner = window.RoutePlanner || (typeof RoutePlanner !== "undefined" ? RoutePlanner : null) || {};
         const sum = this.summarizeExport(planner);
@@ -416,7 +482,9 @@ const RouteExporter = {
         // Aviso solo en GPX con giros de alternativas: GPX no tiene carpetas ni enlaza un giro con su traza
         const gpxNote = h("div", { style: "margin:8px 0 0; padding:8px 10px; font-size:0.72rem; line-height:1.4; color:#ffd479; background:rgba(255,193,7,0.08); border:1px solid rgba(255,193,7,0.3); border-radius:8px;",
             text: "GPX no permite agrupar los giros por ruta: se ven todos juntos en el mapa (los de cada alternativa llevan su nombre delante). Para tenerlos separados por ruta, usa KMZ o KML." });
-        const contenidoSec = h("div", {}, sectionTitle("Contenido"), turnsRow, turnRoutesBox, gpxNote, poisRow);
+        const originalNote = h("div", { style: "margin:10px 0 0; padding:8px 10px; font-size:0.72rem; line-height:1.4; color:#cfd8dc; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:8px;",
+            text: "Track original: no incluye indicaciones de giro, porque el trazado sigue la geometría de tu archivo y no la de BRouter." });
+        const contenidoSec = h("div", {}, sectionTitle("Contenido"), turnsRow, turnRoutesBox, gpxNote, originalNote, poisRow);
         let lastFormat = null; // para fijar el valor por defecto de los interruptores solo al cambiar de formato
         const applyRouteDefaults = (f) => routeSwitches.forEach(r => { r.sw.input.checked = r.key === "main" || f !== "gpx"; });
 
@@ -449,7 +517,8 @@ const RouteExporter = {
             show(turnsRow, sum.turns > 0, "flex");
             show(poisRow, sum.pois > 0, "flex");
             turnsSw.sync(); poisSw.sync();
-            show(contenidoSec, sum.turns > 0 || sum.pois > 0);
+            show(originalNote, sum.originalTrack);
+            show(contenidoSec, sum.turns > 0 || sum.pois > 0 || sum.originalTrack);
             turnsTitle.textContent = `Indicaciones de giro (${sum.turns})`;
             poisTitle.textContent = `POIs guardados (${sum.pois})`;
             const parts = [];
@@ -714,8 +783,15 @@ const RouteExporter = {
             });
     },
 
+    // ¿La ruta procede de un track importado en modo 'Track Original'? Su geometría es la del archivo, no la de BRouter,
+    // así que no hay indicaciones de giro fiables que exportar.
+    isOriginalTrack(planner) {
+        return Array.isArray(planner?.segments) && planner.segments.some(s => s && s.profile === "original-track");
+    },
+
     // Giros de la ruta principal en esta exportación (respeta el interruptor global y la selección por ruta)
     getMainTurns(planner) {
+        if (this.isOriginalTrack(planner)) return [];
         if (!this.includeTurnIndicators()) return [];
         if (this._turnSel && !this._turnSel.main) return [];
         return this.extractRouteTurnHints(planner);
@@ -788,7 +864,8 @@ const RouteExporter = {
     },
 
     getAltRoutes(planner) {
-        if (planner.altRoutesStale) return [];
+        // Con la ruta desfasada (cálculo fallido o en curso) las alternativas no corresponden a los puntos actuales
+        if (planner.altRoutesStale || planner.routeStale) return [];
         const activeRouteIdx = planner.currentRouteIndex || 0;
         if (!Array.isArray(planner.routesList)) return [];
 

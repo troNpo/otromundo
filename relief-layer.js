@@ -79,6 +79,9 @@ const ReliefLayerManager = {
             if (savedSettings) {
                 const parsed = JSON.parse(savedSettings);
                 this.settings = { ...this.settings, ...parsed };
+                const N = window.OtromundoLayers.num;
+                this.settings.exaggeration = N(this.settings.exaggeration, 0.65);
+                this.settings.sunDirection = N(this.settings.sunDirection, 315);
             }
         } catch (e) {
             console.warn("No se pudieron cargar las preferencias de relieve:", e);
@@ -116,6 +119,9 @@ const ReliefLayerManager = {
             display: flex;
             flex-direction: column;
             gap: 10px;
+            box-sizing: border-box;
+            max-width: 100%;
+            flex-shrink: 0;
             font-family: sans-serif;
             transition: all 0.2s ease;
         `;
@@ -149,8 +155,8 @@ const ReliefLayerManager = {
                 
                 <!-- Dirección de iluminación -->
                 <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                    <span style="font-size: 0.78rem; color: #ccc;">Iluminación solar:</span>
-                    <select id="relief-sun-select" style="background: #121214; color: #00e5ff; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; padding: 5px 8px; font-size: 0.78rem; outline: none; cursor: pointer;">
+                    <span style="font-size: 0.78rem; color: #ccc; flex-shrink: 0;">Iluminación solar:</span>
+                    <select id="relief-sun-select" style="flex: 1 1 0; min-width: 0; max-width: 100%; box-sizing: border-box; text-overflow: ellipsis; background: #121214; color: #00e5ff; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; padding: 5px 8px; font-size: 0.78rem; outline: none; cursor: pointer;">
                         <option value="315" ${this.settings.sunDirection === 315 ? "selected" : ""}>Noroeste 315° (Cartográfico)</option>
                         <option value="270" ${this.settings.sunDirection === 270 ? "selected" : ""}>Oeste 270° (Tarde)</option>
                         <option value="180" ${this.settings.sunDirection === 180 ? "selected" : ""}>Sur 180° (Mediodía real)</option>
@@ -320,21 +326,8 @@ const ReliefLayerManager = {
         }
 
         // 3. Posición por defecto: antes de capas de análisis/ruta/cursor y, si no existen, antes de etiquetas/carreteras vectoriales
-        for (const layer of layers) {
-            if (
-                layer.id === "otromundo-slope-layer" ||
-                layer.id === "otromundo-aspect-layer" ||
-                layer.id === "otromundo-contour-minor" ||
-                layer.id === "otromundo-contour-major" ||
-                layer.id === "otromundo-imported-track-ref-layer" ||
-                layer.id.startsWith("inactive-alt-") ||
-                layer.id.startsWith("active-segment-") ||
-                layer.id === "planned-route-arrows" ||
-                layer.id === "cursor-helper-layer"
-            ) {
-                return layer.id;
-            }
-        }
+        const sharedBefore = window.OtromundoLayers.getBeforeLayerId(mapObj, 0);
+        if (sharedBefore) return sharedBefore;
 
         // En estilos vectoriales con muchas capas, intentar situar el sombreado por debajo de vías, caminos y textos
         const vectorOverlayHint = /(road|path|trail|track|street|highway|bridge|tunnel|label|place|poi|symbol|route)/i;
@@ -350,6 +343,10 @@ const ReliefLayerManager = {
     // Añade la capa 'otromundo-relief-hillshade-layer' al mapa reutilizando una fuente DEM existente
     // o creando 'otromundo-relief-dem-source' si el mapa base no incluye relieve DEM.
     applyReliefLayer() {
+        window.OtromundoLayers.run("relief", () => this.isEnabled, () => this._applyReliefLayerNow());
+    },
+
+    _applyReliefLayerNow() {
         const mapObj = window.map;
         if (!mapObj) return;
 

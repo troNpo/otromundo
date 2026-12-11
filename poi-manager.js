@@ -40,7 +40,7 @@
 //   - Iconos UI: 'ui-icons/fi-rr-map-marker-plus.svg', 'fi-rr-square-plus.svg',
 //     'fi-rr-route.svg', 'fi-rr-location-crosshairs.svg', 'fi-rr-pencil.svg', 'fi-rr-trash.svg'.
 //   - Carpetas de iconos: 'pois_otromundo/<categoria>/<archivo>.svg' (69 iconos) y
-//     'turn-icons/<archivo>.svg' (24 iconos).
+//     'turn-icons/<archivo>.svg'.
 //
 // Almacenamiento local (localStorage):
 //   - otromundo_custom_pois ........ array JSON de objetos POI { id, name, category, customIcon,
@@ -61,19 +61,22 @@ const PoiManager = {
     labelsPrefKey: "otromundo_pois_always_labels",
     publicBaseUrl: "https://tronpo.github.io/otromundo/",
     hoveredPoiId: null,
+    // Gestión en lote del panel de POIs: modo selección, ids marcados y confirmación inline de borrado.
+    isSelectMode: false,
+    selectedPoiIds: new Set(),
+    confirmBulkDelete: false,
     lastMouseLngLat: null,
     _proximityRafId: null,
 
-    // Presets principales usando rutas exactas verificadas en pois_otromundo/
+       // Presets principales usando rutas exactas verificadas en pois_otromundo/
     categories: [
-        { id: "general", label: "Punto de Interés", icon: "pois_otromundo/tourism/guidepost.svg", color: "#00e5ff" },
+        { id: "general", label: "Punto de Interés", icon: "pois_otromundo/generic.svg", color: "#00e5ff" },
         { id: "water", label: "Agua / Fuente", icon: "pois_otromundo/amenity/drinking_water.svg", color: "#00b0ff" },
         { id: "peak", label: "Cima / Collado", icon: "pois_otromundo/natural/peak.svg", color: "#00e676" },
         { id: "shelter", label: "Refugio / Vivac", icon: "pois_otromundo/tourism/alpinehut.svg", color: "#00e5ff" },
         { id: "viewpoint", label: "Mirador / Vista", icon: "pois_otromundo/tourism/viewpoint.svg", color: "#00e5ff" },
         { id: "danger", label: "Precaución / Paso", icon: "pois_otromundo/barrier/gate.svg", color: "#ff3b30" }
     ],
-
     // Traducciones al español para pois_otromundo/ y turn-icons/
     iconSpanishNames: {
         // tourism
@@ -154,7 +157,24 @@ const PoiManager = {
         "outdoor.svg": "Tienda de Montaña",
         "pet.svg": "Animales / Veterinaria",
         "supermarket.svg": "Supermercado / Víveres",
-        // turn-icons (24 iconos de dirección y giros)
+                // generic / folder fallbacks / nuevos
+        "generic.svg": "Punto Genérico",
+        "amenity.svg": "Servicio / Equipamiento",
+        "barrier.svg": "Barrera / Paso",
+        "highway.svg": "Vía / Camino",
+        "historic.svg": "Lugar Histórico",
+        "man_made.svg": "Infraestructura",
+        "natural.svg": "Elemento Natural",
+        "shop.svg": "Comercio / Tienda",
+        "tourism.svg": "Punto Turístico",
+        "cam.svg": "Cámara / Punto Fotográfico",
+        "volcano.svg": "Volcán",
+        "agua.svg": "Agua / Lámina de Agua",
+        "arbol.svg": "Árbol Singular / Arboleda",
+        "ave.svg": "Observación de Aves",
+        "fauna.svg": "Fauna / Avistamiento",
+        "flora.svg": "Flora / Botánica",
+        // turn-icons (iconos de dirección y giros; el total se calcula a partir de turnIconsCatalog)
         "start.svg": "Inicio / Salida",
         "arrive.svg": "Llegada / Destino",
         "continue.svg": "Continuar Recto",
@@ -173,8 +193,6 @@ const PoiManager = {
         "straight_right.svg": "Recto / Derecha",
         "off_ramp_left.svg": "Desvío / Salida Izquierda",
         "off_ramp_right.svg": "Desvío / Salida Derecha",
-               "off_ramp_left.svg": "Desvío / Salida Izquierda",
-        "off_ramp_right.svg": "Desvío / Salida Derecha",
         "roundabout_sharp_right.svg": "Glorieta: Derecha Cerrada",
         "roundabout_right.svg": "Glorieta: Salida Derecha",
         "roundabout_slight_right.svg": "Glorieta: Salida Suave Der.",
@@ -185,59 +203,64 @@ const PoiManager = {
         "close.svg": "Paso Cerrado / Fin"
     },
 
-    // Catálogo de carpetas de pois_otromundo/ (69 iconos)
+       // Catálogo de carpetas de pois_otromundo/ (84 iconos)
     folderCatalog: [
+        {
+            id: "",
+            label: "General",
+            color: "#00e5ff",
+            icons: ["generic.svg"]
+        },
         {
             id: "natural",
             label: "Naturaleza y Relieve",
             color: "#00e676",
-            icons: ["peak.svg", "saddle.svg", "spring.svg", "waterfall.svg", "cave.svg"]
+            icons: ["natural.svg", "peak.svg", "saddle.svg", "spring.svg", "waterfall.svg", "cave.svg", "volcano.svg", "agua.svg", "arbol.svg", "ave.svg", "fauna.svg", "flora.svg"]
         },
         {
             id: "tourism",
             label: "Turismo, Refugios y Miradores",
             color: "#00e5ff",
-            icons: ["alpinehut.svg", "wilderness_hut.svg", "viewpoint.svg", "guidepost.svg", "camping.svg", "picnic.svg", "hotel.svg", "caravan_park.svg", "office.svg", "museum.svg", "terminal.svg"]
+            icons: ["tourism.svg", "alpinehut.svg", "wilderness_hut.svg", "viewpoint.svg", "guidepost.svg", "cam.svg", "camping.svg", "picnic.svg", "hotel.svg", "caravan_park.svg", "office.svg", "museum.svg", "terminal.svg"]
         },
         {
             id: "amenity",
             label: "Agua y Servicios",
             color: "#ffab40",
-            icons: ["drinking_water.svg", "fountain.svg", "shelter.svg", "restaurant.svg", "bench.svg", "toilets.svg", "bicycle_repair_station.svg", "hospital.svg", "pharmacy.svg", "emergency_phone.svg", "police.svg", "firestation.svg", "hunting_stand.svg", "fuel.svg", "charging_station.svg"]
+            icons: ["amenity.svg", "drinking_water.svg", "fountain.svg", "shelter.svg", "restaurant.svg", "bench.svg", "toilets.svg", "bicycle_repair_station.svg", "hospital.svg", "pharmacy.svg", "emergency_phone.svg", "police.svg", "firestation.svg", "hunting_stand.svg", "fuel.svg", "charging_station.svg"]
         },
         {
             id: "barrier",
             label: "Barreras y Pasos",
             color: "#ff3b30",
-            icons: ["gate.svg", "kissing_gate.svg", "stile.svg", "cattle_grid.svg", "lift_gate.svg", "cycle_barrier.svg", "motorcycle_barrier.svg", "full-height_turnstile.svg", "level_crossing.svg", "level_crossing2.svg", "level_crossing_incomplete.svg", "toll_booth.svg"]
+            icons: ["barrier.svg", "gate.svg", "kissing_gate.svg", "stile.svg", "cattle_grid.svg", "lift_gate.svg", "cycle_barrier.svg", "motorcycle_barrier.svg", "full-height_turnstile.svg", "level_crossing.svg", "level_crossing2.svg", "level_crossing_incomplete.svg", "toll_booth.svg"]
         },
         {
             id: "highway",
             label: "Vías y Puertos",
             color: "#ffea00",
-            icons: ["mountain_pass.svg", "ford.svg", "bus_stop.svg"]
+            icons: ["highway.svg", "mountain_pass.svg", "ford.svg", "bus_stop.svg"]
         },
         {
             id: "historic",
             label: "Patrimonio e Historia",
             color: "#d500f9",
-            icons: ["castle.svg", "fortress.svg", "fort.svg", "archaeological_site.svg", "shrine.svg", "monument.svg", "memorial.svg", "statue.svg", "bust.svg", "obelisk.svg", "stone.svg", "plaque.svg", "city_gate.svg", "palace.svg", "manor.svg"]
+            icons: ["historic.svg", "castle.svg", "fortress.svg", "fort.svg", "archaeological_site.svg", "shrine.svg", "monument.svg", "memorial.svg", "statue.svg", "bust.svg", "obelisk.svg", "stone.svg", "plaque.svg", "city_gate.svg", "palace.svg", "manor.svg"]
         },
         {
             id: "man_made",
             label: "Infraestructuras y Construcciones",
             color: "#b0bec5",
-            icons: ["cross.svg", "tower_defensive.svg", "watermill.svg", "windmill.svg", "lighthouse.svg"]
+            icons: ["man_made.svg", "cross.svg", "tower_defensive.svg", "watermill.svg", "windmill.svg", "lighthouse.svg"]
         },
         {
             id: "shop",
             label: "Comercios y Tiendas",
             color: "#ff4081",
-            icons: ["outdoor.svg", "bicycle.svg", "supermarket.svg", "pet.svg"]
+            icons: ["shop.svg", "outdoor.svg", "bicycle.svg", "supermarket.svg", "pet.svg"]
         }
     ],
-
-    // Catálogo de los 27 iconos direccionales en turn-icons/
+    // Catálogo de iconos direccionales en turn-icons/ (el contador del modal se calcula a partir de él)
     turnIconsCatalog: [
         {
             id: "turn-basic",
@@ -423,6 +446,9 @@ const PoiManager = {
                 if (raw) {
                     const parsed = JSON.parse(raw);
                     if (Array.isArray(parsed)) this.pois = parsed;
+                    // La ruta del planificador NO se guarda entre sesiones: un POI guardado como 'asRoutePoint' arrancaba
+                    // marcado como punto de ruta sin existir ese punto. Se parte siempre de 'fuera de la ruta'.
+                    this.pois.forEach(poi => { if (poi && poi.asRoutePoint) poi.asRoutePoint = false; });
                 }
                 const savedLabelPref = localStorage.getItem(this.labelsPrefKey);
                 if (savedLabelPref !== null) {
@@ -553,9 +579,31 @@ const PoiManager = {
 
         if (planner.points.length >= 2 && typeof planner.calcularRutaBRouter === "function") {
             planner.calcularRutaBRouter();
-        } else if (planner.points.length < 2 && typeof planner.clearRouteLayers === "function") {
-            planner.clearRouteLayers();
+        } else if (planner.points.length < 2) {
+            this.resetPlannerRoute(planner);
         }
+    },
+
+    // Deja el planificador sin ruta calculada (igual que removePoint cuando quedan menos de 2 puntos).
+    // 'clearRouteLayers' no existe en el planificador: antes la ruta vieja seguía dibujada, en estadísticas y exportable.
+    resetPlannerRoute(planner) {
+        if (typeof planner.clearRoute === "function") planner.clearRoute();
+        planner.routesList = [];
+        planner.currentRouteIndex = 0;
+        planner.currentRouteData = null;
+        planner.routeStale = false;
+        planner._calcToken = (planner._calcToken || 0) + 1; // descarta un cálculo en curso
+        // Si la ruta se queda sin puntos por esta vía (no pasa por removePoint), TrackImporter no se entera: se limpia aquí
+        if (!Array.isArray(planner.points) || planner.points.length === 0) {
+            window.TrackImporter?.clearReferenceLayer?.();
+            window.TrackImporter?.clearImportedWaypoints?.();
+        }
+        if (typeof planner.updateStats === "function") planner.updateStats("--", "--", "--", "--");
+        if (typeof planner.hideGraph === "function") planner.hideGraph();
+        if (typeof planner.updateAltButtonVisibility === "function") planner.updateAltButtonVisibility();
+        ["_minMaxMarkers", "_segmentMarkers"].forEach(k => {
+            if (Array.isArray(planner[k])) { planner[k].forEach(m => m.remove()); planner[k] = []; }
+        });
     },
 
     // Mantiene coherente el flag 'asRoutePoint' si el usuario borra la ruta completa,
@@ -567,6 +615,24 @@ const PoiManager = {
             if (!planner || typeof planner.renderMarkers !== "function" || planner._poiRouteSyncHooked) return;
             planner._poiRouteSyncHooked = true;
             clearInterval(waitForPlanner);
+
+            // clearAllPoints() vacía los puntos pero no repinta los marcadores, y la limpieza de 'asRoutePoint' solo ocurre
+            // al repintar: los POIs seguían marcados como punto de ruta (insignia RUTA y marcador). Se reconcilia al terminar.
+            if (typeof planner.clearAllPoints === "function" && !planner._poiClearHooked) {
+                planner._poiClearHooked = true;
+                const origClearAll = planner.clearAllPoints.bind(planner);
+                planner.clearAllPoints = (...args) => {
+                    const res = origClearAll(...args);
+                    let changed = false;
+                    this.pois.forEach(poi => {
+                        if (poi.asRoutePoint) { poi.asRoutePoint = false; changed = true; }
+                    });
+                    this.renderAllMarkers();
+                    if (changed) this.saveToStorage();
+                    this.refreshDrawerListIfActive();
+                    return res;
+                };
+            }
 
             const origRenderMarkers = planner.renderMarkers.bind(planner);
             planner.renderMarkers = (...args) => {
@@ -1092,6 +1158,58 @@ const PoiManager = {
         window.RoutePlanner?.showToast?.("Punto de interés eliminado");
     },
 
+    // Borra varios POIs de una vez. Si alguno estaba integrado en la ruta, se quitan TODOS sus puntos de
+    // RoutePlanner.points en una sola pasada y la ruta se recalcula una única vez al final (en vez de una
+    // petición a BRouter por cada POI). Con menos de 2 puntos restantes se limpia la ruta dibujada.
+    deleteMultiplePois(ids) {
+        const idSet = new Set(ids);
+        if (idSet.size === 0) return;
+
+        const planner = window.RoutePlanner;
+        let routeChanged = false;
+        if (planner && Array.isArray(planner.points)) {
+            for (let i = planner.points.length - 1; i >= 0; i--) {
+                const linked = planner.points[i].linkedPoiId;
+                if (linked && idSet.has(linked)) {
+                    planner.points.splice(i, 1);
+                    routeChanged = true;
+                }
+            }
+        }
+
+        const removedCount = this.pois.filter(p => idSet.has(p.id)).length;
+        this.pois = this.pois.filter(p => !idSet.has(p.id));
+
+        if (this.hoveredPoiId && idSet.has(this.hoveredPoiId)) this.hoveredPoiId = null;
+        if (this.movingPoiId && idSet.has(this.movingPoiId)) this.movingPoiId = null;
+
+        this.selectedPoiIds.clear();
+        this.isSelectMode = false;
+        this.confirmBulkDelete = false;
+
+        this.saveToStorage();
+        this.renderAllMarkers();
+
+        if (routeChanged && planner) {
+            if (typeof planner.syncSegmentsArray === "function") planner.syncSegmentsArray();
+            if (typeof planner.refreshAutoPointNames === "function") planner.refreshAutoPointNames();
+            if (typeof planner.renderMarkers === "function") planner.renderMarkers();
+            if (typeof planner.renderActiveDrawerTab === "function") planner.renderActiveDrawerTab();
+            if (typeof planner.updateDynamicCursorLine === "function") planner.updateDynamicCursorLine();
+
+            if (planner.points.length >= 2 && typeof planner.calcularRutaBRouter === "function") {
+                planner.calcularRutaBRouter();
+            } else if (planner.points.length < 2) {
+                this.resetPlannerRoute(planner);
+            }
+        }
+
+        this.refreshDrawerListIfActive();
+        window.RoutePlanner?.showToast?.(
+            removedCount === 1 ? "1 punto de interés eliminado" : `${removedCount} puntos de interés eliminados`
+        );
+    },
+
     // ==========================================
     // 4. MODAL DE EDICIÓN DE POI (CON PESTAÑAS LUGARES / GIROS E INTEGRACIÓN EN RUTA)
     // ==========================================
@@ -1108,6 +1226,9 @@ const PoiManager = {
         let selectedColor = currentVisual.color;
         let selectedLabel = currentVisual.label;
         let asRoutePoint = Boolean(poi.asRoutePoint);
+        // Contadores de las pestañas del catálogo: se calculan para que no se desfasen al añadir o quitar SVG
+        const totalTurnIcons = this.turnIconsCatalog.reduce((sum, f) => sum + f.icons.length, 0);
+        const totalPlaceIcons = this.getFolderCatalog().reduce((sum, f) => sum + f.icons.length, 0);
         let activeCatalogTab = this.isTurnIconPath(selectedIcon) ? "turn" : "pois";
 
         const buildCatalogHTML = (filterQuery = "") => {
@@ -1128,12 +1249,12 @@ const PoiManager = {
 
                 if (filteredIcons.length === 0) return "";
 
-                const gridItems = filteredIcons.map(file => {
-                    const iconPath = isTurnTab
-                        ? `${baseFolderPrefix}${file}`
-                        : `${baseFolderPrefix}${folder.id}/${file}`;
-                    const prettyName = this.formatIconName(file);
-                    const active = selectedIcon === iconPath;
+               const gridItems = filteredIcons.map(file => {
+            const iconPath = isTurnTab ?
+                `${baseFolderPrefix}${file}` :
+                `${baseFolderPrefix}${folder.id ? `${folder.id}/` : ""}${file}`;
+            const prettyName = this.formatIconName(file);
+            const active = selectedIcon === iconPath;
                     return `
                         <button type="button" class="poi-catalog-icon-btn" data-icon="${iconPath}" data-color="${folder.color}" data-label="${prettyName}" title="${prettyName}" style="
                             display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
@@ -1187,10 +1308,10 @@ const PoiManager = {
                     <div style="display: flex; flex-direction: column; gap: 8px;">
                         <div style="display: flex; gap: 6px; background: rgba(255,255,255,0.04); padding: 4px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.08);">
                             <button type="button" id="poi-cat-tab-pois" style="flex: 1; padding: 6px 8px; border-radius: 6px; border: none; font-size: 0.76rem; font-weight: bold; cursor: pointer; background: ${activeCatalogTab === 'pois' ? '#00e5ff' : 'transparent'}; color: ${activeCatalogTab === 'pois' ? '#121212' : '#aaa'};">
-                                Lugares (69)
+                                Lugares (${totalPlaceIcons})
                             </button>
                             <button type="button" id="poi-cat-tab-turn" style="flex: 1; padding: 6px 8px; border-radius: 6px; border: none; font-size: 0.76rem; font-weight: bold; cursor: pointer; background: ${activeCatalogTab === 'turn' ? '#00e5ff' : 'transparent'}; color: ${activeCatalogTab === 'turn' ? '#121212' : '#aaa'};">
-                                Dirección / Giros (26)
+                                Dirección / Giros (${totalTurnIcons})
                             </button>
                         </div>
 
@@ -1390,6 +1511,9 @@ const PoiManager = {
                 tabSegmentsBtn.style.color = "#aaa";
                 tabPoisBtn.style.background = "#00e5ff";
                 tabPoisBtn.style.color = "#121212";
+                this.isSelectMode = false;
+                this.confirmBulkDelete = false;
+                this.selectedPoiIds.clear();
                 this.optimizePointsDrawerLayout();
                 this.renderPoisListDrawer();
             });
@@ -1458,6 +1582,7 @@ const PoiManager = {
 
         this.optimizePointsDrawerLayout();
         if (countEl) countEl.innerText = `(${this.pois.length})`;
+        const prevScroll = container.scrollTop; // se conserva al repintar (marcar casillas, guardar POIs...)
         container.innerHTML = "";
 
         // Interruptor para mostrar / ocultar siempre los nombres de POIs
@@ -1559,54 +1684,91 @@ const PoiManager = {
         const nomResults = quickCreateCard.querySelector("#poi-quick-nominatim-results");
         let nomDebounce = null;
 
+        // Pinta la lista de resultados. Cada fila: texto (pulsar = volar al lugar y mostrar el pin temporal con su
+        // popup) y botón "+ POI" (guarda directo con icono según el tipo OSM, sin abrir el editor ni duplicar).
+        // Usa la API compartida de geocoder.js (OtroMundoGeocoder.savePlaceAsPoi / focusPlace / isPlaceSavedAsPoi).
+        const paintNomResults = (results) => {
+            if (!nomResults) return;
+            const G = window.OtroMundoGeocoder || {};
+            nomResults.style.display = "flex";
+            nomResults.innerHTML = "";
+            if (!results.length) {
+                nomResults.innerHTML = `<div style="padding: 7px 9px; font-size: 0.73rem; color: #888;">Sin resultados</div>`;
+                return;
+            }
+            results.forEach(place => {
+                const row = document.createElement("div");
+                row.style.cssText = "display: flex; align-items: center; gap: 6px; border-bottom: 1px solid rgba(255,255,255,0.06); padding: 4px 6px 4px 9px;";
+
+                const labelBtn = document.createElement("button");
+                labelBtn.type = "button";
+                labelBtn.style.cssText = "flex: 1; min-width: 0; text-align: left; background: transparent; border: none; color: #eee; padding: 3px 0; font-size: 0.73rem; cursor: pointer;";
+                labelBtn.innerText = place.name;
+
+                const saveBtn = document.createElement("button");
+                saveBtn.type = "button";
+                saveBtn.title = "Guardar como POI";
+                saveBtn.style.cssText = "flex-shrink: 0; background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.45); color: #00e5ff; border-radius: 7px; padding: 3px 7px; font-size: 11px; font-weight: 700; cursor: pointer; line-height: 1.2;";
+                saveBtn.textContent = "+ POI";
+                if (typeof G.isPlaceSavedAsPoi === "function" && G.isPlaceSavedAsPoi(place)) {
+                    G.applySaveBtnSavedStyle?.(saveBtn);
+                }
+
+                saveBtn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    if (typeof G.savePlaceAsPoi !== "function") {
+                        window.RoutePlanner?.showToast?.("Guardado de POIs no disponible");
+                        return;
+                    }
+                    const res = G.savePlaceAsPoi(place);
+                    // Al crear el POI el panel se repinta (se restaura la búsqueda); aquí solo se marca el botón actual.
+                    if (res.ok || res.reason === "duplicate") G.applySaveBtnSavedStyle?.(saveBtn);
+                });
+
+                labelBtn.addEventListener("click", () => {
+                    if (typeof G.focusPlace === "function") {
+                        G.focusPlace(place, { onSaved: () => G.applySaveBtnSavedStyle?.(saveBtn) });
+                    } else {
+                        window.map?.flyTo({ center: [place.lon, place.lat], zoom: Math.max(place.zoom || 15, 15) });
+                    }
+                });
+
+                row.appendChild(labelBtn);
+                row.appendChild(saveBtn);
+                nomResults.appendChild(row);
+            });
+        };
+
         const runPoiNominatimSearch = async (q) => {
             if (!nomResults) return;
             nomResults.style.display = "flex";
             nomResults.innerHTML = `<div style="padding: 7px 9px; font-size: 0.73rem; color: #eab308;">Buscando en Nominatim...</div>`;
+            const reqId = this._poiNomSeq = (this._poiNomSeq || 0) + 1;
             try {
                 let results = [];
                 if (window.OtroMundoGeocoder && typeof window.OtroMundoGeocoder.search === "function") {
                     results = await window.OtroMundoGeocoder.search(q, 6);
                 } else {
                     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&limit=6&countrycodes=es`;
-                    const resp = await fetch(url, { headers: { "User-Agent": "Xpain-Maps-App" } });
+                    const resp = await fetch(url);
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                     const raw = await resp.json();
                     results = raw.map(item => ({
                         name: item.display_name,
                         shortName: (item.display_name || "").split(",")[0].trim() || item.display_name,
                         lon: parseFloat(item.lon),
                         lat: parseFloat(item.lat),
-                        zoom: 15
+                        zoom: 15,
+                        osmClass: item.class || "",
+                        osmType: item.type || ""
                     })).filter(r => !isNaN(r.lon) && !isNaN(r.lat));
                 }
 
-                nomResults.innerHTML = "";
-                if (!results.length) {
-                    nomResults.innerHTML = `<div style="padding: 7px 9px; font-size: 0.73rem; color: #888;">Sin resultados</div>`;
-                    return;
-                }
-                results.forEach(place => {
-                    const itemBtn = document.createElement("button");
-                    itemBtn.type = "button";
-                    itemBtn.style.cssText = `
-                        text-align: left; background: transparent; border: none; border-bottom: 1px solid rgba(255,255,255,0.06);
-                        color: #eee; padding: 7px 9px; font-size: 0.73rem; cursor: pointer;
-                    `;
-                    itemBtn.innerText = place.name;
-                    itemBtn.addEventListener("click", () => {
-                        const coords = [place.lon, place.lat];
-                        window.map?.flyTo({ center: coords, zoom: Math.max(place.zoom || 15, 15) });
-                        const newPoi = this.createPoi(coords, {
-                            name: place.shortName,
-                            description: place.name
-                        });
-                        nomResults.style.display = "none";
-                        if (nomInput) nomInput.value = "";
-                        this.openEditModal(newPoi.id);
-                    });
-                    nomResults.appendChild(itemBtn);
-                });
+                if (reqId !== this._poiNomSeq) return; // llegó una respuesta más antigua que otra búsqueda posterior
+                this._poiNomState = { q, results };
+                paintNomResults(results);
             } catch (err) {
+                if (reqId !== this._poiNomSeq) return;
                 nomResults.innerHTML = `<div style="padding: 7px 9px; font-size: 0.73rem; color: #ff3b30;">Error al consultar Nominatim</div>`;
             }
         };
@@ -1615,6 +1777,7 @@ const PoiManager = {
             const q = e.target.value.trim();
             clearTimeout(nomDebounce);
             if (q.length < 4) {
+                this._poiNomState = null;
                 if (nomResults) {
                     nomResults.style.display = "none";
                     nomResults.innerHTML = "";
@@ -1627,7 +1790,8 @@ const PoiManager = {
         nomInput?.addEventListener("keyup", (e) => {
             if (e.key === "Enter") {
                 const q = nomInput.value.trim();
-                if (q.length >= 4) {
+                // Con Enter se permiten 3 caracteres; la búsqueda automática al escribir sigue pidiendo 4.
+                if (q.length >= 3) {
                     clearTimeout(nomDebounce);
                     runPoiNominatimSearch(q);
                     nomInput.blur();
@@ -1635,13 +1799,125 @@ const PoiManager = {
             }
         });
 
+        // Si el panel se repinta (p. ej. al guardar un POI), se restaura la última búsqueda para poder
+        // guardar varios resultados seguidos sin repetirla.
+        if (this._poiNomState && this._poiNomState.results) {
+            if (nomInput) nomInput.value = this._poiNomState.q;
+            paintNomResults(this._poiNomState.results);
+        }
+
         if (this.pois.length === 0) {
+            this.isSelectMode = false;
+            this.confirmBulkDelete = false;
+            this.selectedPoiIds.clear();
             const emptyMsg = document.createElement("div");
             emptyMsg.style.cssText = "font-size: 0.82rem; color: #888; text-align: center; padding: 20px;";
             emptyMsg.innerText = "No hay puntos de interés personalizados";
             container.appendChild(emptyMsg);
             return;
         }
+
+        // Limpiar IDs seleccionados que ya no existan
+        for (const id of this.selectedPoiIds) {
+            if (!this.pois.some(p => p.id === id)) this.selectedPoiIds.delete(id);
+        }
+
+        // Barra de acciones de limpieza / selección múltiple
+        const bulkBar = document.createElement("div");
+        bulkBar.style.cssText = `
+            display: flex; align-items: center; justify-content: space-between; gap: 6px;
+            background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 9px; padding: 6px 9px; flex-shrink: 0;
+        `;
+
+        if (this.confirmBulkDelete) {
+            const targetIds = this.isSelectMode && this.selectedPoiIds.size > 0
+                ? [...this.selectedPoiIds]
+                : this.pois.map(p => p.id);
+            const label = targetIds.length === this.pois.length
+                ? `¿Borrar todos (${targetIds.length})?`
+                : `¿Borrar ${targetIds.length} seleccionados?`;
+
+            bulkBar.innerHTML = `
+                <span style="font-size: 0.74rem; font-weight: bold; color: #ff3b30;">${label}</span>
+                <div style="display: flex; gap: 5px;">
+                    <button type="button" id="poi-bulk-confirm-yes" style="background: #ff3b30; color: #fff; border: none; border-radius: 6px; padding: 4px 8px; font-size: 0.72rem; font-weight: bold; cursor: pointer;">Sí, borrar</button>
+                    <button type="button" id="poi-bulk-confirm-no" style="background: rgba(255,255,255,0.1); color: #ddd; border: none; border-radius: 6px; padding: 4px 8px; font-size: 0.72rem; cursor: pointer;">Cancelar</button>
+                </div>
+            `;
+            bulkBar.querySelector("#poi-bulk-confirm-yes")?.addEventListener("click", () => {
+                this.deleteMultiplePois(targetIds);
+            });
+            bulkBar.querySelector("#poi-bulk-confirm-no")?.addEventListener("click", () => {
+                this.confirmBulkDelete = false;
+                this.renderPoisListDrawer();
+            });
+        } else if (this.isSelectMode) {
+            const allSelected = this.selectedPoiIds.size === this.pois.length;
+            const selCount = this.selectedPoiIds.size;
+
+            bulkBar.innerHTML = `
+                <div style="display: flex; align-items: center; gap: 6px;">
+                    <button type="button" id="poi-bulk-select-all" style="background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.45); color: #00e5ff; border-radius: 6px; padding: 4px 7px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">
+                        ${allSelected ? "Ninguno" : "Todos"}
+                    </button>
+                    <span style="font-size: 0.72rem; color: #aaa;">${selCount} sel.</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 5px;">
+                    <button type="button" id="poi-bulk-delete-selected" ${selCount === 0 ? "disabled" : ""} style="background: ${selCount > 0 ? "rgba(255, 59, 48, 0.18)" : "rgba(255,255,255,0.04)"}; border: 1px solid ${selCount > 0 ? "#ff3b30" : "rgba(255,255,255,0.1)"}; color: ${selCount > 0 ? "#ff3b30" : "#666"}; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: ${selCount > 0 ? "pointer" : "default"};">
+                        Borrar (${selCount})
+                    </button>
+                    <button type="button" id="poi-bulk-cancel-select" style="background: transparent; border: 1px solid rgba(255,255,255,0.18); color: #ccc; border-radius: 6px; padding: 4px 7px; font-size: 0.71rem; cursor: pointer;">
+                        Salir
+                    </button>
+                </div>
+            `;
+
+            bulkBar.querySelector("#poi-bulk-select-all")?.addEventListener("click", () => {
+                if (allSelected) {
+                    this.selectedPoiIds.clear();
+                } else {
+                    this.pois.forEach(p => this.selectedPoiIds.add(p.id));
+                }
+                this.renderPoisListDrawer();
+            });
+            bulkBar.querySelector("#poi-bulk-delete-selected")?.addEventListener("click", () => {
+                if (this.selectedPoiIds.size === 0) return;
+                this.confirmBulkDelete = true;
+                this.renderPoisListDrawer();
+            });
+            bulkBar.querySelector("#poi-bulk-cancel-select")?.addEventListener("click", () => {
+                this.isSelectMode = false;
+                this.selectedPoiIds.clear();
+                this.confirmBulkDelete = false;
+                this.renderPoisListDrawer();
+            });
+        } else {
+            bulkBar.innerHTML = `
+                <span style="font-size: 0.72rem; color: #999;">Gestión en lote</span>
+                <div style="display: flex; align-items: center; gap: 5px;">
+                    <button type="button" id="poi-bulk-enter-select" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); color: #ddd; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">
+                        Seleccionar
+                    </button>
+                    <button type="button" id="poi-bulk-clear-all" style="background: rgba(255, 59, 48, 0.14); border: 1px solid rgba(255, 59, 48, 0.45); color: #ff3b30; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">
+                        Vaciar todos
+                    </button>
+                </div>
+            `;
+
+            bulkBar.querySelector("#poi-bulk-enter-select")?.addEventListener("click", () => {
+                this.isSelectMode = true;
+                this.selectedPoiIds.clear();
+                this.confirmBulkDelete = false;
+                this.renderPoisListDrawer();
+            });
+            bulkBar.querySelector("#poi-bulk-clear-all")?.addEventListener("click", () => {
+                this.confirmBulkDelete = true;
+                this.renderPoisListDrawer();
+            });
+        }
+
+        container.appendChild(bulkBar);
 
         this.pois.forEach(poi => {
             const visual = this.getPoiVisualMeta(poi);
@@ -1664,7 +1940,7 @@ const PoiManager = {
                     </div>
                     <div style="font-size: 0.72rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${visual.label}${poi.description ? " · " + poi.description : ""}</div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 3px; flex-shrink: 0;">
+                <div class="poi-row-actions" style="display: flex; align-items: center; gap: 3px; flex-shrink: 0;">
                     <button type="button" class="poi-btn-route" title="${inRoute ? "Quitar punto del trazado" : "Integrar como punto de paso en la ruta"}" style="background: ${inRoute ? "rgba(0, 229, 255, 0.18)" : "transparent"}; border: 1px solid ${inRoute ? "rgba(0, 229, 255, 0.5)" : "transparent"}; border-radius: 6px; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
                         <img src="ui-icons/fi-rr-route.svg" width="14" height="14" style="filter: ${inRoute ? "brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg)" : "brightness(0) saturate(100%) invert(65%)"};">
                     </button>
@@ -1680,7 +1956,29 @@ const PoiManager = {
                 </div>
             `;
 
-            row.querySelector(".poi-row-info")?.addEventListener("click", () => this.openEditModal(poi.id));
+            const toggleSelected = () => {
+                if (this.selectedPoiIds.has(poi.id)) this.selectedPoiIds.delete(poi.id);
+                else this.selectedPoiIds.add(poi.id);
+                this.renderPoisListDrawer();
+            };
+            if (this.isSelectMode) {
+                // Modo selección: casilla a la izquierda, sin botones de acción; pulsar la fila marca/desmarca.
+                const cb = document.createElement("input");
+                cb.type = "checkbox";
+                cb.checked = this.selectedPoiIds.has(poi.id);
+                cb.style.cssText = "width: 18px; height: 18px; accent-color: #00e5ff; flex-shrink: 0; cursor: pointer;";
+                cb.addEventListener("click", (e) => { e.stopPropagation(); toggleSelected(); });
+                row.insertBefore(cb, row.firstChild);
+                const actions = row.querySelector(".poi-row-actions");
+                if (actions) actions.style.display = "none";
+                if (this.selectedPoiIds.has(poi.id)) row.style.borderColor = "rgba(0, 229, 255, 0.7)";
+                row.style.cursor = "pointer";
+                row.addEventListener("click", toggleSelected);
+            }
+            row.querySelector(".poi-row-info")?.addEventListener("click", (e) => {
+                if (this.isSelectMode) return; // lo gestiona el click de la fila
+                this.openEditModal(poi.id);
+            });
             row.querySelector(".poi-btn-edit")?.addEventListener("click", () => this.openEditModal(poi.id));
             row.querySelector(".poi-btn-route")?.addEventListener("click", (e) => {
                 e.stopPropagation();
@@ -1699,6 +1997,7 @@ const PoiManager = {
 
             container.appendChild(row);
         });
+        container.scrollTop = prevScroll;
     },
 
     // ==========================================
@@ -1740,10 +2039,12 @@ const PoiManager = {
                     return `  <wpt lat="${poi.coords[1]}" lon="${poi.coords[0]}">\n    <name>${cd(poi.name)}</name>${descTag}\n    <type>${cd(visual.label)}</type>\n  </wpt>`;
                 }).join("\n");
 
-                // GPX 1.1 exige el orden metadata > wpt* > rte* > trk*: los POIs se insertan ANTES de <trk>
-                // (si no hay track, justo antes de </gpx>)
+                // GPX 1.1 exige el orden metadata > wpt* > rte* > trk*: los POIs se insertan ANTES de la primera <rte> o <trk>
+                // (si no hay ninguna, justo antes de </gpx>)
+                const rteIdx = gpx.indexOf("  <rte>");
                 const trkIdx = gpx.indexOf("  <trk>");
-                const insertAt = trkIdx !== -1 ? trkIdx : gpx.lastIndexOf("</gpx>");
+                const firstBodyTag = [rteIdx, trkIdx].filter(i => i !== -1).sort((a, b) => a - b)[0];
+                const insertAt = firstBodyTag !== undefined ? firstBodyTag : gpx.lastIndexOf("</gpx>");
                 return gpx.slice(0, insertAt) + poiWaypoints + "\n" + gpx.slice(insertAt);
             };
 

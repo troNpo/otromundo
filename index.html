@@ -63,57 +63,24 @@
           <h3>Seleccionar Mapa Base</h3>
           <button id="btn-close-maps-drawer" class="drawer-close-btn" title="Cerrar">✕</button>
       </div>
-      <div class="side-drawer-body" style="display: flex; flex-direction: column; gap: 16px; padding: 16px;">
-<div class="map-options-list" style="display: flex; flex-direction: column; gap: 8px;">
-    <label><input type="radio" name="basemap" value="styles/otromundo.json" checked> OtroMundo (Maptiler&amp;Esri)</label>
-    <label><input type="radio" name="basemap" value="styles/otromundotopo.json"> OtroMundoTopo(Maptiler)</label>
-    <label><input type="radio" name="basemap" value="styles/thunderforest-outdoors.json">Outdoors(Thunderforest)</label>
-    <label><input type="radio" name="basemap" value="styles/thunderforest-opencyclemap.json">OpenCycleMap(Thunderforest)</label>
-    <label><input type="radio" name="basemap" value="styles/osm.json"> OpenStreetMap</label>
-    <label><input type="radio" name="basemap" value="styles/ignraster.json"> IGN Raster</label>
-    <label><input type="radio" name="basemap" value="styles/opentopomaps.json"> OpenTopoMap</label>
-    <label><input type="radio" name="basemap" value="styles/esri.json"> Esri Satélite</label>
-</div>
-            <!-- Capas Complementarias (Waymarked Trails) -->
-            <div class="map-layers-section" style="margin-top: 8px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 14px;">
-                <div style="font-size: 0.85rem; color: var(--primary-cyan); font-weight: bold; margin-bottom: 10px;">CAPAS COMPLEMENTARIAS</div>
-                
-                <!-- Senderos (Hiking) -->
-                <div style="display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,0.03); padding: 10px; border-radius: 8px; margin-bottom: 8px;">
-                    <label style="font-size: 0.82rem; color: #fff; display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                        <input type="checkbox" id="toggle-layer-hiking" style="accent-color: var(--primary-cyan);"> Senderos (Hiking)
-                    </label>
-                    <div style="display: flex; align-items: center; gap: 8px; padding-left: 20px;">
-                        <span style="font-size: 0.7rem; color: #aaa;">Opacidad:</span>
-                        <input type="range" id="range-opacity-hiking" min="0" max="1" step="0.05" value="0.8" style="flex: 1; accent-color: var(--primary-cyan); cursor: pointer;">
-                    </div>
-                </div>
-
-                <!-- Rutas Bici (Cycling) -->
-                <div style="display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,0.03); padding: 10px; border-radius: 8px; margin-bottom: 8px;">
-                    <label style="font-size: 0.82rem; color: #fff; display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                        <input type="checkbox" id="toggle-layer-cycling" style="accent-color: var(--primary-cyan);"> Rutas Bici (Cycling)
-                    </label>
-                    <div style="display: flex; align-items: center; gap: 8px; padding-left: 20px;">
-                        <span style="font-size: 0.7rem; color: #aaa;">Opacidad:</span>
-                        <input type="range" id="range-opacity-cycling" min="0" max="1" step="0.05" value="0.8" style="flex: 1; accent-color: var(--primary-cyan); cursor: pointer;">
-                    </div>
-                </div>
-
-                <!-- MTB (Bicicleta Montaña) -->
-                <div style="display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,0.03); padding: 10px; border-radius: 8px;">
-                    <label style="font-size: 0.82rem; color: #fff; display: flex; align-items: center; gap: 8px; cursor: pointer;">
-                        <input type="checkbox" id="toggle-layer-mtb" style="accent-color: var(--primary-cyan);"> MTB (Bicicleta Montaña)
-                    </label>
-                    <div style="display: flex; align-items: center; gap: 8px; padding-left: 20px;">
-                        <span style="font-size: 0.7rem; color: #aaa;">Opacidad:</span>
-                        <input type="range" id="range-opacity-mtb" min="0" max="1" step="0.05" value="0.8" style="flex: 1; accent-color: var(--primary-cyan); cursor: pointer;">
-                    </div>
-                </div>
-                
-            </div>
-        </div>
-    </div>
+      <div class="side-drawer-body" style="display: flex; flex-direction: column; gap: 12px; padding: 16px;">
+          <div class="map-options-list" style="display: flex; flex-direction: column; gap: 8px;">
+              <label><input type="radio" name="basemap" value="styles/otromundo.json" checked> OtroMundo (Maptiler&amp;Esri)</label>
+              <label><input type="radio" name="basemap" value="styles/otromundotopo.json"> OtroMundoTopo(Maptiler)</label>
+              <label><input type="radio" name="basemap" value="styles/thunderforest-outdoors.json">Outdoors(Thunderforest)</label>
+              <label><input type="radio" name="basemap" value="styles/thunderforest-opencyclemap.json">OpenCycleMap(Thunderforest)</label>
+              <label><input type="radio" name="basemap" value="styles/osm.json"> OpenStreetMap</label>
+              <label><input type="radio" name="basemap" value="styles/ignraster.json"> IGN Raster</label>
+              <label><input type="radio" name="basemap" value="styles/opentopomaps.json"> OpenTopoMap</label>
+              <label><input type="radio" name="basemap" value="styles/esri.json"> Esri Satélite</label>
+          </div>
+          
+          <!-- Cabecera de Capas Complementarias -->
+          <div id="waymarked-trails-section" class="map-layers-section" style="margin-top: 4px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 14px;">
+              <div style="font-size: 0.85rem; color: var(--primary-cyan); font-weight: bold;">CAPAS COMPLEMENTARIAS</div>
+          </div>
+      </div>
+  </div>
 
 <!-- Panel Lateral: Perfiles de Enrutamiento -->
 <div id="side-panel-profiles" class="side-drawer">
@@ -532,7 +499,7 @@
             <img src="ui-icons/fi-rr-file-upload.svg" alt="" style="width: 16px; height: 16px; filter: brightness(0);">
             Seleccionar archivo (GPX / KML)
         </label>
-        <input type="file" id="import-gpx-input" accept=".gpx,.kml" style="display: none;">
+       <input type="file" id="import-gpx-input" style="display: none;">
     </div>
 </div>
 <style>
@@ -580,7 +547,7 @@
                     <button id="btn-open-changelog" type="button" title="Ver control de cambios" style="
                         background: transparent; border: none; color: #aaa; cursor: pointer;
                         font-size: 0.78rem; padding: 0; text-decoration: underline; text-decoration-style: dotted;
-                    ">V1.6.1</button>
+                    ">V1.6.2</button>
                 </span>
                 <button id="btn-open-attributions" style="
                     background: transparent; border: none; color: #00e5ff; cursor: pointer;
@@ -758,11 +725,12 @@
     <!-- Scripts Esenciales -->
     <script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js"></script>
     <script src="orux-integration.js"></script>
+    <script src="layer-order.js"></script>
     <script src="contour-layer.js"></script>
     <script src="aspect-layer.js"></script>
-<script src="relief-layer.js"></script>
+    <script src="relief-layer.js"></script>
 <script src="slope-layer.js"></script>
-
+<script src="sicami-layer.js"></script>    
     <script src="map-overlays.js"></script>
     <script src="geocoder.js"></script>
     <script src="exporter.js"></script>

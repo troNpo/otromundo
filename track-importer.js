@@ -17,6 +17,8 @@
 //   2. Adaptación con BRouter (perfiles trekking, MTB, carretera, etc.):
 //        - Simplifica la traza original a ~10 puntos clave mediante el algoritmo
 //          Ramer-Douglas-Peucker (simplifyTrack / rdp) y delega el enrutado a BRouter.
+//   2b. Tramos unidos con "Unir tramos" (app-planner.js, 'Tramos unidos y fijados'): este hook los respeta igual
+//        que el cálculo normal (realignLockedSegments + isSegmentLocked), también al mezclarlos con tramos originales.
 //   3. En ambos modos:
 //        - Dibuja una línea de referencia violeta semitransparente ('otromundo-imported-track-ref-layer')
 //          debajo de la ruta para comparar cualquier modificación con el track original.
@@ -356,6 +358,20 @@ const TrackImporter = {
                 this.clearImportedWaypoints();
                 return origClear(...args);
             };
+
+            // Al quitar el último punto con 'deshacer' / papelera de punto, la ruta queda vacía: la capa violeta y los
+            // waypoints importados tampoco tienen ya sentido (antes solo se limpiaban con 'Borrar todo').
+            if (typeof planner.removePoint === "function") {
+                const origRemove = planner.removePoint.bind(planner);
+                planner.removePoint = (...args) => {
+                    const res = origRemove(...args);
+                    if (!Array.isArray(planner.points) || planner.points.length === 0) {
+                        this.clearReferenceLayer();
+                        this.clearImportedWaypoints();
+                    }
+                    return res;
+                };
+            }
         }, 150);
     },
 
@@ -403,6 +419,15 @@ const TrackImporter = {
 
                 if (this.points.length < 2) return;
                 this.syncSegmentsArray();
+                // Tramos unidos (fijados): se recolocan si se añadió/borró un punto antes de ellos
+                if (typeof this.realignLockedSegments === 'function') this.realignLockedSegments();
+
+                // Igual que calcularRutaBRouter: cada cálculo lleva un número y el obsoleto se descarta
+                const token = this._calcToken = (this._calcToken || 0) + 1;
+                const isStale = () => token !== this._calcToken;
+                const hadGoodRoute = Array.isArray(this.routesList) && this.routesList.length > 0;
+                this.routeStale = true;
+                this._pendingCalcs = (this._pendingCalcs || 0) + 1;
 
                 try {
                     const segmentPromises = [];
@@ -412,6 +437,16 @@ const TrackImporter = {
                         const p2 = this.points[i + 1].coords;
                         const seg = this.segments[i];
                         const segProfile = seg?.profile || this.profile;
+
+                        // Tramo unido y fijado ("Unir tramos"): se reutiliza su traza tal cual, sin consultar BRouter
+                        if (typeof this.isSegmentLocked === 'function' && this.isSegmentLocked(i)) {
+                            segmentPromises.push(Promise.resolve({
+                                coordinates: seg.coordinates,
+                                travelTime: seg.travelTime || 0,
+                                profile: segProfile
+                            }));
+                            continue;
+                        }
 
                         // Comprueba si el tramo original conserva sus extremos dentro de un margen de 25 m
                         if (segProfile === 'original-track' && Array.isArray(seg.coordinates) && seg.coordinates.length >= 2) {
@@ -454,8 +489,7 @@ const TrackImporter = {
                         } else {
                             const url = `https://brouter.de/brouter?lonlats=${p1[0]},${p1[1]}|${p2[0]},${p2[1]}&profile=${effectiveProfile}&alternativeidx=0&format=geojson`;
                             segmentPromises.push(
-                                fetch(url)
-                                    .then(res => res.json())
+                                (typeof this.fetchBRouterJson === 'function' ? this.fetchBRouterJson(url) : fetch(url).then(res => res.json()))
                                     .then(data => {
                                         const feature = data?.features?.[0];
                                         const coords = feature?.geometry?.coordinates || [p1, p2];
@@ -463,12 +497,20 @@ const TrackImporter = {
                                         const travelTime = parseFloat(props['total-time'] || props.time || props.traveltime || 0);
                                         return { coordinates: coords, travelTime, profile: effectiveProfile };
                                     })
-                                    .catch(() => ({ coordinates: [p1, p2], travelTime: 0, profile: effectiveProfile }))
+                                    .catch((err) => ({ coordinates: [p1, p2], travelTime: 0, profile: effectiveProfile, failed: true, throttled: !!(err && err.throttled) }))
                             );
                         }
                     }
 
                     const segmentResults = await Promise.all(segmentPromises);
+                    if (isStale()) return;
+
+                    // BRouter no responde (403/red): no se sustituye una ruta buena por líneas rectas
+                    if (hadGoodRoute && segmentResults.some(r => r.failed && r.throttled)) {
+                        this.showToast("BRouter no responde. Se conserva la ruta anterior");
+                        return;
+                    }
+                    const failedSegs = segmentResults.filter(r => r.failed).length;
 
                     // Ensambla las coordenadas de todos los tramos y calcula distancia, desnivel y tiempo
                     let combinedCoordinates = [];
@@ -513,10 +555,14 @@ const TrackImporter = {
                     }];
 
                     this.currentRouteIndex = 0;
+                    this.routeStale = failedSegs > 0;
                     this.activateRouteVariant(0);
                     this.updateAltButtonVisibility();
+                    if (failedSegs > 0) this.showToast(`${failedSegs} tramo(s) sin calcular: se muestran en línea recta`);
                 } catch (e) {
                     console.error("Error al actualizar ruta con tramos originales:", e);
+                } finally {
+                    this._pendingCalcs = Math.max(0, (this._pendingCalcs || 1) - 1);
                 }
             };
         }, 150);
@@ -664,7 +710,19 @@ const TrackImporter = {
         const coordinates = [];
         const waypoints = [];
 
-        const trkpts = xmlDoc.querySelectorAll('trkpt, rtept');
+        // Un GPX exportado por OtroMundo con alternativas trae varios <trk> (principal + alternativas): concatenarlos
+        // dibujaba saltos en línea recta. Se importa solo el primero; si no hay <trk>, la primera <rte>.
+        const trkList = xmlDoc.querySelectorAll('trk');
+        let trkpts;
+        if (trkList.length > 0) {
+            trkpts = trkList[0].querySelectorAll('trkpt');
+            if (trkList.length > 1) {
+                setTimeout(() => window.RoutePlanner?.showToast?.(`El archivo tiene ${trkList.length} tracks: se importó el primero`), 400);
+            }
+        } else {
+            const rte = xmlDoc.querySelector('rte');
+            trkpts = rte ? rte.querySelectorAll('rtept') : xmlDoc.querySelectorAll('rtept');
+        }
         trkpts.forEach(pt => {
             const lat = parseFloat(pt.getAttribute('lat'));
             const lon = parseFloat(pt.getAttribute('lon'));
@@ -705,7 +763,11 @@ const TrackImporter = {
         const coordinates = [];
         const waypoints = [];
 
-        const lineCoordsElements = xmlDoc.querySelectorAll('LineString coordinates');
+        // Las alternativas que exporta OtroMundo llevan el estilo '#alt_route_style' (aunque se renombre su carpeta):
+        // no forman parte de la traza principal y, concatenadas, dibujaban saltos en línea recta.
+        const styleOf = (node) => node.closest('Placemark')?.querySelector(':scope > styleUrl')?.textContent?.trim() || "";
+        const lineCoordsElements = Array.from(xmlDoc.querySelectorAll('LineString coordinates'))
+            .filter(el => styleOf(el) !== '#alt_route_style');
         lineCoordsElements.forEach(el => {
             const text = el.textContent.trim();
             const tuples = text.split(/\s+/);
@@ -727,6 +789,7 @@ const TrackImporter = {
             const allCoordsElements = xmlDoc.querySelectorAll('coordinates');
             allCoordsElements.forEach(el => {
                 if (el.closest('Point')) return;
+                if (styleOf(el) === '#alt_route_style') return;
                 const text = el.textContent.trim();
                 const tuples = text.split(/\s+/);
                 tuples.forEach(tuple => {
@@ -749,6 +812,9 @@ const TrackImporter = {
 
             const pointEl = pm.querySelector('Point coordinates');
             if (!pointEl) return;
+
+            // Indicaciones de giro exportadas por OtroMundo ('#turn_...'): no son waypoints de interés
+            if ((pm.querySelector(':scope > styleUrl')?.textContent?.trim() || "").startsWith('#turn_')) return;
 
             const parentFolderName = pm.closest('Folder')?.querySelector(':scope > name')?.textContent?.trim().toLowerCase() || "";
             if (

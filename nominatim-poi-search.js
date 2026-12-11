@@ -62,8 +62,8 @@ const NOMINATIM_CATALOG = [
             { id: "viewpoint", v: "viewpoint|Mirador", filter: "viewpoint_name", l: "Mirador", i: "tourism/viewpoint.svg", d: true },
             { id: "cave", v: "cave_entrance", l: "Cueva / Sima / Eremitorio", i: "natural/cave.svg" },
             { id: "rock", v: "rock", l: "Risco / Peña con nombre", i: "historic/stone.svg" },
-            { id: "cliff", v: "cliff", l: "Escarpe / Cornisa con nombre", i: "natural/peak.svg" },
-            { id: "volcano", v: "volcano", l: "Volcán", i: "natural/peak.svg" },
+            { id: "cliff", v: "cliff", l: "Escarpe / Cornisa con nombre", i: "natural/natural.svg" },
+            { id: "volcano", v: "volcano", l: "Volcán", i: "natural/volcano.svg" },
             { id: "lighthouse", v: "lighthouse", l: "Faro", i: "man_made/lighthouse.svg" }
         ]
     },
@@ -89,11 +89,11 @@ const NOMINATIM_CATALOG = [
         id: "patrimonio", label: "Patrimonio e historia", color: "#d4a373", items: [
             { id: "castle", v: "castle|Castillo|Alcázar", filter: "castle_name", l: "Castillo / Alcázar / Palacio", i: "historic/castle.svg" },
             { id: "hermitage", v: "Ermita|Santuario|Monasterio", filter: "hermitage_name", l: "Ermita / Santuario / Monasterio", i: "historic/shrine.svg" },
-            { id: "watchtower", v: "Atalaya|Torre", filter: "tower_name", l: "Torre vigía / Atalaya", i: "historic/castle.svg" },
+            { id: "watchtower", v: "Atalaya|Torre", filter: "tower_name", l: "Torre vigía / Atalaya", i: "man_made/tower_defensive.svg" },
             { id: "archaeological_site", v: "archaeological_site", l: "Yacimiento arqueológico", i: "historic/archaeological_site.svg" },
             { id: "ruins", v: "ruins", l: "Ruinas", i: "historic/archaeological_site.svg" },
             { id: "monument_memorial", v: "monument|memorial", l: "Monumento / Memorial / Estatua", i: "historic/monument.svg" },
-            { id: "wayside_cross", v: "wayside_cross", l: "Crucero / Hornacina de camino", i: "historic/shrine.svg" },
+            { id: "wayside_cross", v: "wayside_cross", l: "Crucero / Hornacina de camino", i: "man_made/cross.svg" },
             { id: "aqueduct", v: "aqueduct", l: "Acueducto", i: "historic/stone.svg" }
         ]
     },

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'otromundo-v1.6.1';
+const CACHE_NAME = 'otromundo-v1.6.2-r2';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -16,14 +16,18 @@ const ASSETS_TO_CACHE = [
     './circular_route_modal.js',
     './ui-enhancements.js',
     './cursor-fix.js',
-    ',/nominatim-poi-search.js',
+    './nominatim-poi-search.js',
+    './overpass-here.js',
     // Capas DEM y leyenda
+    './layer-order.js',
     './relief-layer.js',
     './slope-layer.js',
     './aspect-layer.js',
     './contour-layer.js',
     './map-overlays.js',
     './map-legend.js',
+    './sicami-layer.js',
+    
     // Datos, guía y atribuciones
     './changelog-data.js',
     './guide-data.js',
@@ -58,10 +62,26 @@ const ASSETS_TO_CACHE = [
     './ui-icons/fi-rr-zoom-out.svg',
     './ui-icons/fi-rr-land-layer-location.svg',
     './ui-icons/fi-rr-hand-paper.svg',
+    './ui-icons/sicami.png',
     './ui-icons/icon-192.png',
-    './ui-icons/icon-512.png'
+    './ui-icons/icon-512.png',
+    // Iconos POI genéricos y nuevos (pois_otromundo/)
+    './pois_otromundo/generic.svg',
+    './pois_otromundo/amenity/amenity.svg',
+    './pois_otromundo/barrier/barrier.svg',
+    './pois_otromundo/highway/highway.svg',
+    './pois_otromundo/historic/historic.svg',
+    './pois_otromundo/man_made/man_made.svg',
+    './pois_otromundo/natural/natural.svg',
+    './pois_otromundo/natural/agua.svg',
+    './pois_otromundo/natural/arbol.svg',
+    './pois_otromundo/natural/ave.svg',
+    './pois_otromundo/natural/fauna.svg',
+    './pois_otromundo/natural/flora.svg',
+    './pois_otromundo/shop/shop.svg',
+    './pois_otromundo/tourism/tourism.svg',
+    './pois_otromundo/tourism/cam.svg'
 ];
-
 // Instalación e inserción de recursos en la caché
 self.addEventListener('install', (event) => {
     event.waitUntil(

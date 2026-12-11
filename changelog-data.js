@@ -1,7 +1,77 @@
 window.PLANNER_CHANGELOG_DATA = {
-    "version": "V1.6.1",
+    "version": "V1.6.2",
     "title": "Novedades en OtroMundo",
     "sections": [
+        {        
+            "isHeader": true,
+            "title": "V1.6.2 (11/12/26) - Novedades",
+            "icon": "ui-icons/fi-rr-star.svg"
+        },
+        {
+            "title": "Unión de tramos contiguos sin recalcular",
+            "desc": "Nueva herramienta en la pestaña Tramos para unir varios segmentos contiguos (o toda la ruta) en un único tramo con trazado fijado, conservando exactamente la geometría e indicaciones de giro sin volver a consultar BRouter. Incluye selector de perfil cuando se combinan tramos mixtos, desvinculación segura de POIs intermedios y barra de Deshacer.",
+            "icon": "ui-icons/fi-rr-route.svg"
+        },
+        {
+            "title": "Nueva capa de calor de rutas SICAMI",
+            "desc": "Se añade la capa de trazas y senderos populares de SICAMI en el panel de selección de mapas, con control de opacidad en tiempo real y selector por tipo de actividad (general, senderismo, ciclismo y MTB).",
+            "icon": "ui-icons/fi-rr-map-location-track.svg"
+        },
+        {
+            "title": "Selección múltiple y vaciado rápido de POIs",
+            "desc": "Nueva barra de gestión en lote en la pestaña POIs para vaciar todos los puntos de interés de una vez o entrar en modo selección, marcar varios elementos y eliminarlos en bloque con confirmación integrada y recálculo único de la ruta.",
+            "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+        },
+        {
+            "isHeader": true,
+            "title": "V1.6.2 - Mejoras y Correcciones",
+            "icon": "ui-icons/fi-rr-tools.svg"
+        },
+        {
+            "title": "Compatibilidad de selección GPX y KML en iOS",
+            "desc": "Eliminado el filtro restrictivo del selector de archivos al importar tracks para que los archivos .gpx y .kml aparezcan siempre habilitados y seleccionables desde Archivos y OruxMaps en iPhone e iPad.",
+            "icon": "ui-icons/fi-rr-file-download.svg"
+        },
+        {
+            "title": "Iconografía y Puntos de Interés (POIs)",
+            "desc": "Ampliado el catálogo de iconos de lugares de 69 a 84 símbolos SVG organizados en 9 secciones (incluyendo una nueva sección 'General' en la raíz). Se añaden 15 nuevos iconos: un marcador genérico global (generic.svg), 8 iconos genéricos de respaldo por categoría OSM (amenity, barrier, highway, historic, man_made, natural, shop y tourism) y 6 iconos específicos (agua, árbol, ave, fauna, flora y cámara/punto fotográfico), junto con asignación automática jerárquica en 3 niveles en Nominatim y precaché offline/KMZ.",
+            "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+        },
+        {
+            "title": "Guardado directo de resultados Nominatim como POI",
+            "desc": "Los buscadores Nominatim (barra superior y pestaña POIs) permiten guardar lugares directamente como Punto de Interés con asignación automática de icono según su categoría OpenStreetMap, aviso de duplicados cercanos y conservación de los resultados para añadir varios sitios seguidos.",
+            "icon": "ui-icons/fi-rr-search.svg"
+        },
+        {
+            "title": "Sincronización limpia de POIs y limpieza de referencias",
+            "desc": "Al abrir o recargar la aplicación, los POIs guardados ya no aparecen marcados por error como parte de una ruta inexistente. Al borrar la ruta completa o quitar el último punto desde la pestaña POIs, se limpian correctamente la marca de ruta, el trazado, la capa de referencia violeta, los waypoints importados, las estadísticas y la gráfica.",
+            "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+        },
+        {
+            "title": "Mejoras en Acciones rápidas de ruta",
+            "desc": "La opción «Ocultar puntos intermedios» respeta los iconos personalizados de los POIs sin taparlos con el círculo numerado y se restablece al borrar la ruta. Al eliminar puntos intermedios se descartan cálculos pendientes en curso y se oculta el selector de alternativas obsoleto, y al generar ida y vuelta se actualiza el estado de los nuevos puntos.",
+            "icon": "ui-icons/fi-rr-route.svg"
+        },
+        {
+            "title": "Catálogo de iconos y compatibilidad GPX 1.1",
+            "desc": "Contadores automáticos de iconos de lugares y dirección en el editor de POIs, eliminación de entradas duplicadas en el buscador y ordenación estricta de waypoints antes de rutas y tracks para máxima compatibilidad con visores GPX 1.1.",
+            "icon": "ui-icons/fi-rr-tools.svg"
+        },
+        {
+            "title": "Importación más fiable de archivos GPX y KML",
+            "desc": "Al reimportar rutas exportadas con alternativas o indicaciones de giro, ya no se dibujan saltos en línea recta ni se duplican los giros como puntos de interés. También se mejora la estabilidad al editar tramos en modo Track Original y se limpia la referencia violeta junto con los waypoints al vaciar la ruta punto a punto.",
+            "icon": "ui-icons/fi-rr-file-download.svg"
+        },
+        {
+            "title": "Recálculo instantáneo de tramos sin cambios",
+            "desc": "El planificador memoriza los tramos ya calculados con BRouter: al eliminar, mover o reordenar puntos, solo consulta los tramos afectados y reutiliza al instante el resto del trazado.",
+            "icon": "ui-icons/fi-rr-route.svg"
+        },
+        {
+            "title": "Orden cartográfico unificado y uso sin conexión",
+            "desc": "Jerarquía visual unificada para todas las capas superpuestas (relieve, pendientes, orientación, trazas SICAMI y Waymarked Trails, curvas de nivel, track importado y ruta), controles mejor adaptados en móvil y caché offline actualizada.",
+            "icon": "ui-icons/fi-rr-map.svg"
+        },
         {
             "isHeader": true,
             "title": "V1.6.1 (05/12/26) - Mejoras y Correcciones",
