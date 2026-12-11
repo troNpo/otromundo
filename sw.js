@@ -1,4 +1,4 @@
-const CACHE_NAME = 'otromundo-v1.6.2-r2';
+const CACHE_NAME = 'otromundo-v1.6.2-r3';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [

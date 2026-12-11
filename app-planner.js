@@ -1262,6 +1262,14 @@ const RoutePlanner = {
                 used.add(L);
             }
         }
+        // Un tramo que ya no encaja en ningún hueco (se movió un extremo o cambió su perfil) pierde el bloqueo para siempre:
+        // su traza se va a recalcular, y si luego se deshiciera el cambio no debe reactivarse con la traza nueva.
+        this.segments.forEach((sg, i) => {
+            if (sg && sg.locked && !this.isSegmentLocked(i)) {
+                delete sg.locked; delete sg.merged;
+                delete sg.lockedFrom; delete sg.lockedTo; delete sg.lockedProfile;
+            }
+        });
         this.renumberDefaultSegmentNames();
     },
 
@@ -2545,6 +2553,8 @@ const RoutePlanner = {
             this.syncSegmentsArray();
 
             if (this.segments.length > 0 && this.points.length >= 2) {
+                // clearRoute() borra hasta el mayor número de capas por tramo pintadas (no solo 20)
+                this._paintedSegCount = Math.max(this._paintedSegCount || 0, this.segments.length);
                 this.segments.forEach((seg, sIdx) => {
                     const pStart = this.points[sIdx]?.coords;
                     const pEnd = this.points[sIdx + 1]?.coords;
@@ -2630,7 +2640,8 @@ const RoutePlanner = {
                 if (map.getSource(`inactive-alt-source-${i}`)) map.removeSource(`inactive-alt-source-${i}`);
             }
 
-            for (let i = 0; i < 20; i++) {
+            const segLayerCount = Math.max(20, this._paintedSegCount || 0);
+            for (let i = 0; i < segLayerCount; i++) {
                 if (map.getLayer(`active-segment-solid-${i}`)) map.removeLayer(`active-segment-solid-${i}`);
                 if (map.getLayer(`active-segment-casing-${i}`)) map.removeLayer(`active-segment-casing-${i}`);
                 if (map.getSource(`active-segment-source-${i}`)) map.removeSource(`active-segment-source-${i}`);
