@@ -1,4 +1,4 @@
-const CACHE_NAME = 'otromundo-v1.6.2-r3';
+const CACHE_NAME = 'otromundo-v1.7';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -14,6 +14,7 @@ const ASSETS_TO_CACHE = [
     './route-actions.js',
     './track-importer.js',
     './circular_route_modal.js',
+    './route-stats-manager.js',
     './ui-enhancements.js',
     './cursor-fix.js',
     './nominatim-poi-search.js',
@@ -27,7 +28,6 @@ const ASSETS_TO_CACHE = [
     './map-overlays.js',
     './map-legend.js',
     './sicami-layer.js',
-    
     // Datos, guía y atribuciones
     './changelog-data.js',
     './guide-data.js',
@@ -80,8 +80,11 @@ const ASSETS_TO_CACHE = [
     './pois_otromundo/natural/flora.svg',
     './pois_otromundo/shop/shop.svg',
     './pois_otromundo/tourism/tourism.svg',
-    './pois_otromundo/tourism/cam.svg'
+    './pois_otromundo/tourism/cam.svg',
+    // Librería PDF para exportación sin conexión
+    'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
 ];
+
 // Instalación e inserción de recursos en la caché
 self.addEventListener('install', (event) => {
     event.waitUntil(

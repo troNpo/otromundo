@@ -117,6 +117,7 @@ const RoutePlanner = {
     _minMaxMarkers: [],
     circularManager: null,
     actionsManager: null,
+    statsManager: null,   // modo Estadísticas y Análisis (route-stats-manager.js)
 
     // ------------------------------------------------------------------
     // SECCIÓN A: Inicio
@@ -137,6 +138,15 @@ const RoutePlanner = {
         this.circularManager = new CircularRouteManager(this);
         this.actionsManager = new RouteActionsManager(this);
         this.actionsManager.init();
+
+        // Estadísticas y Análisis de Ruta (pantalla dividida con edición congelada).
+        if (typeof RouteStatsManager === 'function') {
+            this.statsManager = new RouteStatsManager(this);
+            document.getElementById('planner-stats-analysis-card')?.addEventListener('click', () => {
+                document.getElementById('side-panel-planner-options')?.classList.remove('active');
+                this.statsManager.open();
+            });
+        }
 
         // Fuerza un redimensionado del mapa tras el primer pintado (evita huecos si el contenedor cambió de tamaño).
         setTimeout(() => {
@@ -625,6 +635,8 @@ const RoutePlanner = {
                 const center = map.getCenter();
                 if (this.circularManager && this.circularManager.isSelectingStart) {
                     this.circularManager.handleMapClick(center);
+                } else if (!this.isTouchAddEnabled) {
+                    this.showToast("Edición bloqueada: pulsa el candado para editar");
                 } else {
                     this.addPoint([center.lng, center.lat], "Punto Central");
                 }
@@ -633,6 +645,10 @@ const RoutePlanner = {
 
         // Botón 'quitar último punto'.
         document.getElementById("planner-btn-remove")?.addEventListener("click", () => {
+            if (!this.isTouchAddEnabled) {
+                this.showToast("Edición bloqueada: pulsa el candado para editar");
+                return;
+            }
             if (this.points.length > 0) this.removePoint(this.points.length - 1);
         });
 
@@ -648,28 +664,17 @@ const RoutePlanner = {
         document.getElementById("btn-planner-zoomin")?.addEventListener("click", () => map?.zoomIn());
         document.getElementById("btn-planner-zoomout")?.addEventListener("click", () => map?.zoomOut());
 
-        // Candado de pantalla en móvil: desbloqueado = los toques añaden/mueven puntos; bloqueado = solo navegar.
+        // Candado de edición (móvil y escritorio): desbloqueado = clics/toques añaden y mueven puntos; bloqueado = solo navegar.
         // Al cambiar se actualiza si los marcadores se pueden arrastrar.
         const btnTouchLock = document.getElementById("planner-btn-touch-lock");
         const lockIcon = document.getElementById("planner-lock-icon");
 
         btnTouchLock?.addEventListener("click", () => {
-            this.isTouchAddEnabled = !this.isTouchAddEnabled;
-
-            if (this.isTouchAddEnabled) {
-                if (lockIcon) lockIcon.src = "ui-icons/fi-rr-lock-open-alt.svg";
-                btnTouchLock.style.background = "rgba(18, 18, 20, 0.9)";
-                btnTouchLock.style.borderColor = "#00e5ff";
-                this.showToast("Pantalla desbloqueada: toques activados");
-            } else {
-                if (lockIcon) lockIcon.src = "ui-icons/fi-rr-lock.svg";
-                btnTouchLock.style.background = "rgba(18, 18, 20, 0.9)";
-                btnTouchLock.style.borderColor = "#00e5ff";
-                this.showToast("Pantalla bloqueada para navegación");
-            }
-
-            this.updateMarkersDraggableState();
+            this.setEditUnlocked(!this.isTouchAddEnabled);
         });
+
+        // Estado inicial: la edición arranca BLOQUEADA (icono, cursor y marcadores).
+        this.setEditUnlocked(false, true);
     },
 
     // ------------------------------------------------------------------
@@ -814,6 +819,12 @@ const RoutePlanner = {
         window.history.pushState({ page: 'planner' }, '', window.location.href);
 
         window.addEventListener('popstate', () => {
+            // En modo análisis, 'atrás' vuelve a la edición en lugar de salir de la app.
+            if (this.statsManager && this.statsManager.isOpen) {
+                this.statsManager.close();
+                window.history.pushState({ page: 'planner' }, '', window.location.href);
+                return;
+            }
             const now = Date.now();
 
             if (now - lastBackPressTime < BACK_PRESS_INTERVAL) {
@@ -931,12 +942,8 @@ const RoutePlanner = {
 
         // En escritorio (puntero preciso) el cursor es una cruz y se puede añadir con un clic. En móvil hace falta
         // desbloquear la pantalla con el candado (isTouchAddEnabled).
-        const isDesktopPointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
         const mapContainer = map.getContainer();
-
-        if (isDesktopPointer && mapContainer) {
-            mapContainer.style.cursor = 'crosshair';
-        }
+        this.updateMapCursor();
 
         // Guarda la última posición del ratón para añadir puntos con la barra espaciadora.
         let lastMouseLngLat = null;
@@ -949,6 +956,7 @@ const RoutePlanner = {
 
         // Clic izquierdo: añade un punto (o elige el inicio de una ruta circular). Se ignora justo tras arrastrar un marcador.
         map.on('click', (e) => {
+            if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
             if (this.circularManager && this.circularManager.isSelectingStart) {
                 this.circularManager.handleMapClick(e.lngLat);
                 return;
@@ -956,8 +964,7 @@ const RoutePlanner = {
 
             if (this.isDraggingMarker) return;
 
-            const canAddPoint = isDesktopPointer ? true : this.isTouchAddEnabled;
-            if (!canAddPoint) return;
+            if (!this.isTouchAddEnabled) return; // edición bloqueada: el clic solo navega
 
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none") return;
@@ -967,6 +974,8 @@ const RoutePlanner = {
 
         // Clic derecho: inserta un punto intermedio en el tramo más cercano.
         map.on('contextmenu', (e) => {
+            if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
+            if (!this.isTouchAddEnabled) return; // edición bloqueada
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none") return;
             this.insertIntermediatePoint(e.lngLat);
@@ -976,11 +985,16 @@ const RoutePlanner = {
         //   Espacio ...... añade un punto en la posición del ratón (o en el centro del mapa).
         //   Ctrl/Cmd + Z . elimina el último punto.
         document.addEventListener('keydown', (e) => {
+            if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
             const activeTag = document.activeElement?.tagName;
             if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
 
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none") return;
+
+            // Con la edición bloqueada se respetan los atajos, salvo elegir el inicio de una ruta circular.
+            const selectingStart = this.circularManager && this.circularManager.isSelectingStart;
+            if (!this.isTouchAddEnabled && !(e.code === 'Space' && selectingStart)) return;
 
             if (e.code === 'Space') {
                 e.preventDefault();
@@ -1005,6 +1019,7 @@ const RoutePlanner = {
         let startTouchCoord = null;
 
         mapContainer.addEventListener('touchstart', (e) => {
+            if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
             if (!this.isTouchAddEnabled) return;
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none" || e.touches.length !== 1) return;
@@ -2231,7 +2246,8 @@ const RoutePlanner = {
 
         if (!map) return;
 
-        if (!this.points || this.points.length === 0) {
+        // Sin puntos, o con la edición bloqueada, no se muestra la línea guía hacia el centro.
+        if (!this.points || this.points.length === 0 || !this.isTouchAddEnabled) {
             if (map.getSource(sourceId)) {
                 if (map.getLayer(lineLayerId)) map.removeLayer(lineLayerId);
                 map.removeSource(sourceId);
@@ -2787,10 +2803,40 @@ const RoutePlanner = {
     // ------------------------------------------------------------------
     // SECCIÓN J: Marcadores y listas laterales
     // ------------------------------------------------------------------
-    // Un marcador se puede arrastrar en escritorio siempre, y en móvil solo con la pantalla desbloqueada.
-    isPointDraggingAllowed() {
+    // Bloquea/desbloquea la edición del mapa (añadir, insertar, arrastrar puntos y atajos de teclado).
+    // Vale para ratón y para táctil. 'silent' evita el aviso (estado inicial).
+    setEditUnlocked(unlocked, silent) {
+        this.isTouchAddEnabled = Boolean(unlocked);
+        const btn = document.getElementById("planner-btn-touch-lock");
+        const icon = document.getElementById("planner-lock-icon");
+        if (icon) icon.src = this.isTouchAddEnabled ? "ui-icons/fi-rr-lock-open-alt.svg" : "ui-icons/fi-rr-lock.svg";
+        if (btn) {
+            btn.style.background = "rgba(18, 18, 20, 0.9)";
+            btn.style.borderColor = "#00e5ff";
+            btn.title = this.isTouchAddEnabled ? "Edición activada (pulsa para bloquear)" : "Edición bloqueada (pulsa para editar)";
+        }
+        this.updateMapCursor();
+        this.updateMarkersDraggableState();
+        this.updateDynamicCursorLine();
+        if (!silent) {
+            this.showToast(this.isTouchAddEnabled
+                ? "Edición activada: puedes añadir y mover puntos"
+                : "Edición bloqueada: solo navegación");
+        }
+    },
+
+    // Cruz solo con la edición activada en escritorio; con el candado cerrado, cursor normal del mapa.
+    updateMapCursor() {
         const isDesktopPointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
-        return isDesktopPointer ? true : Boolean(this.isTouchAddEnabled);
+        const c = (typeof map !== 'undefined' && map && typeof map.getContainer === 'function') ? map.getContainer() : null;
+        if (!c) return;
+        c.style.cursor = (isDesktopPointer && this.isTouchAddEnabled) ? 'crosshair' : '';
+    },
+
+    // Un marcador se puede arrastrar solo con la edición desbloqueada (ratón o táctil).
+    isPointDraggingAllowed() {
+        if (this.statsManager && this.statsManager.isOpen) return false; // edición congelada en modo análisis
+        return Boolean(this.isTouchAddEnabled);
     },
 
     // Activa o desactiva el arrastre de todos los marcadores y cambia el cursor (mano / puntero).

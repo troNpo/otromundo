@@ -1,7 +1,32 @@
 window.PLANNER_CHANGELOG_DATA = {
-    "version": "V1.6.2",
+    "version": "V1.7",
     "title": "Novedades en OtroMundo",
     "sections": [
+        {        
+            "isHeader": true,
+            "title": "V1.7 (13/12/26) - Novedades",
+            "icon": "ui-icons/fi-rr-star.svg"
+        },
+        {
+            "title": "Nuevo modo Análisis de Ruta en pantalla dividida",
+            "desc": "Nueva vista dedicada en pantalla dividida (mapa y panel de análisis sincronizados con la edición congelada) compatible con rutas planificadas, circulares y tracks importados GPX/KML. Incluye tres pestañas: Perfil (gráfica de elevación coloreada por 5 bandas de pendiente, recorrido interactivo al deslizar, reproductor animado a 1×/2×/4× con seguimiento de cámara, estela recorrida y modo Medir para calcular distancias, desniveles y pendientes de cualquier tramo A→B), Desglose (tarjetas resumen, estimación de tiempo con penalización por desnivel según Naismith para tracks importados, reparto por perfil, distribución de pendientes y detección automática de subidas destacadas pulsables sobre el mapa) y Comparativa / Tramos (cotejo gráfico y numérico entre rutas alternativas o desglose detallado por segmentos).",
+            "icon": "ui-icons/fi-rr-mountains.svg"
+        },
+        {
+            "title": "Exportación de informe de análisis en PDF (A4)",
+            "desc": "Nueva opción para generar y descargar o compartir un informe PDF maquetado en A4 con la captura del mapa encuadrado al Norte (o croquis vectorial de respaldo), tarjetas resumen, perfil de elevación por pendientes, reparto por perfiles, tabla de subidas destacadas y comparativa de alternativas o tramos. Disponible directamente desde el panel de Análisis de Ruta (con nombre editable y opción de adjuntar la ruta en GPX, KML o KMZ) y también desde el modal general de Descargar y Compartir.",
+            "icon": "ui-icons/fi-rr-file-download.svg"
+        },
+                {
+            "isHeader": true,
+            "title": "V1.7 - Mejoras",
+            "icon": "ui-icons/fi-rr-tools.svg"
+        },
+        {
+            "title": "Candado de edición unificado y retirada del botón Finalizar",
+            "desc": "El candado de edición funciona ahora de forma idéntica en móvil y en PC y arranca bloqueado por defecto al abrir la aplicación para navegar sin añadir puntos por accidente. Con el candado cerrado se bloquean los clics, el clic derecho, la pulsación larga, el arrastre de marcadores, los atajos de teclado (Espacio y Ctrl+Z), los botones + y − y la línea guía hacia el centro del mapa (manteniendo activa la selección de inicio para rutas circulares). Se retira el botón flotante «Finalizar / Reanudar edición» (✓), quedando el candado siempre visible como control único de edición.",
+            "icon": "ui-icons/fi-rr-lock.svg"
+        },
         {        
             "isHeader": true,
             "title": "V1.6.2 (11/12/26) - Novedades",
