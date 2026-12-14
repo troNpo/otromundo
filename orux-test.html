@@ -41,16 +41,12 @@
             cursor: pointer;
         }
         hr { border: none; border-top: 1px solid #262b35; margin: 26px 0; }
-        #status {
-            margin-top: 12px;
-            font-size: 0.9rem;
-            color: #38bdf8;
-        }
     </style>
 </head>
 <body>
     <h1>Enviar un track a OtroMundo</h1>
     <p>Selecciona un archivo GPX o pega su contenido XML para abrirlo directamente en el analizador de OtroMundo.</p>
+    <p style="font-size:0.8rem">Ambos formularios envían un POST <code>multipart/form-data</code> con el campo <code>gpx</code> a <code>./analyze</code>, igual que lo haría OruxMaps. Abre antes OtroMundo una vez en este navegador para que se instale el service worker.</p>
 
     <form id="fileForm" action="./analyze" method="post" enctype="multipart/form-data">
         <label for="gpxFile">Archivo GPX</label>
@@ -60,61 +56,11 @@
 
     <hr>
 
-    <form action="./analyze" method="post">
+    <form action="./analyze" method="post" enctype="multipart/form-data">
         <label for="gpxText">O pega el texto del GPX (en lugar de un archivo):</label>
         <textarea id="gpxText" name="gpx" placeholder='<?xml version="1.0"?><gpx ...'></textarea>
         <button type="submit">Analizar texto</button>
     </form>
 
-    <div id="status"></div>
-
-    <script>
-        function saveToOruxDb(gpxText, fileName) {
-            return new Promise((resolve, reject) => {
-                const req = indexedDB.open('otromundo-orux', 1);
-                req.onupgradeneeded = () => {
-                    const db = req.result;
-                    if (!db.objectStoreNames.contains('inbox')) {
-                        db.createObjectStore('inbox');
-                    }
-                };
-                req.onsuccess = () => {
-                    const db = req.result;
-                    const tx = db.transaction('inbox', 'readwrite');
-                    tx.objectStore('inbox').put({
-                        gpxText,
-                        fileName: fileName || 'track_orux.gpx',
-                        receivedAt: Date.now()
-                    }, 'last');
-                    tx.oncomplete = () => { db.close(); resolve(); };
-                    tx.onerror = () => { db.close(); reject(tx.error); };
-                };
-                req.onerror = () => reject(req.error);
-            });
-        }
-
-        document.getElementById('fileForm').addEventListener('submit', async (e) => {
-            const input = document.getElementById('gpxFile');
-            const file = input.files && input.files[0];
-            if (!file) return;
-
-            // Evita el bug de WebKit/Safari con multipart/form-data en Service Workers
-            e.preventDefault();
-            const status = document.getElementById('status');
-            status.textContent = 'Cargando archivo GPX...';
-
-            try {
-                const gpxText = await file.text();
-                if (!gpxText || !gpxText.includes('<gpx')) {
-                    status.textContent = 'El archivo seleccionado no contiene un GPX válido.';
-                    return;
-                }
-                await saveToOruxDb(gpxText, file.name);
-                window.location.href = './?orux=1';
-            } catch (err) {
-                status.textContent = 'Error leyendo el archivo: ' + err.message;
-            }
-        });
-    </script>
 </body>
 </html>
