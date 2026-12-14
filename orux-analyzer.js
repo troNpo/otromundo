@@ -2006,6 +2006,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         let map;
         try {
             const rec = await readInbox();
+            if (rec) { // acepta tanto {gpx, filename} como {gpxText, fileName} (distintas versiones de orux-sw.js / orux-test.html)
+                if (rec.gpx == null && rec.gpxText != null) rec.gpx = rec.gpxText;
+                if (!rec.filename && rec.fileName) rec.filename = rec.fileName;
+            }
             if (!rec || !rec.gpx) {
                 toast('No se recibió ningún track. Envíalo desde OruxMaps.', 6000);
                 cleanUrl();
