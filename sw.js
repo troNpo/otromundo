@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v1.7.3';
+const CACHE_NAME = 'otromundo-v1.7.4';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -89,12 +89,21 @@ const ASSETS_TO_CACHE = [
     'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'
 ];
 
-// Instalación e inserción de recursos en la caché
+// Instalación tolerante a fallos: un archivo 404 nunca bloquea el Service Worker
 self.addEventListener('install', (event) => {
     event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) => {
-            console.log('[Service Worker] Precachando archivos estáticos...');
-            return cache.addAll(ASSETS_TO_CACHE);
+        caches.open(CACHE_NAME).then(async (cache) => {
+            await Promise.allSettled(
+                ASSETS_TO_CACHE.map(async (url) => {
+                    try {
+                        const res = await fetch(url);
+                        if (res.ok) await cache.put(url, res);
+                        else console.warn('[SW] No encontrado (404):', url);
+                    } catch (e) {
+                        console.warn('[SW] Error precachando:', url);
+                    }
+                })
+            );
         })
     );
     self.skipWaiting();
@@ -103,30 +112,21 @@ self.addEventListener('install', (event) => {
 // Activación y limpieza de cachés antiguas
 self.addEventListener('activate', (event) => {
     event.waitUntil(
-        caches.keys().then((cacheNames) => {
-            return Promise.all(
-                cacheNames.map((cache) => {
-                    if (cache !== CACHE_NAME) {
-                        console.log('[Service Worker] Limpiando caché antigua:', cache);
-                        return caches.delete(cache);
-                    }
-                })
-            );
-        })
+        caches.keys().then((cacheNames) =>
+            Promise.all(
+                cacheNames.map((cache) => (cache !== CACHE_NAME ? caches.delete(cache) : null))
+            )
+        ).then(() => self.clients.claim())
     );
-    self.clients.claim();
 });
 
 // Estrategia de respuesta: Cache First con fallback a Red (Network)
 self.addEventListener('fetch', (event) => {
-    // Ignorar peticiones no GET (como búsquedas en vivo de Nominatim o BRouter)
     if (event.request.method !== 'GET') return;
     
     event.respondWith(
         caches.match(event.request).then((cachedResponse) => {
-            if (cachedResponse) {
-                return cachedResponse;
-            }
+            if (cachedResponse) return cachedResponse;
             return fetch(event.request).then((networkResponse) => {
                 if (
                     networkResponse &&
