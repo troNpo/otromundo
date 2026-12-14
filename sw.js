@@ -1,4 +1,6 @@
-const CACHE_NAME = 'otromundo-v1.7.1';
+importScripts('./orux-sw.js');
+
+const CACHE_NAME = 'otromundo-v1.7.3';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -36,6 +38,8 @@ const ASSETS_TO_CACHE = [
     // Integración OruxMaps
     './orux_intent_handler.js',
     './orux-integration.js',
+    './orux-sw.js',
+    './orux-analyzer.js',
     // Estilos de mapa base
     './styles/osm.json',
     './styles/ignraster.json',
