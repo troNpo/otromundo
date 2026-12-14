@@ -56,6 +56,8 @@
     const CLIMB_MIN_AVG = 2.5;  // % de pendiente media mínima (los puertos con descansillos bajan la media)
     const CLIMB_DROP = 15;      // una bajada de este tamaño desde la cima cierra la subida
     const CLIMB_MAX_LIST = 8;
+    const MOVING_MIN_MS = 0.25;  // m/s (~0,9 km/h): por debajo se considera parado (calibrado con un track real de Orux: 1h35 / 15,97 km/h)
+    const VMAX_WINDOW_S = 10;   // la velocidad máxima se mide en ventanas de ≥10 s para no contar saltos del GPS
 
     const ALT_COLORS = ['#ff9800', '#ab47bc', '#4caf50']; // mismos que las alternativas del mapa
     const ACCENT = '#ff3b30';      // rojo OruxMaps
@@ -1058,6 +1060,35 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             return [...byProfile.values()].sort((x, y) => y.len - x.len);
         }
 
+        // Tiempos y velocidades REALES a partir de las horas del GPX (null si el track no las trae).
+        _timeStats() {
+            const prof = this._prof, times = this.planner.times;
+            if (!prof || !times || times.length !== prof.n) return null;
+            if (prof._ts !== undefined) return prof._ts;
+            let first = -1, last = -1, cnt = 0;
+            for (let i = 0; i < prof.n; i++) if (Number.isFinite(times[i])) { cnt++; if (first < 0) first = i; last = i; }
+            if (cnt < prof.n * 0.9 || last <= first || !(times[last] > times[first])) return (prof._ts = null);
+            const dist = prof.dist[last] - prof.dist[first];
+            const elapsed = (times[last] - times[first]) / 1000;
+            let moving = 0;
+            for (let i = first; i < last; i++) {
+                if (!Number.isFinite(times[i]) || !Number.isFinite(times[i + 1])) continue;
+                const dt = (times[i + 1] - times[i]) / 1000;
+                if (dt > 0 && (prof.dist[i + 1] - prof.dist[i]) / dt >= MOVING_MIN_MS) moving += dt;
+            }
+            let vmax = 0, j = first;
+            for (let i = first; i < last; i++) {
+                if (!Number.isFinite(times[i])) continue;
+                if (j < i) j = i;
+                while (j < last && !(Number.isFinite(times[j]) && times[j] - times[i] >= VMAX_WINDOW_S * 1000)) j++;
+                if (!Number.isFinite(times[j]) || times[j] - times[i] < VMAX_WINDOW_S * 1000) break;
+                const v = (prof.dist[j] - prof.dist[i]) / ((times[j] - times[i]) / 1000);
+                if (v > vmax) vmax = v;
+            }
+            return (prof._ts = { start: times[first], end: times[last], elapsed, moving, dist,
+                avg: dist / elapsed, avgMoving: moving > 0 ? dist / moving : 0, max: vmax });
+        }
+
         // ---------------------------------------------------------------- pestaña 2: desglose
         _summaryData() {
             const p = this.planner, prof = this._prof, r = this._activeRoute();
@@ -1070,12 +1101,21 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
 
             const pace = PACES.find((x) => x.kmh === this._paceKmh) || PACES[0];
             const climbSec = e ? (gain / pace.climb) * 3600 : 0;
+            const ts = isOriginal ? this._timeStats() : null; // con horas en el GPX: tiempos reales, sin estimar
+            const kmh = (v) => comma((v * 3.6).toFixed(1)) + ' km/h';
             let time;
-            if (isOriginal) time = fmtTime(prof.total / (pace.kmh * 1000 / 3600) + climbSec);
+            if (ts) time = fmtTime(ts.elapsed);
+            else if (isOriginal) time = fmtTime(prof.total / (pace.kmh * 1000 / 3600) + climbSec);
             else time = (r && r.timeStr) || '—';
             const cards = [
                 ['Distancia', fmtKm(prof.total)],
-                ['Tiempo estimado', time],
+                ...(ts ? [
+                    ['Tiempo total', time],
+                    ['Tiempo en movimiento', fmtTime(ts.moving)],
+                    ['Velocidad media', kmh(ts.avg)],
+                    ['Velocidad en movimiento', kmh(ts.avgMoving)],
+                    ['Velocidad máxima', kmh(ts.max)]
+                ] : [['Tiempo estimado', time]]),
                 ['Desnivel +', e ? '+' + fmtM(gain) : '—'],
                 ['Desnivel −', e ? '−' + fmtM(loss) : '—'],
                 ['Cota máxima', e ? fmtM(prof.max) : '—'],
@@ -1085,16 +1125,19 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 ['Pendiente media bajada', e ? fmtPct(prof.avgDown, false) : '—'],
                 ['Pendiente máx. bajada', e ? fmtPct(prof.maxDown, false) : '—']
             ];
-            return { p, prof, r, isOriginal, gain, loss, e, pace, climbSec, time, cards };
+            return { p, prof, r, isOriginal, gain, loss, e, pace, climbSec, time, cards, ts };
         }
 
         _renderSummaryTab(body) {
-            const { p, prof, isOriginal, e, pace, climbSec, cards } = this._summaryData();
+            const { p, prof, isOriginal, e, pace, climbSec, cards, ts } = this._summaryData();
 
             let html = `<div class="ox-cards">${cards.map(([l, v]) =>
                 `<div class="ox-card"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
 
-            if (isOriginal) {
+            if (ts) {
+                const when = new Date(ts.start).toLocaleString('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+                html += `<div class="ox-note">Tiempos y velocidades medidos con las horas del GPX (inicio: ${when}). En movimiento se descartan las paradas (por debajo de 1 km/h aprox.).</div>`;
+            } else if (isOriginal) {
                 html += `<div class="ox-h">Ritmo para el tiempo estimado</div><div class="ox-chips">${PACES.map((pc) =>
                     `<button type="button" class="ox-chip${pc.kmh === this._paceKmh ? ' active' : ''}" data-kmh="${pc.kmh}">${pc.label} · ${pc.kmh} km/h</button>`).join('')}</div>`
                     + (climbSec > 0 ? `<div class="ox-note">Incluye ${fmtTime(climbSec)} por el desnivel (+1 h cada ${pace.climb} m de subida${pace.climb === 600 ? ', regla de Naismith' : ''}). Estimación orientativa.</div>` : '');
@@ -1120,29 +1163,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 html += this._noEleMessage();
             }
 
-            const climbs = e ? this._getClimbs(prof) : [];
-            if (climbs.length) {
-                html += `<div class="ox-h">Subidas destacadas</div>` + climbs.map((c, i) => `<div class="ox-seg" data-climb="${i}">
-<span class="badge" style="background:${BANDS[bandOf(c.avg)].color}">${i + 1}</span>
-<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${fmtPct(c.avg, true)} · máx ${fmtPct(c.max, true)}</small></div>
-<div class="n"><span style="color:#81c784">+${Math.round(c.gain)} m</span><small>${Math.round(c.z0)} → ${Math.round(c.z1)} m</small></div></div>`).join('')
-                    + `<div class="ox-note">Pulsa una subida para verla en el mapa.</div>`;
-            }
             body.innerHTML = html;
-
-            body.querySelectorAll('[data-climb]').forEach((el) => el.addEventListener('click', () => {
-                const i = parseInt(el.dataset.climb, 10), c = climbs[i];
-                if (this._selectedClimb === i) {
-                    this._selectedClimb = null; this._removeHighlight(); this.fitRoute();
-                } else {
-                    const slice = prof.coords.slice(c.a, c.b + 1);
-                    if (slice.length < 2) return;
-                    this._selectedClimb = i;
-                    this._setHighlight(slice);
-                    this._fitCoords(slice);
-                }
-                body.querySelectorAll('[data-climb]').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.climb, 10) === this._selectedClimb));
-            }));
 
             body.querySelectorAll('.ox-chip').forEach((c) => c.addEventListener('click', () => {
                 this._paceKmh = parseFloat(c.dataset.kmh);
@@ -1214,62 +1235,45 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 + profs.map((pr, i) => (i === act ? '' : path(pr, i))).join('') + path(profs[act], act);
         }
 
-        // ---------------------------------------------------------------- pestaña 3b: desglose por tramos
-        _segmentRows() {
-            const p = this.planner, prof = this._prof;
-            const segs = p.segments || [], idx = this._ptIdx;
-            const rows = [];
-            if (segs.length && p.points.length === segs.length + 1 && idx.length === p.points.length) {
-                segs.forEach((s, i) => {
-                    const a = idx[i], b = Math.max(idx[i + 1], a);
-                    const gl = this._gainLoss(prof.ele, a, b, 2);
-                    rows.push({
-                        label: 'S' + (i + 1), color: (s && s.color) || ACCENT,
-                        profile: s && s.profile ? p.getProfileLabel(s.profile) : '—',
-                        dist: prof.dist[b] - prof.dist[a], up: gl.up, down: gl.down, a, b, time: (s && s.travelTime > 0) ? s.travelTime : 0, locked: !!(s && (s.locked || s.merged))
-                    });
-                });
-            } else {
-                const gl = this._gainLoss(prof.ele, 0, prof.n - 1, 3);
-                rows.push({
-                    label: 'S1',
-                    color: ACCENT,
-                    profile: 'Track original',
-                    dist: prof.total,
-                    up: gl.up,
-                    down: gl.down,
-                    a: 0,
-                    b: prof.n - 1,
-                    time: 0,
-                    locked: true
-                });
-            }
-            return rows;
-        }
-
+        // ---------------------------------------------------------------- pestaña 3: tramos = subidas destacadas
+        // Un track de Orux no trae segmentos, así que los tramos son las subidas destacadas del propio perfil
+        // (_getClimbs). Al pulsar uno se resalta en el mapa y se encuadra.
         _renderSegmentsTab(body) {
-            const p = this.planner, prof = this._prof;
-            const rows = this._segmentRows();
+            const prof = this._prof;
+            if (!prof.hasEle) { body.innerHTML = this._noEleMessage(); return; }
+            const climbs = this._getClimbs(prof);
+            if (!climbs.length) {
+                body.innerHTML = `<div class="ox-note" style="margin:18px 4px;font-size:.82rem;color:#bbb">Este track no tiene subidas destacadas `
+                    + `(se buscan subidas de al menos ${CLIMB_MIN_GAIN} m de desnivel y ${comma(String(CLIMB_MIN_AVG))} % de pendiente media).</div>`;
+                return;
+            }
+            const times = this.planner.times;
+            const durOf = (c) => (this._timeStats() && Number.isFinite(times[c.a]) && Number.isFinite(times[c.b]) && times[c.b] > times[c.a]
+                ? ' · ' + fmtTime((times[c.b] - times[c.a]) / 1000) : '');
+            const sum = climbs.reduce((t, c) => t + c.gain, 0);
+            const share = prof.gain > 0 ? Math.min(100, Math.round((sum / prof.gain) * 100)) : 0;
+            body.innerHTML = `<div class="ox-legend" style="padding-top:0">${BANDS.map((b) =>
+                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}</div>`
+                + `<div class="ox-note" style="margin:0 0 8px">${climbs.length} ${climbs.length === 1 ? 'subida destacada' : 'subidas destacadas'}: `
+                + `<b style="color:#fff">+${fmtM(sum)}</b>${share ? ` (${share} % del desnivel positivo)` : ''}.</div>`
+                + climbs.map((c, i) => `<div class="ox-seg" data-climb="${i}">
+<span class="badge" style="background:${BANDS[bandOf(c.avg)].color}">${i + 1}</span>
+<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${fmtPct(c.avg, true)} · máx ${fmtPct(c.max, true)}${durOf(c)}</small></div>
+<div class="n"><span style="color:#81c784">+${Math.round(c.gain)} m</span><small>${Math.round(c.z0)} → ${Math.round(c.z1)} m</small></div></div>`).join('')
+                + `<div class="ox-note">Pulsa una subida para verla en el mapa; púlsala de nuevo para quitar el resalte. El color indica la pendiente media.</div>`;
 
-            body.innerHTML = rows.map((r, i) => `<div class="ox-seg${this._selectedSeg === i ? ' active' : ''}" data-seg="${i}">
-<span class="badge" style="background:${esc(r.color)}">${r.label}</span>
-<div class="m"><b>${esc(r.profile)}</b>${r.locked ? ' <span style="color:#888;font-size:.66rem">· unido</span>' : ''}<small>${fmtKm(r.dist)}${r.time > 0 ? ' · ' + fmtTime(r.time) : ''}</small></div>
-<div class="n">${prof.hasEle ? `<span style="color:#81c784">+${Math.round(r.up)} m</span> <span style="color:#ff8a65">−${Math.round(r.down)} m</span>` : '—'}
-<small>${prof.total > 0 ? Math.round((r.dist / prof.total) * 100) : 0} % de la ruta</small></div></div>`).join('')
-                + `<div class="ox-note">Pulsa un tramo para resaltarlo en el mapa. Pulsa de nuevo para quitar el resalte.${prof.hasEle ? ' Los desniveles por tramo son aproximados.' : ''}</div>`;
-
-            body.querySelectorAll('.ox-seg').forEach((el) => el.addEventListener('click', () => {
-                const i = parseInt(el.dataset.seg, 10), r = rows[i];
-                if (this._selectedSeg === i) {
-                    this._selectedSeg = null; this._removeHighlight(); this.fitRoute();
+            body.querySelectorAll('[data-climb]').forEach((el) => el.addEventListener('click', () => {
+                const i = parseInt(el.dataset.climb, 10), c = climbs[i];
+                if (this._selectedClimb === i) {
+                    this._selectedClimb = null; this._removeHighlight(); this.fitRoute();
                 } else {
-                    const slice = prof.coords.slice(r.a, r.b + 1);
-                    if (slice.length < 2) { p.showToast('Tramo demasiado corto para resaltar'); return; }
-                    this._selectedSeg = i;
+                    const slice = prof.coords.slice(c.a, c.b + 1);
+                    if (slice.length < 2) return;
+                    this._selectedClimb = i;
                     this._setHighlight(slice);
                     this._fitCoords(slice);
                 }
-                body.querySelectorAll('.ox-seg').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.seg, 10) === this._selectedSeg));
+                body.querySelectorAll('[data-climb]').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.climb, 10) === this._selectedClimb));
             }));
         }
 
@@ -1657,15 +1661,19 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             }
 
             // ---------- tarjetas resumen ----------
-            const cw5 = (CW - 4 * 2) / 5, ch = 15;
+            const cw5 = (CW - 4 * 2) / 5, ch = 15, cardRows = Math.ceil(sd.cards.length / 5);
             sd.cards.forEach(([label, value], i) => {
                 const cx = M + (i % 5) * (cw5 + 2), cy = y + Math.floor(i / 5) * (ch + 2);
                 fill([244, 247, 248]); stroke(LINE); doc.setLineWidth(0.2); doc.roundedRect(cx, cy, cw5, ch, 1.5, 1.5, 'FD');
                 font(6.3, false); ink(GRAY); text(fit(label, cw5 - 4), cx + 2, cy + 4.6);
                 font(10, true); ink(DARK); text(fit(value, cw5 - 4), cx + 2, cy + 11);
             });
-            y += 2 * ch + 4;
-            if (sd.isOriginal) {
+            y += cardRows * (ch + 2) + 2;
+            if (sd.ts) {
+                font(7, false); ink(GRAY);
+                text(`Tiempos y velocidades medidos con las horas del GPX. En movimiento: se descartan las paradas (< 1 km/h aprox.).`, M, y);
+                y += 4;
+            } else if (sd.isOriginal) {
                 font(7, false); ink(GRAY);
                 text(`Tiempo estimado a ${sd.pace.kmh} km/h` + (sd.climbSec > 0 ? `, incluidos ${fmtTime(sd.climbSec)} por desnivel (+1 h cada ${sd.pace.climb} m de subida)` : '') + '. Estimación orientativa.', M, y);
                 y += 4;
@@ -1787,18 +1795,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                             isAct ? '-' : sg(dKm, (v) => comma(v.toFixed(2)) + ' km'), isAct || !isFinite(dT) ? '-' : pdfText(fmtMinDelta(dT))];
                     })
                 );
-            } else {
-                const rows = this._segmentRows();
-                section('Tramos');
-                table(
-                    [{ h: 'Tramo', w: 30 }, { h: 'Perfil', w: 46 }, { h: 'Distancia', w: 28, a: 'right' }, { h: 'Tiempo', w: 26, a: 'right' },
-                     { h: 'Desnivel +', w: 26, a: 'right' }, { h: 'Desnivel -', w: CW - 156, a: 'right' }],
-                    rows.map((r) => [{ t: r.label + (r.locked ? ' (unido)' : ''), swatch: r.color }, r.profile, fmtKm(r.dist), r.time > 0 ? fmtTime(r.time) : '-',
-                        prof.hasEle ? '+' + Math.round(r.up) + ' m' : '-', prof.hasEle ? '-' + Math.round(r.down) + ' m' : '-'])
-                );
-                font(6.5, false); ink(GRAY);
-                if (prof.hasEle) text('Los desniveles por tramo son aproximados.', M, y + 1);
-                y += 3;
             }
 
             // ---------- pie de página ----------
@@ -1861,6 +1857,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     'use strict';
 
     const DB_NAME = 'otromundo-orux', STORE = 'inbox', KEY = 'last';
+    const ACCENT = '#ff3b30'; // mismo rojo OruxMaps que la PARTE 1 (cada parte es un bloque aparte)
+    const LOGO_URL = './ui-icons/logo_rojo.png';
     const TRACK_SRC = 'ox-track-src', TRACK_CASING = 'ox-track-casing', TRACK_LINE = 'ox-track-line';
     const TRACK_COLOR = '#ff3b30'; // rojo OruxMaps
     const MAX_WAIT_MAP_MS = 30000;
@@ -1918,19 +1916,22 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         let nodes = [];
         tagged(doc, 'trk').forEach((trk) => tagged(trk, 'trkpt').forEach((n) => nodes.push(n)));
         if (nodes.length < 2) nodes = tagged(doc, 'rtept');
-        const coords = [];
+        const coords = [], times = [];
         nodes.forEach((n) => {
             const lat = parseFloat(n.getAttribute('lat')), lng = parseFloat(n.getAttribute('lon'));
             if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
             const eleNode = tagged(n, 'ele')[0];
             const ele = eleNode ? parseFloat(eleNode.textContent) : NaN;
             coords.push(Number.isFinite(ele) ? [lng, lat, ele] : [lng, lat]);
+            const tNode = tagged(n, 'time')[0];   // hora (UTC) de cada punto, alineada con coords; null si falta
+            const t = tNode ? Date.parse(tNode.textContent.trim()) : NaN;
+            times.push(Number.isFinite(t) ? t : null);
         });
         if (coords.length < 2) throw new Error('El GPX no contiene un track con al menos 2 puntos');
         const nameNode = tagged(doc, 'trk').map((t) => tagged(t, 'name')[0]).find(Boolean)
             || tagged(doc, 'metadata').map((m) => tagged(m, 'name')[0]).find(Boolean)
             || tagged(doc, 'rte').map((r) => tagged(r, 'name')[0]).find(Boolean);
-        return { name: nameNode ? nameNode.textContent.trim() : '', coords };
+        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times };
     }
 
     // ---- "Planificador virtual": la única interfaz que el motor necesita ------------------------
@@ -1938,6 +1939,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         const coords = track.coords;
         return {
             trackName: track.name,
+            times: track.times || null, // horas de los puntos (ms) para tiempos y velocidades reales
             currentRouteData: { coordinates: coords, voiceHints: [] },
             routesList: [{ coordinates: coords, name: track.name || 'Track de OruxMaps' }],
             currentRouteIndex: 0,
@@ -2001,6 +2003,50 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         } catch (e) { /* sin historial no pasa nada */ }
     }
 
+    // ---- Fin del análisis: pantalla "Análisis cerrado" --------------------------------------------------
+    // Una web no puede cerrar su propia pestaña si no la abrió ella (la abre OruxMaps desde fuera), así que
+    // se intenta window.close() y, como casi siempre se ignora, se tapa el planificador con una pantalla final
+    // para que el usuario no acabe en el mapa de OtroMundo sin querer. No se toca el historial: así el botón
+    // atrás del sistema (Android) devuelve a OruxMaps, y en iOS queda el enlace "◀ Orux" de la barra de estado.
+    const escHtml = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isAndroid = () => /Android/i.test(navigator.userAgent);
+
+    function showClosedScreen(title, message) {
+        if (document.getElementById('ox-closed')) return;
+        const st = document.createElement('style');
+        st.textContent = '#ox-closed{position:fixed;inset:0;z-index:15000;background:#121214;color:#eee;font-family:system-ui,-apple-system,sans-serif;'
+            + 'display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;'
+            + 'padding:calc(env(safe-area-inset-top,0px) + 24px) 28px calc(env(safe-area-inset-bottom,0px) + 24px)}'
+            + '#ox-closed img{height:56px;width:auto;max-width:160px;object-fit:contain}'
+            + '#ox-closed h2{margin:0;font-size:1.35rem;color:#fff}'
+            + '#ox-closed p{margin:0;max-width:320px;font-size:.92rem;line-height:1.45;color:#a1a1aa}'
+            + '#ox-closed button{margin-top:10px;padding:13px 22px;border:none;border-radius:10px;background:' + ACCENT + ';color:#fff;font-weight:700;font-size:1rem;cursor:pointer}';
+        const hint = isIOS()
+            ? 'Para volver a OruxMaps, pulsa «◀ Orux» en la esquina superior izquierda de la pantalla o cambia de aplicación.'
+            : isAndroid()
+                ? 'Para volver a OruxMaps, pulsa el botón atrás de tu móvil o cambia de aplicación.'
+                : 'Ya puedes volver a OruxMaps y cerrar esta pestaña.';
+        const box = document.createElement('div');
+        box.id = 'ox-closed';
+        box.innerHTML = '<img src="' + LOGO_URL + '" alt="OruxMaps" onerror="this.style.display=\'none\'">'
+            + '<h2>' + escHtml(title || 'Análisis cerrado') + '</h2>'
+            + (message ? '<p style="color:#ddd">' + escHtml(message) + '</p>' : '') + '<p>' + hint + '</p>'
+            + '<button type="button" id="ox-closed-open">Abrir OtroMundo</button>';
+        box.appendChild(st);
+        document.body.appendChild(box);
+        // Recarga la app limpia (sin ?orux, con la edición desbloqueada como en una visita normal).
+        box.querySelector('#ox-closed-open').addEventListener('click', () => {
+            try { location.replace(location.pathname + location.search.replace(/([?&])orux=[^&]*&?/, '$1').replace(/[?&]$/, '') + location.hash); }
+            catch (e) { location.reload(); }
+        });
+    }
+
+    function leaveAnalysis() {
+        showClosedScreen();
+        try { window.close(); } catch (e) { /* normalmente ignorado: la pestaña no la abrió esta web */ }
+    }
+
     // ---- Arranque ------------------------------------------------------------------------------------
     let engine = null;
 
@@ -2013,8 +2059,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 if (!rec.filename && rec.fileName) rec.filename = rec.fileName;
             }
             if (!rec || !rec.gpx) {
-                toast('No se recibió ningún track. Envíalo desde OruxMaps.', 6000);
                 cleanUrl();
+                showClosedScreen('No se recibió ningún track', 'Envíalo de nuevo desde OruxMaps.');
                 return;
             }
             const track = parseGpx(rec.gpx);
@@ -2034,23 +2080,17 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 removeTrack(map);
                 clearInbox();
                 cleanUrl();
-                window.removeEventListener('popstate', onPop, true);
+                leaveAnalysis();
             };
-            const onPop = (e) => {
-                if (!engine || !engine.isOpen) return;
-                e.stopImmediatePropagation();
-                engine.close();
-                try { history.pushState({ page: 'planner' }, '', location.href); } catch (err) { /* ignorar */ }
-            };
-            window.addEventListener('popstate', onPop, true);
-            try { history.pushState({ page: 'orux-analysis' }, '', location.href); } catch (e) { /* ignorar */ }
+            // Sin pushState ni manejador de popstate: el botón atrás del sistema sale hacia OruxMaps.
 
             engine.open();
             if (!engine.isOpen) throw new Error('No se pudo abrir el análisis');
         } catch (err) {
             console.warn('OruxAnalyzer:', err);
-            toast('No se pudo analizar el track: ' + (err && err.message ? err.message : err), 7000);
+            try { if (map) removeTrack(map); } catch (e2) { /* ignorar */ }
             cleanUrl();
+            showClosedScreen('No se pudo analizar el track', err && err.message ? err.message : String(err));
         }
     }
 
