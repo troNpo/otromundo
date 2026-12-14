@@ -1,20 +1,120 @@
-<!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Prueba: enviar un track a OtroMundo</title>
-<style>body{font-family:sans-serif;background:#121214;color:#eee;padding:16px;max-width:560px;margin:auto}
-input,textarea,button{width:100%;box-sizing:border-box;margin-top:8px;padding:10px;border-radius:8px;border:1px solid #00e5ff55;background:#09090b;color:#fff;font-size:1rem}
-button{background:#00e5ff;color:#121214;font-weight:bold;border:none}small{color:#999}</style></head>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Probar envío GPX a OtroMundo</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #111317;
+            color: #f1f5f9;
+            max-width: 520px;
+            margin: 0 auto;
+            padding: 24px 18px;
+            line-height: 1.45;
+        }
+        h1 { font-size: 1.35rem; margin-bottom: 8px; }
+        p { color: #94a3b8; font-size: 0.95rem; }
+        label { display: block; font-weight: 600; margin: 18px 0 8px; }
+        input[type="file"], textarea {
+            width: 100%;
+            box-sizing: border-box;
+            background: #191c22;
+            color: #f1f5f9;
+            border: 1px solid #2e3440;
+            border-radius: 10px;
+            padding: 12px;
+            font-size: 0.95rem;
+        }
+        textarea { min-height: 140px; font-family: monospace; }
+        button {
+            width: 100%;
+            margin-top: 14px;
+            padding: 13px;
+            border: none;
+            border-radius: 10px;
+            background: #06b6d4;
+            color: #081018;
+            font-weight: 700;
+            font-size: 1rem;
+            cursor: pointer;
+        }
+        hr { border: none; border-top: 1px solid #262b35; margin: 26px 0; }
+        #status {
+            margin-top: 12px;
+            font-size: 0.9rem;
+            color: #38bdf8;
+        }
+    </style>
+</head>
 <body>
-<h3>Enviar un track a OtroMundo (POST)</h3>
-<p><small>Imita lo que haría OruxMaps: un POST multipart/form-data con el campo <b>gpx</b>. Antes, abre OtroMundo una vez en este navegador para que se instale el service worker.</small></p>
-<form id="f" method="post" enctype="multipart/form-data" action="./analyze">
-  <label>Archivo GPX <input type="file" name="gpx"></label>
-  <button type="submit">Analizar en OtroMundo</button>
-</form>
-<hr style="border-color:#333;margin:20px 0">
-<p><small>O pega el texto del GPX (en lugar de un archivo):</small></p>
-<form method="post" enctype="multipart/form-data" action="./analyze">
-  <textarea name="gpx" rows="6" placeholder="&lt;?xml version=&quot;1.0&quot;?&gt;&lt;gpx ..."></textarea>
-  <button type="submit">Analizar texto</button>
-</form>
-</body></html>
+    <h1>Enviar un track a OtroMundo</h1>
+    <p>Selecciona un archivo GPX o pega su contenido XML para abrirlo directamente en el analizador de OtroMundo.</p>
+
+    <form id="fileForm" action="./analyze" method="post" enctype="multipart/form-data">
+        <label for="gpxFile">Archivo GPX</label>
+        <input id="gpxFile" type="file" name="gpx" required>
+        <button type="submit">Analizar archivo en OtroMundo</button>
+    </form>
+
+    <hr>
+
+    <form action="./analyze" method="post">
+        <label for="gpxText">O pega el texto del GPX (en lugar de un archivo):</label>
+        <textarea id="gpxText" name="gpx" placeholder='<?xml version="1.0"?><gpx ...'></textarea>
+        <button type="submit">Analizar texto</button>
+    </form>
+
+    <div id="status"></div>
+
+    <script>
+        function saveToOruxDb(gpxText, fileName) {
+            return new Promise((resolve, reject) => {
+                const req = indexedDB.open('otromundo-orux', 1);
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    if (!db.objectStoreNames.contains('inbox')) {
+                        db.createObjectStore('inbox');
+                    }
+                };
+                req.onsuccess = () => {
+                    const db = req.result;
+                    const tx = db.transaction('inbox', 'readwrite');
+                    tx.objectStore('inbox').put({
+                        gpxText,
+                        fileName: fileName || 'track_orux.gpx',
+                        receivedAt: Date.now()
+                    }, 'last');
+                    tx.oncomplete = () => { db.close(); resolve(); };
+                    tx.onerror = () => { db.close(); reject(tx.error); };
+                };
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        document.getElementById('fileForm').addEventListener('submit', async (e) => {
+            const input = document.getElementById('gpxFile');
+            const file = input.files && input.files[0];
+            if (!file) return;
+
+            // Evita el bug de WebKit/Safari con multipart/form-data en Service Workers
+            e.preventDefault();
+            const status = document.getElementById('status');
+            status.textContent = 'Cargando archivo GPX...';
+
+            try {
+                const gpxText = await file.text();
+                if (!gpxText || !gpxText.includes('<gpx')) {
+                    status.textContent = 'El archivo seleccionado no contiene un GPX válido.';
+                    return;
+                }
+                await saveToOruxDb(gpxText, file.name);
+                window.location.href = './?orux=1';
+            } catch (err) {
+                status.textContent = 'Error leyendo el archivo: ' + err.message;
+            }
+        });
+    </script>
+</body>
+</html>
