@@ -58,8 +58,10 @@
     const CLIMB_MAX_LIST = 8;
 
     const ALT_COLORS = ['#ff9800', '#ab47bc', '#4caf50']; // mismos que las alternativas del mapa
-    const CYAN = '#00e5ff';
-    const TRAIL_COLOR = '#ff2a85'; // estela recorrida: magenta, no usado por rutas, alternativas ni tramos
+    const ACCENT = '#ff3b30';      // rojo OruxMaps
+    const ACCENT_RGB = '255,59,48';
+    const TRAIL_COLOR = '#00e5ff'; // estela recorrida: cian para destacar sobre el track rojo
+    const LOGO_URL = './ui-icons/logo_rojo.png';
     const SLOPE_HALF_WINDOW_M = 20; // ventana móvil total ≈ 40 m (20 atrás + 20 adelante)
     const PLAY_SPEEDS = [1, 2, 4];
     const PLAY_BASE_DURATION_SEC = 18; // duración total a 1× en segundos
@@ -183,6 +185,7 @@
             this._injectStyles();
             document.body.classList.add('ox-analysis-mode');
             this._ensureDom();
+            this._updateHeaderBrand();
             this._hideEditingUI();
 
             this._tab = 'profile';
@@ -470,42 +473,46 @@ body.ox-analysis-mode .maplibregl-ctrl {
   pointer-events: none !important;
 }
 #ox-stats-topbar{position:fixed;top:0;left:0;right:0;z-index:9000;display:none;align-items:center;justify-content:space-between;gap:8px;
-  padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 8px;background:rgba(18,18,20,.94);border-bottom:1px solid rgba(0,229,255,.35);
+  padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 8px;background:rgba(18,18,20,.95);border-bottom:1px solid rgba(${ACCENT_RGB},.45);
   font-family:sans-serif;box-sizing:border-box}
-#ox-stats-topbar .ox-title{color:${CYAN};font-weight:bold;font-size:.95rem;white-space:nowrap}
-#ox-stats-topbar .ox-actions{display:flex;gap:6px}
-#ox-stats-topbar button{background:rgba(0,229,255,.12);color:${CYAN};border:1px solid rgba(0,229,255,.45);border-radius:8px;
+#ox-stats-topbar .ox-brand{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+#ox-stats-topbar .ox-logo{width:28px;height:28px;object-fit:contain;flex-shrink:0;border-radius:6px}
+#ox-stats-topbar .ox-title-wrap{min-width:0;display:flex;flex-direction:column}
+#ox-stats-topbar .ox-title{color:${ACCENT};font-weight:bold;font-size:.95rem;white-space:nowrap;line-height:1.15}
+#ox-stats-topbar .ox-subtitle{color:#bbb;font-size:.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+#ox-stats-topbar .ox-actions{display:flex;gap:6px;flex-shrink:0}
+#ox-stats-topbar button{background:rgba(${ACCENT_RGB},.14);color:${ACCENT};border:1px solid rgba(${ACCENT_RGB},.5);border-radius:8px;
   padding:6px 10px;font-size:.78rem;font-weight:bold;cursor:pointer;white-space:nowrap}
-#ox-stats-topbar button.ox-primary{background:${CYAN};color:#121212}
+#ox-stats-topbar button.ox-primary{background:${ACCENT};color:#fff;border-color:${ACCENT}}
 #ox-stats-panel{position:fixed;left:0;right:0;bottom:0;height:50vh;height:50dvh;z-index:9000;display:none;flex-direction:column;
-  background:#121214;border-top:1.5px solid rgba(0,229,255,.5);border-radius:16px 16px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.5);
+  background:#121214;border-top:1.5px solid rgba(${ACCENT_RGB},.55);border-radius:16px 16px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.5);
   font-family:sans-serif;color:#eee;box-sizing:border-box;padding-bottom:env(safe-area-inset-bottom,0px)}
 #ox-stats-panel .ox-tabs{display:flex;gap:6px;padding:8px 10px 6px;flex-shrink:0}
 #ox-stats-panel .ox-tab{flex:1;background:rgba(255,255,255,.05);color:#aaa;border:none;border-radius:8px;padding:8px 4px;
   font-size:.8rem;font-weight:bold;cursor:pointer}
-#ox-stats-panel .ox-tab.active{background:${CYAN};color:#121212}
+#ox-stats-panel .ox-tab.active{background:${ACCENT};color:#fff}
 #ox-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 10px 10px;box-sizing:border-box}
 #ox-body.ox-scroll{overflow-y:auto;display:block;-webkit-overflow-scrolling:touch}
 .ox-legend{display:flex;flex-wrap:nowrap;justify-content:space-between;gap:4px;font-size:.62rem;white-space:nowrap;color:#aaa;padding:2px 2px 6px;flex-shrink:0}
 .ox-legend i{display:inline-block;width:12px;height:4px;border-radius:2px;margin-right:4px;vertical-align:middle}
 .ox-chart-wrap{position:relative;flex:1;min-height:110px;touch-action:none;user-select:none;-webkit-user-select:none}
 .ox-chart-wrap svg{position:absolute;inset:0;width:100%;height:100%;display:block}
-.ox-capsule{position:absolute;top:2px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(18,18,20,.92);border:1px solid rgba(0,229,255,.6);
+.ox-capsule{position:absolute;top:2px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(18,18,20,.92);border:1px solid rgba(${ACCENT_RGB},.65);
   border-radius:999px;padding:4px 10px;font-size:.72rem;white-space:nowrap;pointer-events:none;color:#ddd}
 .ox-capsule b{color:#fff}.ox-capsule .ox-hint{color:#888}
 .ox-player{display:flex;align-items:center;gap:6px;padding:4px 0 0;flex-shrink:0}
 .ox-player button{background:rgba(255,255,255,.06);color:#ddd;border:1px solid rgba(255,255,255,.14);border-radius:8px;
   padding:5px 10px;font-size:.74rem;font-weight:bold;cursor:pointer;white-space:nowrap}
-.ox-player button.ox-play-btn{background:rgba(0,229,255,.16);color:${CYAN};border-color:rgba(0,229,255,.5);min-width:86px}
-.ox-player button.active{background:rgba(0,229,255,.22);color:${CYAN};border-color:${CYAN}}
+.ox-player button.ox-play-btn{background:rgba(${ACCENT_RGB},.18);color:${ACCENT};border-color:rgba(${ACCENT_RGB},.55);min-width:86px}
+.ox-player button.active{background:rgba(${ACCENT_RGB},.24);color:${ACCENT};border-color:${ACCENT}}
 .ox-player .ox-prog{flex:1;height:4px;background:rgba(255,255,255,.1);border-radius:2px;overflow:hidden}
-.ox-player .ox-prog>div{height:100%;width:0%;background:${CYAN}}
+.ox-player .ox-prog>div{height:100%;width:0%;background:${ACCENT}}
 .ox-range{font-size:.7rem;color:#ddd;padding:4px 2px 0;flex-shrink:0;line-height:1.4}.ox-range b{color:#fff}
 .ox-band.ox-prof{grid-template-columns:96px 1fr 112px}
-.ox-pdf{flex:0 0 auto;background:rgba(255,255,255,.05);color:${CYAN};border:1px solid rgba(0,229,255,.45);border-radius:8px;padding:8px 12px;font-size:.78rem;font-weight:bold;cursor:pointer}
+.ox-pdf{flex:0 0 auto;background:rgba(255,255,255,.05);color:${ACCENT};border:1px solid rgba(${ACCENT_RGB},.5);border-radius:8px;padding:8px 12px;font-size:.78rem;font-weight:bold;cursor:pointer}
 .ox-pdf:disabled{opacity:.5}
 .ox-pdf-bar{position:fixed;left:10px;right:10px;z-index:9100;display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:rgba(18,18,20,.97);
-  border:1px solid rgba(0,229,255,.6);border-radius:12px;padding:8px 10px;font:600 .78rem sans-serif;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.5)}
+  border:1px solid rgba(${ACCENT_RGB},.65);border-radius:12px;padding:8px 10px;font:600 .78rem sans-serif;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.5)}
 .ox-pdf-bar .msg{flex:1;min-width:0}
 .ox-pdf-bar .nm{flex:1 1 100%;display:flex;align-items:center;gap:4px;order:2}
 .ox-pdf-bar .nm input{flex:1;min-width:0;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:6px 8px;font-size:16px}
@@ -514,37 +521,37 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-pdf-bar .ex select{flex:1;min-width:0;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:6px 8px;font-size:16px}
 .ox-pdf-bar .ex select option{color:#000}
 .ox-pdf-bar button{order:3}.ox-pdf-bar .msg{order:1}
-.ox-pdf-bar button{background:rgba(0,229,255,.16);color:${CYAN};border:1px solid ${CYAN};border-radius:8px;padding:6px 10px;font-size:.76rem;font-weight:bold;cursor:pointer}
+.ox-pdf-bar button{background:rgba(${ACCENT_RGB},.18);color:${ACCENT};border:1px solid ${ACCENT};border-radius:8px;padding:6px 10px;font-size:.76rem;font-weight:bold;cursor:pointer}
 .ox-cards{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:10px}
 .ox-card{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px 10px}
 .ox-card .l{font-size:.68rem;color:#999}.ox-card .v{font-size:1.02rem;font-weight:bold;color:#fff;margin-top:2px}
-.ox-h{font-size:.78rem;font-weight:bold;color:${CYAN};margin:10px 0 6px}
+.ox-h{font-size:.78rem;font-weight:bold;color:${ACCENT};margin:10px 0 6px}
 .ox-chips{display:flex;gap:6px;flex-wrap:wrap}
 .ox-chip{background:rgba(255,255,255,.05);color:#ccc;border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:6px 10px;font-size:.74rem;cursor:pointer}
-.ox-chip.active{background:rgba(0,229,255,.18);border-color:${CYAN};color:${CYAN};font-weight:bold}
+.ox-chip.active{background:rgba(${ACCENT_RGB},.2);border-color:${ACCENT};color:${ACCENT};font-weight:bold}
 .ox-band{display:grid;grid-template-columns:104px 1fr 92px;align-items:center;gap:8px;margin-bottom:7px;font-size:.72rem;color:#ccc}
 .ox-band .ox-bar{height:9px;background:rgba(255,255,255,.07);border-radius:5px;overflow:hidden}
 .ox-band .ox-bar>div{height:100%;border-radius:5px}
 .ox-band .r{text-align:right;color:#ddd}.ox-band small{display:block;color:#888;font-size:.62rem}
 .ox-routecard{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:8px 10px;margin-bottom:8px}
-.ox-routecard.active{border-color:${CYAN};background:rgba(0,229,255,.07)}
+.ox-routecard.active{border-color:${ACCENT};background:rgba(${ACCENT_RGB},.09)}
 .ox-routecard .hd{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.8rem;font-weight:bold;color:#fff;margin-bottom:6px}
 .ox-routecard .hd i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
-.ox-routecard button{background:rgba(0,229,255,.14);color:${CYAN};border:1px solid ${CYAN};border-radius:8px;padding:4px 10px;font-size:.72rem;font-weight:bold;cursor:pointer}
-.ox-routecard .tag{font-size:.68rem;color:${CYAN}}
+.ox-routecard button{background:rgba(${ACCENT_RGB},.16);color:${ACCENT};border:1px solid ${ACCENT};border-radius:8px;padding:4px 10px;font-size:.72rem;font-weight:bold;cursor:pointer}
+.ox-routecard .tag{font-size:.68rem;color:${ACCENT}}
 .ox-grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;font-size:.78rem;color:#fff}
 .ox-grid4 .l{font-size:.62rem;color:#999}.ox-delta{display:block;font-size:.66rem;color:#aaa}
 .ox-worse{color:#ff8a65}.ox-better{color:#81c784}
 .ox-seg{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);
   border-radius:10px;padding:8px 10px;margin-bottom:6px;cursor:pointer;font-size:.78rem}
 .ox-seg.active{border-color:#ffeb3b;background:rgba(255,235,59,.08)}
-.ox-seg .badge{min-width:30px;text-align:center;border-radius:6px;padding:3px 6px;font-weight:bold;color:#121212;font-size:.74rem}
+.ox-seg .badge{min-width:30px;text-align:center;border-radius:6px;padding:3px 6px;font-weight:bold;color:#fff;font-size:.74rem}
 .ox-seg .m{flex:1;min-width:0}.ox-seg .m small{display:block;color:#999;font-size:.66rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ox-seg .n{text-align:right;white-space:nowrap}.ox-seg .n small{display:block;color:#aaa;font-size:.68rem}
 .ox-note{font-size:.7rem;color:#888;margin:6px 0}
-.ox-pulse-marker{width:16px;height:16px;border-radius:50%;background:${CYAN};border:2.5px solid #fff;box-shadow:0 0 0 0 rgba(0,229,255,.7);
+.ox-pulse-marker{width:16px;height:16px;border-radius:50%;background:${ACCENT};border:2.5px solid #fff;box-shadow:0 0 0 0 rgba(${ACCENT_RGB},.7);
   animation:ox-pulse 1.4s infinite;pointer-events:none}
-@keyframes ox-pulse{0%{box-shadow:0 0 0 0 rgba(0,229,255,.7)}70%{box-shadow:0 0 0 14px rgba(0,229,255,0)}100%{box-shadow:0 0 0 0 rgba(0,229,255,0)}}
+@keyframes ox-pulse{0%{box-shadow:0 0 0 0 rgba(${ACCENT_RGB},.7)}70%{box-shadow:0 0 0 14px rgba(${ACCENT_RGB},0)}100%{box-shadow:0 0 0 0 rgba(${ACCENT_RGB},0)}}
 `;
             document.head.appendChild(st);
         }
@@ -558,7 +565,13 @@ body.ox-analysis-mode .maplibregl-ctrl {
             this._topbar = mk('ox-stats-topbar');
             this._panel = mk('ox-stats-panel');
             if (!this._topbar.dataset.ready) {
-                this._topbar.innerHTML = `<div class="ox-title">Análisis de Ruta</div>
+                this._topbar.innerHTML = `<div class="ox-brand">
+  <img src="${LOGO_URL}" alt="OruxMaps" class="ox-logo" onerror="this.style.display='none'">
+  <div class="ox-title-wrap">
+    <div class="ox-title">Análisis de Ruta</div>
+    <div class="ox-subtitle" id="ox-track-subtitle" style="display:none"></div>
+  </div>
+</div>
 <div class="ox-actions"><button type="button" id="ox-btn-refit">Reencuadrar</button>
 <button type="button" id="ox-btn-close" class="ox-primary">Cerrar ✕</button></div>`;
                 this._topbar.querySelector('#ox-btn-refit').addEventListener('click', () => {
@@ -593,11 +606,24 @@ body.ox-analysis-mode .maplibregl-ctrl {
             this._body = this._panel.querySelector('#ox-body');
         }
 
+        _updateHeaderBrand() {
+            const sub = document.getElementById('ox-track-subtitle');
+            if (!sub) return;
+            const name = (this.planner && this.planner.trackName) ? String(this.planner.trackName).trim() : '';
+            if (name) {
+                sub.textContent = name;
+                sub.style.display = 'block';
+            } else {
+                sub.textContent = '';
+                sub.style.display = 'none';
+            }
+        }
+
         // ---------------------------------------------------------------- render general
         _render() {
             if (!this.isOpen) return;
             const multi = this.planner.routesList.length > 1;
-            const tabs = [['profile', 'Perfil'], ['summary', 'Desglose']]; // sin pestaña de tramos: un track de Orux es una sola traza
+            const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['segments', multi ? 'Comparar' : 'Tramos']];
             this._panel.querySelector('#ox-tabs').innerHTML = tabs.map(([k, l]) =>
                 `<button type="button" class="ox-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')
                 + `<button type="button" class="ox-pdf" id="ox-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`;
@@ -624,7 +650,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
                         const sz = `${this._body.clientWidth}x${this._body.clientHeight}`;
                         if (sz === this._lastSize) return;
                         this._lastSize = sz;
-                        if (this.isOpen && (this._tab === 'profile' || (this._tab === 'compare' && this.planner.routesList.length > 1))) {
+                        if (this.isOpen && (this._tab === 'profile' || (this._tab === 'segments' && this.planner.routesList.length > 1))) {
                             const st = this._body.scrollTop;
                             this._render();
                             this._body.scrollTop = st;
@@ -824,16 +850,16 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 const i = this._ptIdx[k]; if (i == null) return;
                 const x = g.xOf(prof.dist[i]), y = g.yOf(prof.ele[i]);
                 const name = String(p.name || '').slice(0, 12);
-                marks += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#fff" stroke="${CYAN}" stroke-width="2"/>` + label(x, y - 8, name, '#fff');
+                marks += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#fff" stroke="${ACCENT}" stroke-width="2"/>` + label(x, y - 8, name, '#fff');
             });
 
             svg.innerHTML = `<defs><linearGradient id="ox-grad" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="${CYAN}" stop-opacity=".22"/><stop offset="1" stop-color="${CYAN}" stop-opacity="0"/></linearGradient></defs>`
+<stop offset="0" stop-color="${ACCENT}" stop-opacity=".22"/><stop offset="1" stop-color="${ACCENT}" stop-opacity="0"/></linearGradient></defs>`
                 + this._gridSvg(g, prof.total)
                 + `<path d="${area}" fill="url(#ox-grad)"/>` + curve + marks
                 + `<rect id="ox-range-rect" y="${g.pt}" height="${g.ph}" fill="rgba(255,235,59,.14)" stroke="#ffeb3b" stroke-width="1" visibility="hidden"/>`
                 + `<line id="ox-scrub-line" y1="${g.pt}" y2="${H - g.pb}" stroke="#fff" stroke-width="1.2" stroke-dasharray="3 2" visibility="hidden"/>`
-                + `<circle id="ox-scrub-dot" r="4.5" fill="${CYAN}" stroke="#fff" stroke-width="2" visibility="hidden"/>`;
+                + `<circle id="ox-scrub-dot" r="4.5" fill="${ACCENT}" stroke="#fff" stroke-width="2" visibility="hidden"/>`;
         }
 
         // Scrubber: línea + cápsula en la gráfica, barra de progreso y marcador pulsante en el mapa.
@@ -878,13 +904,10 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 if (!this._markerOnMap) { this._scrubberMarker.addTo(map); this._markerOnMap = true; }
 
                 if (this._followCamera) {
-                    // OJO: no usar 'padding' aquí. En MapLibre el padding de easeTo/jumpTo queda guardado en el mapa y
-                    // luego fitBounds (Reencuadrar) lo suma al suyo y encuadra mal. 'offset' solo afecta a esta llamada:
-                    // coloca el punto en el centro de la mitad visible (entre la barra superior y el panel).
                     const topPad = this._topbar ? this._topbar.offsetHeight : 48;
                     const botPad = this._panel ? this._panel.offsetHeight : Math.round(window.innerHeight * 0.5);
                     const camOpts = { center: [lng, lat], offset: [0, (topPad - botPad) / 2], duration: this._playing && !smooth ? 0 : 250 };
-                    if (zoomIn && map.getZoom() < 14.5) camOpts.zoom = 14.5; // al activar "Seguir" acerca para que se note
+                    if (zoomIn && map.getZoom() < 14.5) camOpts.zoom = 14.5;
                     map.easeTo(camOpts);
                 }
             }
@@ -990,14 +1013,12 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             return prof._climbs;
         }
 
-        // Recorre la altitud con una máquina de estados: una subida se cierra cuando se baja CLIMB_DROP m desde la cima
-        // (así las pequeñas bajadas dentro de una subida no la parten). Solo se conservan las que cuentan.
+        // Recorre la altitud con una máquina de estados: una subida se cierra cuando se baja CLIMB_DROP m desde la cima.
         _findClimbs(prof) {
             const { ele, dist, slope, n } = prof;
             const out = [];
             let start = 0, peak = 0;
             const finish = (a, b) => {
-                // Recorta el llano previo (hasta 3 m sobre el punto más bajo): si no, un falso llano largo diluye la media.
                 let a2 = a;
                 for (let k = a; k < b; k++) { if (ele[k] <= ele[a] + 3) a2 = k; else break; }
                 a = a2;
@@ -1007,8 +1028,6 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 if (gain < CLIMB_MIN_GAIN || avg < CLIMB_MIN_AVG) return;
                 let mx = -Infinity;
                 for (let k = a; k <= b; k++) if (slope[k] > mx) mx = slope[k];
-                // El filtro y la pendiente media usan el desnivel neto; el que se muestra es el acumulado
-                // (mismo criterio y umbral que el modo Medir, para que las cifras coincidan).
                 const acc = this._gainLoss(ele, a, b, 2).up;
                 out.push({ a, b, d0: dist[a], d1: dist[b], len, gain: Math.max(acc, gain), avg, max: mx, z0: ele[a], z1: ele[b] });
             };
@@ -1030,7 +1049,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             segs.forEach((s, i) => {
                 const key = (s && s.profile) || '—';
                 const len = prof.dist[Math.max(idx[i + 1], idx[i])] - prof.dist[idx[i]];
-                const o = byProfile.get(key) || { key, len: 0, time: 0, color: (s && s.color) || CYAN };
+                const o = byProfile.get(key) || { key, len: 0, time: 0, color: (s && s.color) || ACCENT };
                 o.len += len;
                 o.time += (s && s.travelTime) || 0;
                 byProfile.set(key, o);
@@ -1040,7 +1059,6 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
         }
 
         // ---------------------------------------------------------------- pestaña 2: desglose
-        // Datos del Desglose (los usan la pestaña y el PDF).
         _summaryData() {
             const p = this.planner, prof = this._prof, r = this._activeRoute();
             const segs = p.segments || [];
@@ -1050,7 +1068,6 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             const loss = r && Number.isFinite(r.descent) ? r.descent : prof.loss;
             const e = prof.hasEle;
 
-            // Tracks importados: tiempo = distancia / ritmo + penalización por desnivel positivo (Naismith).
             const pace = PACES.find((x) => x.kmh === this._paceKmh) || PACES[0];
             const climbSec = e ? (gain / pace.climb) * 3600 : 0;
             let time;
@@ -1140,7 +1157,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             const p = this.planner, routes = p.routesList, act = p.currentRouteIndex;
             const profs = routes.map((r) => this._getProfile(r.coordinates));
             const hasEle = profs.every((x) => x.hasEle);
-            const altColor = (i) => (i === act ? CYAN : ALT_COLORS[(i - 1) % ALT_COLORS.length] || '#ff9800');
+            const altColor = (i) => (i === act ? ACCENT : ALT_COLORS[(i - 1) % ALT_COLORS.length] || '#ff9800');
 
             let html = '';
             if (hasEle) html += `<div id="ox-cmp-host" style="height:150px;position:relative;margin-bottom:8px"><svg id="ox-cmp" xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;width:100%;height:100%"></svg></div>`;
@@ -1190,7 +1207,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const s = this._samples(pr);
                 const d = 'M' + s.map((k) => `${g.xOf(pr.dist[k]).toFixed(1)},${g.yOf(pr.ele[k]).toFixed(1)}`).join(' L');
                 return i === act
-                    ? `<path d="${d}" fill="none" stroke="${CYAN}" stroke-width="2.8" stroke-linejoin="round"/>`
+                    ? `<path d="${d}" fill="none" stroke="${ACCENT}" stroke-width="2.8" stroke-linejoin="round"/>`
                     : `<path d="${d}" fill="none" stroke="${altColor(i)}" stroke-width="2" stroke-dasharray="5 3" stroke-linejoin="round" opacity=".9"/>`;
             };
             svg.innerHTML = this._gridSvg(g, total)
@@ -1198,7 +1215,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         }
 
         // ---------------------------------------------------------------- pestaña 3b: desglose por tramos
-        // Filas de la pestaña Tramos (las usan la pestaña y el PDF).
         _segmentRows() {
             const p = this.planner, prof = this._prof;
             const segs = p.segments || [], idx = this._ptIdx;
@@ -1208,14 +1224,25 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     const a = idx[i], b = Math.max(idx[i + 1], a);
                     const gl = this._gainLoss(prof.ele, a, b, 2);
                     rows.push({
-                        label: 'S' + (i + 1), color: (s && s.color) || CYAN,
+                        label: 'S' + (i + 1), color: (s && s.color) || ACCENT,
                         profile: s && s.profile ? p.getProfileLabel(s.profile) : '—',
                         dist: prof.dist[b] - prof.dist[a], up: gl.up, down: gl.down, a, b, time: (s && s.travelTime > 0) ? s.travelTime : 0, locked: !!(s && (s.locked || s.merged))
                     });
                 });
             } else {
                 const gl = this._gainLoss(prof.ele, 0, prof.n - 1, 3);
-                rows.push({ label: 'Ruta', color: CYAN, profile: 'Ruta completa', dist: prof.total, up: gl.up, down: gl.down, a: 0, b: prof.n - 1 });
+                rows.push({
+                    label: 'S1',
+                    color: ACCENT,
+                    profile: 'Track original',
+                    dist: prof.total,
+                    up: gl.up,
+                    down: gl.down,
+                    a: 0,
+                    b: prof.n - 1,
+                    time: 0,
+                    locked: true
+                });
             }
             return rows;
         }
@@ -1247,9 +1274,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         }
 
         // ================================================================ PDF
-        // Genera un PDF A4 (normalmente 2 páginas) con mapa, perfil y estadísticas. jsPDF se carga bajo demanda.
-        // El resultado no se descarga solo: aparece una barra con "Compartir" / "Descargar" para que la acción
-        // ocurra en un toque nuevo del usuario (iOS exige un gesto reciente para abrir la hoja de compartir).
         async exportPdf() {
             if (!this.isOpen || this._pdfBusy) return;
             this._pdfBusy = true;
@@ -1271,8 +1295,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             }
         }
 
-        // API para exporter.js ("Informe PDF" del modal de descarga): devuelve { blob, hasMapImage }.
-        // Si el análisis no está abierto lo abre unos segundos (para encuadrar y fotografiar el mapa) y lo cierra al terminar.
         async buildPdfBlob() {
             if (this._pdfBusy) throw new Error('ya se está generando un PDF');
             const map = window.map;
@@ -1282,7 +1304,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 if (!wasOpen) {
                     this.open();
                     if (!this.isOpen) throw new Error('calcula la ruta primero');
-                    // Deja que termine el encuadre y que carguen las teselas antes de fotografiar.
                     const once = (ev, ms) => new Promise((res) => {
                         if (!map || typeof map.once !== 'function') return res();
                         const to = setTimeout(res, ms);
@@ -1338,7 +1359,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (blob) {
                 const url = URL.createObjectURL(blob);
                 this._pdfUrl = url;
-                // Nombre editable: se lee en el momento de pulsar Compartir / Descargar.
                 const base = String(name || 'OtroMundo-analisis.pdf').replace(/\.pdf$/i, '');
                 const nm = document.createElement('label');
                 nm.className = 'nm';
@@ -1356,10 +1376,9 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const msgEl = bar.querySelector('.msg');
                 const baseMsg = msgEl.textContent;
 
-                // Ruta adjunta (GPX / KML / KMZ) reutilizando RouteExporter y sus ajustes guardados (giros, POIs, nombres de carpetas).
                 const EX = window.RouteExporter;
                 const TRACK_MIME = { gpx: 'application/gpx+xml', kml: 'application/vnd.google-earth.kml+xml', kmz: 'application/vnd.google-earth.kmz' };
-                let extra = null; // { fmt, name, promise, file }
+                let extra = null;
                 const canTrack = !!(EX && typeof EX.buildGpx === 'function' && this.planner);
                 const sel = document.createElement('select');
                 sel.id = 'ox-pdf-extra';
@@ -1367,7 +1386,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 [['', 'Solo el PDF'], ['gpx', 'PDF + ruta GPX'], ['kml', 'PDF + ruta KML'], ['kmz', 'PDF + ruta KMZ']].forEach(([v, l]) => {
                     const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o);
                 });
-                try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv && TRACK_MIME[sv]) sel.value = sv; } catch (_) { /* sin almacenamiento */ }
+                try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv && TRACK_MIME[sv]) sel.value = sv; } catch (_) {}
                 if (canTrack) {
                     const ex = document.createElement('label');
                     ex.className = 'ex';
@@ -1375,7 +1394,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     bar.appendChild(ex);
                 }
                 const buildTrack = async (fmt, fname) => {
-                    EX._turnSel = null; // todas las rutas con sus giros, según los ajustes del exportador
+                    EX._turnSel = null;
                     try {
                         let payload;
                         if (fmt === 'kmz') payload = await EX.buildKmzBlob(fname, this.planner);
@@ -1384,7 +1403,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         return mkFile(fname, TRACK_MIME[fmt], payload);
                     } finally { EX._turnSel = null; }
                 };
-                // Se prepara en cuanto se elige (o cambia el nombre) para que Compartir/Descargar respondan en el mismo toque.
                 const prepare = () => {
                     const fmt = canTrack ? sel.value : '';
                     if (!fmt) { extra = null; msgEl.textContent = baseMsg; return null; }
@@ -1397,7 +1415,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     return cur.promise;
                 };
                 sel.addEventListener('change', () => {
-                    try { localStorage.setItem('otromundo_stats_pdf_track', sel.value); } catch (_) { /* sin almacenamiento */ }
+                    try { localStorage.setItem('otromundo_stats_pdf_track', sel.value); } catch (_) {}
                     prepare();
                 });
                 nm.firstChild.addEventListener('change', () => prepare());
@@ -1445,7 +1463,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (this._pdfUrl) { URL.revokeObjectURL(this._pdfUrl); this._pdfUrl = null; }
         }
 
-        // Texto de atribución de los mapas base cargados (campo 'attribution' de las fuentes del estilo).
         _mapAttribution() {
             try {
                 const srcs = window.map.getStyle().sources || {};
@@ -1455,13 +1472,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     if (a) { const t = String(a).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); if (t && !list.includes(t)) list.push(t); }
                 });
                 if (list.length) return 'Mapa: ' + list.join(' · ');
-            } catch (_) { /* sin estilo */ }
+            } catch (_) {}
             return 'Mapa: © colaboradores de los proveedores de mapas (ver Atribuciones en OtroMundo)';
         }
 
-        // Foto de la parte visible del mapa (entre la barra superior y el panel) con los puntos numerados encima.
-        // Se lee dentro del evento 'render' porque el lienzo de MapLibre no conserva el búfer entre fotogramas.
-        // Devuelve null si el lienzo no se puede leer (CORS) o sale en blanco: entonces se usa el croquis.
         async _captureMapImage() {
             const map = window.map;
             if (!map || typeof map.getCanvas !== 'function') return null;
@@ -1501,7 +1515,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             ctx.fillRect(0, 0, w, h);
             ctx.drawImage(canvas, 0, sy, sw, sh, 0, 0, w, h);
 
-            // ¿Lienzo en blanco? Se comparan 64 píxeles repartidos por la imagen.
             let first = null, varied = false;
             for (let i = 0; i < 8 && !varied; i++) for (let j = 0; j < 8; j++) {
                 const d = ctx.getImageData(Math.floor((i + 0.5) * w / 8), Math.floor((j + 0.5) * h / 8), 1, 1).data;
@@ -1510,7 +1523,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             }
             if (!varied) return null;
 
-            // Puntos numerados (los marcadores del mapa son HTML y no salen en el lienzo).
             const R = 9 * rx * scale;
             ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
             ctx.font = `bold ${R * 1.15}px sans-serif`;
@@ -1520,7 +1532,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 if (cx < -R || cy < -R || cx > w + R || cy > h + R) return;
                 ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2);
                 ctx.fillStyle = '#121212'; ctx.fill();
-                ctx.lineWidth = R * 0.2; ctx.strokeStyle = CYAN; ctx.stroke();
+                ctx.lineWidth = R * 0.2; ctx.strokeStyle = ACCENT; ctx.stroke();
                 ctx.fillStyle = '#ffffff'; ctx.fillText(String(k + 1), cx, cy + R * 0.05);
             });
             return { url: off.toDataURL('image/jpeg', 0.85), w, h };
@@ -1532,10 +1544,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const sd = this._summaryData();
             const doc = new jsPDF({ unit: 'mm', format: 'a4' });
             const PW = 210, M = 14, CW = PW - 2 * M, BOT = 282;
-            const DARK = [30, 34, 38], GRAY = [120, 128, 134], ACC = [0, 140, 160], LINE = [220, 226, 229];
+            const DARK = [30, 34, 38], GRAY = [120, 128, 134], ACC = rgb(ACCENT), LINE = [220, 226, 229];
             let y = 0;
 
-            const col = (hex, fb) => (/^#[0-9a-f]{6}$/i.test(hex || '') ? rgb(hex) : (fb || [90, 100, 110]));
+            const col = (hex, fb) => (/^#[0-9a-f]{6}$/i.test(hex || '') ? rgb(hex) : (fb || ACC));
             const fill = (c) => doc.setFillColor(c[0], c[1], c[2]);
             const stroke = (c) => doc.setDrawColor(c[0], c[1], c[2]);
             const ink = (c) => doc.setTextColor(c[0], c[1], c[2]);
@@ -1555,7 +1567,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 y += 9;
             };
 
-            // Ejes y rejilla; devuelve las funciones de escala del gráfico.
             const frame = (x, yy, w, h, totalM, yMin, yMax) => {
                 if (yMax - yMin < 20) { const m = (yMax + yMin) / 2; yMin = m - 10; yMax = m + 10; }
                 else { const pad = Math.max(5, (yMax - yMin) * 0.08); yMin -= pad; yMax += pad; }
@@ -1594,7 +1605,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     let x = M;
                     cols.forEach((c, i) => {
                         const v = row[i];
-                        if (v && v.swatch) { fill(col(v.swatch, [0, 160, 180])); doc.rect(x + 1.5, y + 1.6, 2.6, 2.6, 'F'); text(fit(v.t, c.w - 7), x + 5.2, y + 4.3); }
+                        if (v && v.swatch) { fill(col(v.swatch, ACC)); doc.rect(x + 1.5, y + 1.6, 2.6, 2.6, 'F'); text(fit(v.t, c.w - 7), x + 5.2, y + 4.3); }
                         else text(c.a === 'right' ? String(v) : fit(String(v), c.w - 3), c.a === 'right' ? x + c.w - 1.5 : x + 1.5, y + 4.3, c.a === 'right' ? { align: 'right' } : undefined);
                         x += c.w;
                     });
@@ -1604,7 +1615,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 y += 2;
             };
 
-            const bars = (items) => {   // items: { name, sub, color, pct, right }
+            const bars = (items) => {
                 items.forEach((it) => {
                     ensure(8);
                     font(8.5, true); ink(DARK); text(it.name, M, y + 3.4);
@@ -1619,13 +1630,11 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
             // ---------- cabecera ----------
             fill([18, 18, 20]); doc.rect(0, 0, PW, 22, 'F');
-            font(16, true); ink([255, 255, 255]); text('OtroMundo', M, 11);
-            font(9, false); ink([0, 229, 255]); text(p.trackName ? 'Análisis de track · ' + String(p.trackName).slice(0, 60) : 'Análisis de track (OruxMaps)', M, 17);
+            font(16, true); ink([255, 255, 255]); text('OtroMundo · OruxMaps', M, 11);
+            font(9, false); ink(ACC); text(p.trackName ? 'Análisis de Ruta · ' + String(p.trackName).slice(0, 60) : 'Análisis de Ruta', M, 17);
             font(8.5, false); ink([200, 205, 208]);
             text(new Date().toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' }), M + CW, 11, { align: 'right' });
             y = 29;
-            const labels = [];
-            (p.segments || []).forEach((s) => { if (s && s.profile) { const l = p.getProfileLabel(s.profile); if (!labels.includes(l)) labels.push(l); } });
             font(8.5, false); ink(GRAY);
             text(`${prof.n} puntos del track  ·  ${fmtKm(prof.total)}`, M, y);
             y += 4;
@@ -1670,21 +1679,18 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const cx = M + 9, cw = CW - 11;
                 const f = frame(cx, y, cw, H, prof.total, prof.min, prof.max);
                 const s = this._samples(prof);
-                // área bajo la curva (polígono relleno en tono claro)
                 const rel = [[0, f.yOf(prof.ele[s[0]]) - f.bottom]];
                 let px = cx, py = f.yOf(prof.ele[s[0]]);
                 s.forEach((i) => { const nx = f.xOf(prof.dist[i]), ny = f.yOf(prof.ele[i]); rel.push([nx - px, ny - py]); px = nx; py = ny; });
                 rel.push([0, f.bottom - py]);
-                fill([226, 246, 249]); doc.lines(rel, cx, f.bottom, [1, 1], 'F', true);
-                // curva coloreada por pendiente
+                fill([253, 232, 231]); doc.lines(rel, cx, f.bottom, [1, 1], 'F', true);
                 doc.setLineWidth(0.6);
-                try { doc.setLineCap('round'); } catch (_) { /* opcional */ }
+                try { doc.setLineCap('round'); } catch (_) {}
                 for (let k = 0; k < s.length - 1; k++) {
                     const a = s[k], b = s[k + 1];
                     stroke(rgb(BANDS[bandOf((prof.slope[a] + prof.slope[b]) / 2)].color));
                     doc.line(f.xOf(prof.dist[a]), f.yOf(prof.ele[a]), f.xOf(prof.dist[b]), f.yOf(prof.ele[b]));
                 }
-                // hitos
                 const dot = (i, c, label, dy) => {
                     const x = f.xOf(prof.dist[i]), yy = f.yOf(prof.ele[i]);
                     fill(c); doc.circle(x, yy, 0.9, 'F');
@@ -1698,7 +1704,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     stroke(ACC); doc.setLineWidth(0.3); doc.circle(f.xOf(prof.dist[i]), f.yOf(prof.ele[i]), 1.1, 'S');
                 });
                 y = f.bottom + 8;
-                // leyenda
                 let lx = M + 9;
                 font(6.5, false);
                 BANDS.forEach((b) => {
@@ -1708,7 +1713,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 });
                 y += 3;
 
-                ensure(52);   // el reparto de pendientes no se parte entre páginas
+                ensure(52);
                 section('Reparto de pendientes');
                 bars(BANDS.map((b, i) => {
                     const pct = prof.total > 0 ? (prof.bandM[i] / prof.total) * 100 : 0;
@@ -1726,7 +1731,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 section('Reparto por perfil');
                 const tot = mixed.reduce((a, x) => a + x.len, 0) || 1;
                 bars(mixed.map((x) => ({
-                    name: fit(p.getProfileLabel(x.key), 38), color: col(x.color, [0, 160, 180]), pct: (x.len / tot) * 100,
+                    name: fit(p.getProfileLabel(x.key), 38), color: col(x.color, ACC), pct: (x.len / tot) * 100,
                     right: fmtKm(x.len) + (x.time > 0 ? '  ·  ' + fmtTime(x.time) : '')
                 })));
             }
@@ -1759,7 +1764,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     const f = frame(M + 9, y, CW - 11, 42, tot, yMin, yMax);
                     const draw = (pr, i) => {
                         const s = this._samples(pr);
-                        const c = i === act ? [0, 150, 170] : col(ALT_COLORS[(i - 1) % ALT_COLORS.length], [255, 152, 0]);
+                        const c = i === act ? ACC : col(ALT_COLORS[(i - 1) % ALT_COLORS.length], [255, 152, 0]);
                         stroke(c); doc.setLineWidth(i === act ? 0.7 : 0.45);
                         if (i !== act) doc.setLineDashPattern([2, 1.4], 0);
                         for (let k = 0; k < s.length - 1; k++) doc.line(f.xOf(pr.dist[s[k]]), f.yOf(pr.ele[s[k]]), f.xOf(pr.dist[s[k + 1]]), f.yOf(pr.ele[s[k + 1]]));
@@ -1777,7 +1782,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     routes.map((rt, i) => {
                         const pr = profs[i], isAct = i === act;
                         const dKm = Math.round((pr.total - Ap.total) / 10) / 100, dT = timeToMin(rt.timeStr) - timeToMin(A.timeStr);
-                        return [{ t: `Ruta ${i + 1}${isAct ? ' (activa)' : ''}`, swatch: isAct ? '#00a0b4' : ALT_COLORS[(i - 1) % ALT_COLORS.length] },
+                        return [{ t: `Ruta ${i + 1}${isAct ? ' (activa)' : ''}`, swatch: isAct ? ACCENT : ALT_COLORS[(i - 1) % ALT_COLORS.length] },
                             fmtKm(pr.total), asc(rt, pr) + ' m', dsc(rt, pr) + ' m', rt.timeStr || '-',
                             isAct ? '-' : sg(dKm, (v) => comma(v.toFixed(2)) + ' km'), isAct || !isFinite(dT) ? '-' : pdfText(fmtMinDelta(dT))];
                     })
@@ -1806,7 +1811,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             return doc;
         }
 
-        // Croquis vectorial de la ruta cuando no hay foto del mapa.
         _pdfSketch(doc, x, y, w, h, prof, u) {
             u.fill([244, 246, 247]); u.stroke([190, 196, 200]); doc.setLineWidth(0.2); doc.rect(x, y, w, h, 'FD');
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -1858,6 +1862,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
     const DB_NAME = 'otromundo-orux', STORE = 'inbox', KEY = 'last';
     const TRACK_SRC = 'ox-track-src', TRACK_CASING = 'ox-track-casing', TRACK_LINE = 'ox-track-line';
+    const TRACK_COLOR = '#ff3b30'; // rojo OruxMaps
     const MAX_WAIT_MAP_MS = 30000;
 
     // ---- Aviso propio (no usa el del planificador) -------------------------------------------
@@ -1867,7 +1872,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             el = document.createElement('div');
             el.id = 'ox-toast';
             el.style.cssText = 'position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 12px);transform:translateX(-50%);z-index:20000;'
-                + 'max-width:90vw;background:rgba(18,18,20,.96);color:#fff;border:1px solid rgba(0,229,255,.5);border-radius:10px;'
+                + 'max-width:90vw;background:rgba(18,18,20,.96);color:#fff;border:1px solid rgba(255,59,48,.55);border-radius:10px;'
                 + 'padding:9px 14px;font:600 .82rem sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.5);text-align:center';
             document.body.appendChild(el);
         }
@@ -1906,8 +1911,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     }
 
     // ---- Lectura del GPX ----------------------------------------------------------------------
-    // Devuelve { name, coords:[[lng,lat,ele?],...] }. Une todos los <trkseg> de todos los <trk>; si no hay
-    // track usa la ruta <rte>. Ignora <wpt>. Lanza Error con un mensaje legible si no hay al menos 2 puntos.
     function parseGpx(text) {
         const doc = new DOMParser().parseFromString(String(text || ''), 'application/xml');
         if (doc.getElementsByTagName('parsererror').length) throw new Error('El archivo no es un GPX válido');
@@ -1939,13 +1942,12 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             routesList: [{ coordinates: coords, name: track.name || 'Track de OruxMaps' }],
             currentRouteIndex: 0,
             points: [],
-            // Un único tramo 'original-track': el motor calcula el tiempo por ritmo + desnivel (Naismith).
             segments: [{ profile: 'original-track', coordinates: coords }],
             markers: [],
             isTouchAddEnabled: false,
             isGraphOpen: false,
             showToast: (m) => toast(m),
-            getProfileLabel: () => 'Track de OruxMaps',
+            getProfileLabel: () => 'Track original',
             activateRouteVariant() {},
             updateMarkersDraggableState() {}
         };
@@ -1959,7 +1961,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         if (!map.getLayer(TRACK_CASING)) map.addLayer({ id: TRACK_CASING, type: 'line', source: TRACK_SRC,
             layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#121212', 'line-width': 8, 'line-opacity': 0.85 } });
         if (!map.getLayer(TRACK_LINE)) map.addLayer({ id: TRACK_LINE, type: 'line', source: TRACK_SRC,
-            layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#00e5ff', 'line-width': 4 } });
+            layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': TRACK_COLOR, 'line-width': 4 } });
     }
     function removeTrack(map) {
         try {
@@ -2006,7 +2008,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         let map;
         try {
             const rec = await readInbox();
-            if (rec) { // acepta tanto {gpx, filename} como {gpxText, fileName} (distintas versiones de orux-sw.js / orux-test.html)
+            if (rec) {
                 if (rec.gpx == null && rec.gpxText != null) rec.gpx = rec.gpxText;
                 if (!rec.filename && rec.fileName) rec.filename = rec.fileName;
             }
@@ -2020,7 +2022,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             map = await waitForMap();
 
             injectBootStyles();
-            // Con el planificador de OtroMundo detrás, se asegura que la edición quede bloqueada.
             try { window.RoutePlanner && typeof window.RoutePlanner.setEditUnlocked === 'function' && window.RoutePlanner.setEditUnlocked(false, true); } catch (e) { /* opcional */ }
 
             drawTrack(map, track.coords);
@@ -2035,7 +2036,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 cleanUrl();
                 window.removeEventListener('popstate', onPop, true);
             };
-            // Botón atrás: cierra el análisis (y no deja pasar el evento al manejador de atrás del planificador).
             const onPop = (e) => {
                 if (!engine || !engine.isOpen) return;
                 e.stopImmediatePropagation();
@@ -2054,7 +2054,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         }
     }
 
-    // API mínima por si hace falta abrirlo a mano desde la consola o desde otro módulo.
     window.OruxAnalyzer = { parseGpx, start };
 
     const wanted = () => new URLSearchParams(location.search).get('orux') === '1';
