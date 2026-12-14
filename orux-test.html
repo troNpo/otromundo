@@ -3,29 +3,84 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Probar envío GPX a OtroMundo</title>
+    <title>Probar envío GPX a OtroMundo · OruxMaps</title>
     <style>
         body {
             font-family: system-ui, -apple-system, sans-serif;
-            background: #111317;
+            background: #121214;
             color: #f1f5f9;
             max-width: 520px;
             margin: 0 auto;
             padding: 24px 18px;
             line-height: 1.45;
         }
-        h1 { font-size: 1.35rem; margin-bottom: 8px; }
-        p { color: #94a3b8; font-size: 0.95rem; }
-        label { display: block; font-weight: 600; margin: 18px 0 8px; }
+        .header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 10px;
+        }
+        .header img {
+            width: 34px;
+            height: 34px;
+            object-fit: contain;
+            border-radius: 8px;
+            flex-shrink: 0;
+        }
+        h1 {
+            font-size: 1.3rem;
+            margin: 0;
+            color: #ff3b30;
+        }
+        p { color: #a1a1aa; font-size: 0.92rem; margin: 8px 0; }
+        code {
+            background: rgba(255, 59, 48, 0.12);
+            color: #ff6961;
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-size: 0.85em;
+        }
+        .sw-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            margin: 10px 0 6px;
+            padding: 6px 11px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            background: rgba(255, 59, 48, 0.12);
+            border: 1px solid rgba(255, 59, 48, 0.4);
+            color: #fca5a5;
+        }
+        .sw-badge.ready {
+            background: rgba(34, 197, 94, 0.12);
+            border-color: rgba(34, 197, 94, 0.45);
+            color: #86efac;
+        }
+        .sw-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #ff3b30;
+        }
+        .sw-badge.ready .sw-dot {
+            background: #22c55e;
+        }
+        label { display: block; font-weight: 600; margin: 18px 0 8px; color: #e4e4e7; }
         input[type="file"], textarea {
             width: 100%;
             box-sizing: border-box;
-            background: #191c22;
+            background: #19191d;
             color: #f1f5f9;
-            border: 1px solid #2e3440;
+            border: 1px solid #2e2e36;
             border-radius: 10px;
             padding: 12px;
             font-size: 0.95rem;
+        }
+        input[type="file"]:focus, textarea:focus {
+            outline: none;
+            border-color: #ff3b30;
         }
         textarea { min-height: 140px; font-family: monospace; }
         button {
@@ -34,23 +89,34 @@
             padding: 13px;
             border: none;
             border-radius: 10px;
-            background: #06b6d4;
-            color: #081018;
+            background: #ff3b30;
+            color: #ffffff;
             font-weight: 700;
             font-size: 1rem;
             cursor: pointer;
+            transition: opacity 0.15s ease;
         }
-        hr { border: none; border-top: 1px solid #262b35; margin: 26px 0; }
+        button:active { opacity: 0.85; }
+        hr { border: none; border-top: 1px solid #26262e; margin: 26px 0; }
     </style>
 </head>
 <body>
-    <h1>Enviar un track a OtroMundo</h1>
+    <div class="header">
+        <img src="./ui-icons/logo_rojo.png" alt="OruxMaps" onerror="this.style.display='none'">
+        <h1>Enviar un track a OtroMundo</h1>
+    </div>
+
     <p>Selecciona un archivo GPX o pega su contenido XML para abrirlo directamente en el analizador de OtroMundo.</p>
-    <p style="font-size:0.8rem">Ambos formularios envían un POST <code>multipart/form-data</code> con el campo <code>gpx</code> a <code>./analyze</code>, igual que lo haría OruxMaps. Abre antes OtroMundo una vez en este navegador para que se instale el service worker.</p>
+    <p style="font-size:0.8rem">Ambos formularios envían un POST <code>multipart/form-data</code> con el campo <code>gpx</code> a <code>./analyze</code>, igual que lo haría OruxMaps.</p>
+
+    <div id="swStatus" class="sw-badge">
+        <span class="sw-dot"></span>
+        <span id="swText">Activando receptor offline (Service Worker)…</span>
+    </div>
 
     <form id="fileForm" action="./analyze" method="post" enctype="multipart/form-data">
         <label for="gpxFile">Archivo GPX</label>
-        <input id="gpxFile" type="file" name="gpx" required>
+        <input id="gpxFile" type="file" name="gpx" accept=".gpx,application/gpx+xml,text/xml" required>
         <button type="submit">Analizar archivo en OtroMundo</button>
     </form>
 
@@ -62,5 +128,23 @@
         <button type="submit">Analizar texto</button>
     </form>
 
+    <script>
+        (async () => {
+            const badge = document.getElementById('swStatus');
+            const text = document.getElementById('swText');
+            if (!('serviceWorker' in navigator)) {
+                text.textContent = 'Este navegador no soporta Service Workers';
+                return;
+            }
+            try {
+                await navigator.serviceWorker.register('./sw.js', { scope: './' });
+                await navigator.serviceWorker.ready;
+                badge.classList.add('ready');
+                text.textContent = 'Receptor listo · ya puedes enviar el track';
+            } catch (err) {
+                text.textContent = 'Error activando Service Worker: ' + (err.message || err);
+            }
+        })();
+    </script>
 </body>
 </html>
