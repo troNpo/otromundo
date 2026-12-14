@@ -173,8 +173,17 @@
                 center: map.getCenter(), zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing(),
                 isTouchAddEnabled: p.isTouchAddEnabled, isGraphOpen: p.isGraphOpen
             };
+            // Cancela modos de edición activos antes de congelar la interfaz.
+            if (p.isGraphOpen && typeof p.hideGraph === 'function') p.hideGraph();
+            if (p.circularManager && p.circularManager.isSelectingStart) {
+                if (typeof p.circularManager.cancelSelection === 'function') p.circularManager.cancelSelection();
+                else p.circularManager.isSelectingStart = false;
+            }
+            if (window.PoiManager && window.PoiManager.isPlacingMode) window.PoiManager.togglePlacingMode(false);
+
             this.isOpen = true;
             this._injectStyles();
+            document.body.classList.add('rs-analysis-mode');
             this._ensureDom();
             this._hideEditingUI();
             if (typeof p.updateMarkersDraggableState === 'function') p.updateMarkersDraggableState();
@@ -201,6 +210,7 @@
         close() {
             if (!this.isOpen) return;
             this.isOpen = false;
+            document.body.classList.remove('rs-analysis-mode');
             const p = this.planner, map = window.map;
 
             this._stopPlay();
@@ -249,7 +259,7 @@
             this._fitCoords(coords);
         }
 
-        _fitCoords(coords, extra) {
+        _fitCoords(coords) {
             const map = window.map;
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
             for (const c of coords) {
@@ -264,7 +274,7 @@
                         bottom: (this._panel ? this._panel.offsetHeight : Math.round(window.innerHeight * 0.5)) + 32,
                         left: 32, right: 32
                     },
-                    maxZoom: 17, duration: 500, ...(extra || {})
+                    maxZoom: 17, duration: 500
                 });
             } catch (e) { console.warn('RouteStats: fitBounds falló', e); }
         }
@@ -280,7 +290,6 @@
         _hideEditingUI() {
             ['route-planner-bottom-panel', 'planner-zoom-controls', 'planner-btn-touch-lock',
              'map-center-cursor', 'top-left-banner'].forEach((id) => this._hideEl(document.getElementById(id)));
-            this._hideFloating();
             this._hideAuxMarkers();
             this._hideCursorHelper();
         }
@@ -311,20 +320,6 @@
         }
 
         // Oculta botones flotantes sueltos (✓ de acciones, info, 3D, GPS...).
-        _hideFloating() {
-            document.querySelectorAll('body *').forEach((el) => {
-                if (el.dataset.rsHid || (el.parentElement && el.parentElement.closest('[data-rs-hid]')) || el.closest('#route-stats-topbar, #route-stats-panel, .maplibregl-marker, .maplibregl-canvas-container')) return;
-                if (el.id === 'map' || el.tagName === 'CANVAS' || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return;
-                const cs = getComputedStyle(el);
-                if ((cs.position !== 'fixed' && cs.position !== 'absolute') || cs.display === 'none' || cs.visibility === 'hidden') return;
-                const r = el.getBoundingClientRect();
-                if (r.width < 8 || r.height < 8 || r.width > 90 || r.height > 90) return;
-                if (el.closest('.side-drawer')) return;
-                this._hideEl(el);
-            });
-        }
-
-        // Quita del mapa las etiquetas de máx/mín y distancia por tramo.
         _hideAuxMarkers() {
             const p = this.planner;
             [].concat(p._minMaxMarkers || [], p._segmentMarkers || [], p._cursorMarker || []).forEach((m) => {
@@ -461,6 +456,21 @@
             const st = document.createElement('style');
             st.id = 'rs-styles';
             st.textContent = `
+/* Modo análisis: aislamiento visual declarativo (clase en <body>), sin recorrer el DOM */
+body.rs-analysis-mode #top-left-banner,
+body.rs-analysis-mode #route-planner-bottom-panel,
+body.rs-analysis-mode #planner-zoom-controls,
+body.rs-analysis-mode #planner-btn-touch-lock,
+body.rs-analysis-mode #planner-btn-add-poi,
+body.rs-analysis-mode #otromundo-btn-2d3d,
+body.rs-analysis-mode #btn-recenter,
+body.rs-analysis-mode #map-center-cursor,
+body.rs-analysis-mode .side-drawer,
+body.rs-analysis-mode .maplibregl-ctrl {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 #route-stats-topbar{position:fixed;top:0;left:0;right:0;z-index:9000;display:none;align-items:center;justify-content:space-between;gap:8px;
   padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 8px;background:rgba(18,18,20,.94);border-bottom:1px solid rgba(0,229,255,.35);
   font-family:sans-serif;box-sizing:border-box}
@@ -595,7 +605,6 @@
                 + `<button type="button" class="rs-pdf" id="rs-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`;
 
             this._hideAuxMarkers();
-            this._hideFloating();
             this._hideCursorHelper();
             if (this._tab !== 'profile') { this._stopPlay(); this._clearScrubber(); }
             this._selectedSeg = null;
@@ -1250,7 +1259,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             this._setPdfBtn();
             try {
                 const jsPDF = await this._loadJsPdf();
-                const mapImg = await this._captureFramed();
+                const mapImg = await this._captureMapImage();
                 const doc = this._buildPdf(jsPDF, mapImg);
                 const d = new Date(), z = (n) => String(n).padStart(2, '0');
                 const name = `OtroMundo-analisis-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}.pdf`;
@@ -1264,60 +1273,36 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             }
         }
 
-        // PDF "sin tocar el análisis" (lo usa el modal de descarga de exporter.js): abre la vista de análisis si no estaba
-        // abierta, espera al encuadre y a las teselas, crea el PDF y la vuelve a cerrar. Devuelve { blob, hasMapImage }.
+        // API para exporter.js ("Informe PDF" del modal de descarga): devuelve { blob, hasMapImage }.
+        // Si el análisis no está abierto lo abre unos segundos (para encuadrar y fotografiar el mapa) y lo cierra al terminar.
         async buildPdfBlob() {
             if (this._pdfBusy) throw new Error('ya se está generando un PDF');
+            const map = window.map;
             const wasOpen = this.isOpen;
-            if (!wasOpen) {
-                this.open();
-                if (!this.isOpen) throw new Error('no hay ruta calculada');
-            }
             this._pdfBusy = true;
-            this._closePdfBar();
-            this._setPdfBtn();
             try {
+                if (!wasOpen) {
+                    this.open();
+                    if (!this.isOpen) throw new Error('calcula la ruta primero');
+                    // Deja que termine el encuadre y que carguen las teselas antes de fotografiar.
+                    const once = (ev, ms) => new Promise((res) => {
+                        if (!map || typeof map.once !== 'function') return res();
+                        const to = setTimeout(res, ms);
+                        map.once(ev, () => { clearTimeout(to); res(); });
+                    });
+                    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60)));
+                    await once('moveend', 2500);
+                    await once('idle', 5000);
+                }
                 const jsPDF = await this._loadJsPdf();
-                const mapImg = await this._captureFramed();
+                const mapImg = await this._captureMapImage();
                 const doc = this._buildPdf(jsPDF, mapImg);
                 return { blob: doc.output('blob'), hasMapImage: !!mapImg };
             } finally {
                 this._pdfBusy = false;
+                if (!wasOpen && this.isOpen) this.close();
                 this._setPdfBtn();
-                if (!wasOpen) this.close();
             }
-        }
-
-        // Foto del mapa SIEMPRE con la ruta entera encuadrada (norte arriba y sin inclinación), aunque el usuario
-        // hubiera movido el mapa, hecho zoom o girado la vista. Al terminar devuelve el mapa a la vista que tenía.
-        async _captureFramed() {
-            const map = window.map, coords = this.planner.currentRouteData && this.planner.currentRouteData.coordinates;
-            if (!map || !coords || coords.length < 2) return this._captureMapImage();
-            const prev = { center: map.getCenter(), zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
-            this._stopPlay();
-            this._followCamera = false;
-            try {
-                this._fitCoords(coords, { duration: 0, bearing: 0, pitch: 0 });
-                await this._waitMapReady();
-                return await this._captureMapImage();
-            } finally {
-                try { map.stop(); map.easeTo({ ...prev, duration: 300 }); } catch (_) { /* mapa ya destruido */ }
-            }
-        }
-
-        // Espera a que acabe el encuadre animado y a que el mapa cargue las teselas (máx. unos segundos).
-        async _waitMapReady() {
-            const map = window.map;
-            if (!map) return;
-            const once = (ev, ms) => new Promise((resolve) => {
-                const to = setTimeout(resolve, ms);
-                map.once(ev, () => { clearTimeout(to); resolve(); });
-            });
-            await new Promise((r) => setTimeout(r, 250)); // deja que open() lance su fitRoute()
-            if (map.isMoving()) await once('moveend', 2500);
-            await new Promise((r) => setTimeout(r, 300)); // el movimiento acaba de pedir teselas nuevas
-            if (!map.loaded()) await once('idle', 5000);
-            await new Promise((r) => requestAnimationFrame(() => r()));
         }
 
         _setPdfBtn() {

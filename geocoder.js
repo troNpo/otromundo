@@ -7,6 +7,7 @@
 // Este archivo gestiona tres funciones del banner superior (top-left-banner) y expone
 // una interfaz compartida de geocodificación para el módulo de POIs:
 //   1. API compartida window.OtroMundoGeocoder.search(query, limit) para consultas a Nominatim.
+//      Cada resultado conserva 'osmUid' ("node/123", "way/456"...) y al guardarlo como POI se almacena en poi.osmId.
 //   2. Buscador de lugares mediante la API pública de Nominatim (OpenStreetMap).
 //   3. Marcador rojo de destino y popup con botones para guardar como POI o eliminarlo
 //      (ocultación automática al alejarse).
@@ -71,6 +72,9 @@ window.OtroMundoGeocoder = {
             }
 
             const shortName = (item.display_name || '').split(',')[0].trim() || item.display_name;
+            // Identificador OSM (node/way/relation + id): permite enriquecer el POI más tarde desde la API de OSM
+            const osmUid = /^(node|way|relation)$/.test(String(item.osm_type)) && /^\d+$/.test(String(item.osm_id))
+                ? `${item.osm_type}/${item.osm_id}` : '';
             return {
                 name: item.display_name,
                 shortName,
@@ -78,7 +82,8 @@ window.OtroMundoGeocoder = {
                 lat: parseFloat(item.lat),
                 zoom: targetZoom,
                 osmClass: classType || '',
-                osmType: type || ''
+                osmType: type || '',
+                osmUid
             };
         }).filter(r => !isNaN(r.lon) && !isNaN(r.lat));
     }
@@ -258,6 +263,12 @@ document.addEventListener('DOMContentLoaded', () => {
             description: place.name && place.name !== title ? place.name : '',
             ...meta
         });
+
+        if (place.osmUid) {
+            created.osmId = place.osmUid; // habilita "Enriquecer con OSM" y la insignia OSM en la lista de POIs
+            if (typeof manager.saveToStorage === 'function') manager.saveToStorage();
+            if (typeof manager.refreshDrawerListIfActive === 'function') manager.refreshDrawerListIfActive();
+        }
 
         window.RoutePlanner?.showToast?.(`POI "${created.name}" guardado`);
         return { ok: true, poi: created };

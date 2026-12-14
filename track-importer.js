@@ -42,8 +42,11 @@
 //   - Filtrado de waypoints en KML (parseKML): ignora <Point> situados dentro de carpetas de
 //     traza/ruta/segmento o cuyos nombres coincidan con los nodos generados al exportar desde
 //     OtroMundo ("Inicio", "Fin", "Paso", "Punto N") para evitar duplicar vértices de ruta como POIs.
-//   - Persistencia tras 'style.load' y limpieza: hookPlannerClearAndStyleEvents() redibuja
-//     la línea violeta y los waypoints si cambia el mapa base, y los borra al ejecutar clearAllPoints().
+//   - Persistencia tras cambio de estilo y limpieza: hookPlannerClearAndStyleEvents() escucha los eventos
+//     'map:style-loaded' y 'route:cleared' de RoutePlanner para redibujar la línea violeta y los waypoints al cambiar
+//     el mapa base y borrarlos al limpiar la ruta (ya no envuelve clearAllPoints ni removePoint).
+//   - Indicaciones de giro: los tramos recalculados con BRouter piden turnInstructionMode=6 (planner.brouterUrl) y sus
+//     'voiceHints' se unen a la ruta (igual que calcularRutaBRouter) para no perder la guía giro a giro al editar un track.
 // ------------------------------------------------------------------
 
 const TrackImporter = {
@@ -326,6 +329,7 @@ const TrackImporter = {
     // Mantiene la capa violeta y los waypoints al cambiar de estilo ('style.load'),
     // actualiza visibilidad de popups en 'move' y limpia todo al pulsar borrar en RoutePlanner.
     hookPlannerClearAndStyleEvents() {
+        // Movimiento del mapa (evento propio de MapLibre): actualiza la visibilidad de los popups de waypoints.
         const waitForMap = setInterval(() => {
             const mapObj = this.getMap();
             if (!mapObj || typeof mapObj.on !== "function" || mapObj._refLayerStyleHooked) return;
@@ -335,43 +339,34 @@ const TrackImporter = {
             mapObj.on("move", () => {
                 this.checkPopupVisibilityByCenter();
             });
-
-            mapObj.on("style.load", () => {
-                if (Array.isArray(this.referenceCoords) && this.referenceCoords.length >= 2) {
-                    setTimeout(() => this.renderReferenceLayer(), 180);
-                }
-                if (Array.isArray(this.importedWaypoints) && this.importedWaypoints.length > 0) {
-                    setTimeout(() => this.renderWaypointMarkers(), 180);
-                }
-            });
         }, 150);
 
+        // Eventos de RoutePlanner (bus ligero de app-planner.js), sin envolver sus métodos:
+        //   'route:cleared'    -> 'Limpiar todo' o ruta sin puntos: se retiran la capa violeta y los waypoints importados.
+        //                         (Con 1 punto restante tras quitar otro, la ruta se vacía pero el track de referencia se conserva.)
+        //   'map:style-loaded' -> tras cambiar el mapa base se redibujan la capa violeta y los waypoints.
+        const attach = (planner) => {
+            if (planner._importerBusHooked) return;
+            planner._importerBusHooked = true;
+
+            planner.on("route:cleared", (info) => {
+                const noPoints = !Array.isArray(planner.points) || planner.points.length === 0;
+                if ((info && info.reason === "clearAll") || noPoints) {
+                    this.clearReferenceLayer();
+                    this.clearImportedWaypoints();
+                }
+            });
+
+            planner.on("map:style-loaded", () => {
+                if (Array.isArray(this.referenceCoords) && this.referenceCoords.length >= 2) this.renderReferenceLayer();
+                if (Array.isArray(this.importedWaypoints) && this.importedWaypoints.length > 0) this.renderWaypointMarkers();
+            });
+        };
         const waitForPlanner = setInterval(() => {
             const planner = window.RoutePlanner;
-            if (!planner || typeof planner.clearAllPoints !== "function" || planner._refClearHooked) return;
-            planner._refClearHooked = true;
+            if (!planner || typeof planner.on !== "function") return;
             clearInterval(waitForPlanner);
-
-            const origClear = planner.clearAllPoints.bind(planner);
-            planner.clearAllPoints = (...args) => {
-                this.clearReferenceLayer();
-                this.clearImportedWaypoints();
-                return origClear(...args);
-            };
-
-            // Al quitar el último punto con 'deshacer' / papelera de punto, la ruta queda vacía: la capa violeta y los
-            // waypoints importados tampoco tienen ya sentido (antes solo se limpiaban con 'Borrar todo').
-            if (typeof planner.removePoint === "function") {
-                const origRemove = planner.removePoint.bind(planner);
-                planner.removePoint = (...args) => {
-                    const res = origRemove(...args);
-                    if (!Array.isArray(planner.points) || planner.points.length === 0) {
-                        this.clearReferenceLayer();
-                        this.clearImportedWaypoints();
-                    }
-                    return res;
-                };
-            }
+            attach(planner);
         }, 150);
     },
 
@@ -443,7 +438,8 @@ const TrackImporter = {
                             segmentPromises.push(Promise.resolve({
                                 coordinates: seg.coordinates,
                                 travelTime: seg.travelTime || 0,
-                                profile: segProfile
+                                profile: segProfile,
+                                voiceHints: Array.isArray(seg.voiceHints) ? seg.voiceHints : []
                             }));
                             continue;
                         }
@@ -459,7 +455,8 @@ const TrackImporter = {
                                 segmentPromises.push(Promise.resolve({
                                     coordinates: seg.coordinates,
                                     travelTime: 0,
-                                    profile: 'original-track'
+                                    profile: 'original-track',
+                                    voiceHints: [] // el track original no trae indicaciones de giro
                                 }));
                                 continue;
                             } else {
@@ -484,10 +481,15 @@ const TrackImporter = {
                             segmentPromises.push(Promise.resolve({
                                 coordinates: straightCoords,
                                 travelTime: distanceMeters / (5.0 * 1000 / 3600),
-                                profile: effectiveProfile
+                                profile: effectiveProfile,
+                                voiceHints: []
                             }));
                         } else {
-                            const url = `https://brouter.de/brouter?lonlats=${p1[0]},${p1[1]}|${p2[0]},${p2[1]}&profile=${effectiveProfile}&alternativeidx=0&format=geojson`;
+                            // URL única de BRouter (siempre con turnInstructionMode=6: así el tramo recalculado conserva sus giros)
+                            const lonlats = `${p1[0]},${p1[1]}|${p2[0]},${p2[1]}`;
+                            const url = typeof this.brouterUrl === 'function'
+                                ? this.brouterUrl(lonlats, effectiveProfile)
+                                : `https://brouter.de/brouter?lonlats=${lonlats}&profile=${effectiveProfile}&alternativeidx=0&turnInstructionMode=6&format=geojson`;
                             segmentPromises.push(
                                 (typeof this.fetchBRouterJson === 'function' ? this.fetchBRouterJson(url) : fetch(url).then(res => res.json()))
                                     .then(data => {
@@ -495,9 +497,10 @@ const TrackImporter = {
                                         const coords = feature?.geometry?.coordinates || [p1, p2];
                                         const props = feature?.properties || {};
                                         const travelTime = parseFloat(props['total-time'] || props.time || props.traveltime || 0);
-                                        return { coordinates: coords, travelTime, profile: effectiveProfile };
+                                        const voiceHints = Array.isArray(props.voicehints) ? props.voicehints : [];
+                                        return { coordinates: coords, travelTime, profile: effectiveProfile, voiceHints };
                                     })
-                                    .catch((err) => ({ coordinates: [p1, p2], travelTime: 0, profile: effectiveProfile, failed: true, throttled: !!(err && err.throttled) }))
+                                    .catch((err) => ({ coordinates: [p1, p2], travelTime: 0, profile: effectiveProfile, voiceHints: [], failed: true, throttled: !!(err && err.throttled) }))
                             );
                         }
                     }
@@ -518,6 +521,8 @@ const TrackImporter = {
                     let totalAscent = 0;
                     let totalDescent = 0;
                     let totalSeconds = 0;
+                    const combinedVoiceHints = [];
+                    let coordOffset = 0;
 
                     segmentResults.forEach((segRes, idx) => {
                         const coords = segRes.coordinates;
@@ -525,12 +530,27 @@ const TrackImporter = {
 
                         if (this.segments[idx]) {
                             this.segments[idx].coordinates = coords;
+                            this.segments[idx].voiceHints = Array.isArray(segRes.voiceHints) ? segRes.voiceHints : [];
+                            this.segments[idx].travelTime = segRes.travelTime || 0;
                         }
 
+                        const startOffsetForHints = coordOffset;
                         if (idx > 0 && combinedCoordinates.length > 0) {
                             combinedCoordinates.push(...coords.slice(1));
+                            coordOffset += coords.length - 1;
                         } else {
                             combinedCoordinates.push(...coords);
+                            coordOffset += coords.length;
+                        }
+
+                        // Indicaciones de giro: los índices locales se desplazan a la traza combinada (como en calcularRutaBRouter)
+                        if (Array.isArray(segRes.voiceHints)) {
+                            segRes.voiceHints.forEach(hint => {
+                                if (!Array.isArray(hint) || hint.length < 2) return;
+                                const localIdx = parseInt(hint[0], 10);
+                                const adjustedIdx = idx === 0 ? localIdx : startOffsetForHints + Math.max(0, localIdx - 1);
+                                combinedVoiceHints.push([adjustedIdx, hint[1], ...hint.slice(2)]);
+                            });
                         }
 
                         for (let j = 0; j < coords.length - 1; j++) {
@@ -548,6 +568,7 @@ const TrackImporter = {
                     this.routesList = [{
                         index: 0,
                         coordinates: combinedCoordinates,
+                        voiceHints: combinedVoiceHints,
                         distKm,
                         timeStr,
                         ascent: Math.round(totalAscent),

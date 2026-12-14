@@ -10,7 +10,9 @@
 // vista de análisis unos segundos y se vuelve a cerrar; después un cuadro "Archivos listos" permite Descargar ambos o
 // Compartir (el toque nuevo es necesario: iOS no deja compartir tras una espera larga).
 // Colores, grosores y borrado de puntos NO se tocan aquí (se gestionan en otros paneles de la app).
-// Los POIs los inyecta poi-manager.js (hookExporter) y usa RouteExporter.name("folderPois") como nombre de carpeta.
+// Los POIs (y cualquier otro módulo con waypoints) se registran con RouteExporter.registerWaypointProvider(fn, opts):
+// fn() devuelve [{ name, description, lat, lon, type, icon }] y el exportador los escribe en GPX/KML/KMZ (carpeta
+// RouteExporter.name("folderPois")). La descripción se guarda como texto plano y aquí se convierte a HTML para OruxMaps.
 // ==========================================
 
 const RouteExporter = {
@@ -38,6 +40,87 @@ const RouteExporter = {
 
     cdata(value) {
         return `<![CDATA[${String(value ?? "").replace(/]]>/g, "]]]]><![CDATA[>")}]]>`;
+    },
+
+    // ------------------------------------------------------------------
+    // Proveedores de waypoints (POIs). Sustituyen a la edición del GPX/KML por cadenas desde otros módulos.
+    //   registerWaypointProvider(fn, { id, iconUrl(path, isKmz) })  -> devuelve una función para darse de baja.
+    //   fn() => [{ name, description, lat, lon, type, icon, ele? }]  (description en texto plano; icon = ruta del SVG; ele = cota en m, opcional: va en <ele> del GPX y en la 3ª coordenada del KML)
+    // Solo se exportan si el interruptor "POIs" del modal está activo (includePois()).
+    // ------------------------------------------------------------------
+    _wpProviders: [],
+    registerWaypointProvider(fn, opts = {}) {
+        if (typeof fn !== "function") return () => {};
+        const entry = { fn, id: opts.id || "", iconUrl: typeof opts.iconUrl === "function" ? opts.iconUrl : null };
+        this._wpProviders = this._wpProviders.filter(e => !(entry.id && e.id === entry.id)).concat(entry);
+        return () => { this._wpProviders = this._wpProviders.filter(e => e !== entry); };
+    },
+
+    collectWaypoints() {
+        if (!this.includePois()) return [];
+        const out = [];
+        this._wpProviders.forEach(entry => {
+            try {
+                (entry.fn() || []).forEach(w => {
+                    if (w && isFinite(Number(w.lat)) && isFinite(Number(w.lon))) out.push({ ...w, _iconUrl: entry.iconUrl });
+                });
+            } catch (e) {
+                console.warn("RouteExporter: un proveedor de waypoints falló:", e);
+            }
+        });
+        return out;
+    },
+
+    // Texto plano -> HTML mínimo para OruxMaps (dentro de CDATA): escapa & < >, enlaza http(s) y convierte saltos en <br/>.
+    // La URL termina antes de un &lt; / &gt; escapado (p. ej. <https://x.es>) y se excluye la puntuación final.
+    descriptionToHtml(rawText) {
+        const esc = String(rawText ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return esc
+            .replace(/https?:\/\/(?:(?!&lt;|&gt;)[^\s<"])+/g, (m) => {
+                const trail = (/[.,;:!?)\]]+$/.exec(m) || [""])[0];
+                const url = trail ? m.slice(0, m.length - trail.length) : m;
+                return `<a href="${url}">${url}</a>${trail}`;
+            })
+            .replace(/\r?\n/g, "<br/>");
+    },
+
+    // GPX 1.1 exige el orden metadata > wpt* > rte* > trk*: los waypoints van ANTES de la primera <rte> o <trk>.
+    appendWaypointsToGpx(gpx, wps) {
+        if (!wps.length) return gpx;
+        const xml = wps.map(w => {
+            const desc = w.description ? `\n    <desc>${this.cdata(this.descriptionToHtml(w.description))}</desc>` : "";
+            const type = w.type ? `\n    <type>${this.cdata(w.type)}</type>` : "";
+            const ele = Number.isFinite(w.ele) ? `\n    <ele>${w.ele}</ele>` : "";
+            return `  <wpt lat="${w.lat}" lon="${w.lon}">${ele}\n    <name>${this.cdata(w.name)}</name>${desc}${type}\n  </wpt>`;
+        }).join("\n");
+        const idx = [gpx.indexOf("  <rte>"), gpx.indexOf("  <trk>")].filter(i => i !== -1).sort((a, b) => a - b)[0];
+        const at = idx !== undefined ? idx : gpx.lastIndexOf("</gpx>");
+        return gpx.slice(0, at) + xml + "\n" + gpx.slice(at);
+    },
+
+    // Estilos de icono + carpeta de POIs para KML/KMZ (en KMZ los iconos van en files/<ruta>).
+    kmlWaypointsBlock(wps, isKmz) {
+        if (!wps.length) return "";
+        const iconOf = (w) => w.icon || "";
+        const styleIds = {};
+        let styles = "";
+        [...new Set(wps.map(iconOf).filter(Boolean))].forEach((path, idx) => {
+            const id = `poi_icon_style_${idx}`;
+            styleIds[path] = id;
+            const w = wps.find(x => iconOf(x) === path);
+            const href = isKmz ? `files/${path}` : (w._iconUrl ? w._iconUrl(path, false) : path);
+            styles += `  <Style id="${id}">\n    <IconStyle>\n      <scale>1.1</scale>\n      <Icon>\n        <href>${href}</href>\n      </Icon>\n      <hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/>\n    </IconStyle>\n  </Style>\n`;
+        });
+        let folder = `  <Folder>\n    <name>${this.cdata(this.name("folderPois"))}</name>\n`;
+        wps.forEach(w => {
+            folder += `    <Placemark>\n      <name>${this.cdata(w.name)}</name>\n`;
+            if (styleIds[iconOf(w)]) folder += `      <styleUrl>#${styleIds[iconOf(w)]}</styleUrl>\n`;
+            if (w.description) folder += `      <description>${this.cdata(this.descriptionToHtml(w.description))}</description>\n`;
+            if (w.type) folder += `      <ExtendedData><Data name="type"><value>${this.cdata(w.type)}</value></Data></ExtendedData>\n`;
+            folder += `      <Point>\n        <coordinates>${w.lon},${w.lat},${Number.isFinite(w.ele) ? w.ele : 0}</coordinates>\n      </Point>\n    </Placemark>\n`;
+        });
+        folder += `  </Folder>\n`;
+        return styles + folder;
     },
 
     sanitizeFilename(rawName, format) {
@@ -1245,6 +1328,7 @@ const RouteExporter = {
             kml += `  </Folder>\n`;
         }
 
+        kml += this.kmlWaypointsBlock(this.collectWaypoints(), isKmz);
         kml += `</Document>\n`;
         kml += `</kml>`;
         return kml;
@@ -1277,30 +1361,18 @@ const RouteExporter = {
             }
         }));
 
-        // 2. Iconos SVG de POIs (si PoiManager está cargado y tiene POIs)
-        const poiMgr = window.PoiManager || (typeof PoiManager !== "undefined" ? PoiManager : null);
-        if (this.includePois() && poiMgr && Array.isArray(poiMgr.pois) && poiMgr.pois.length > 0 && typeof poiMgr.getPoiVisualMeta === "function") {
-            const uniquePoiPaths = new Set();
-            poiMgr.pois.forEach((p) => {
-                try {
-                    const iconPath = poiMgr.getPoiVisualMeta(p)?.icon;
-                    if (iconPath) uniquePoiPaths.add(iconPath);
-                } catch (e) {
-                    console.warn("No se pudo obtener el icono visual de un POI:", e);
+        // 2. Iconos SVG de los waypoints (POIs) que aportan los proveedores registrados
+        const uniquePoiPaths = new Set(this.collectWaypoints().map(w => w.icon).filter(Boolean));
+        await Promise.all([...uniquePoiPaths].map(async (relPath) => {
+            try {
+                const resp = await fetch(relPath);
+                if (resp.ok) {
+                    filesFolder.file(relPath, await resp.text());
                 }
-            });
-
-            await Promise.all([...uniquePoiPaths].map(async (relPath) => {
-                try {
-                    const resp = await fetch(relPath);
-                    if (resp.ok) {
-                        filesFolder.file(relPath, await resp.text());
-                    }
-                } catch (e) {
-                    console.warn(`No se pudo empaquetar el icono POI ${relPath}:`, e);
-                }
-            }));
-        }
+            } catch (e) {
+                console.warn(`No se pudo empaquetar el icono POI ${relPath}:`, e);
+            }
+        }));
 
         return await zip.generateAsync({
             type: "blob",
@@ -1310,6 +1382,10 @@ const RouteExporter = {
     },
 
     buildGpx(filename, planner) {
+        return this.appendWaypointsToGpx(this.buildGpxBase(filename, planner), this.collectWaypoints());
+    },
+
+    buildGpxBase(filename, planner) {
         const fileTitle = filename.replace(/\.gpx$/i, '');
         const trackTitle = this.name("trackName") || fileTitle;
         const documentTitle = this.name("docTitle") || fileTitle;

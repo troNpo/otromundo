@@ -25,8 +25,10 @@
 //      'turn-icons/') y etiqueta tipográfica cuya visibilidad depende de 'alwaysShowLabels' o
 //      de la proximidad al puntero/diana. Si está integrado en la ruta ('asRoutePoint'), muestra
 //      una insignia numérica de paso y oculta el círculo genérico de RoutePlanner.
-//   6. Intercepta ('hookExporter') RouteExporter.buildGpx y buildKmlHierarchical para inyectar
-//      los POIs como <wpt> en GPX y como carpeta <Folder> con estilos de icono en KML.
+//   6. Se registra en el exportador ('registerExportProvider' -> RouteExporter.registerWaypointProvider) con
+//      getExportablePois(): el exportador escribe los POIs como <wpt> en GPX y como carpeta <Folder> con estilos de
+//      icono en KML/KMZ, convirtiendo la descripción de texto plano a HTML para OruxMaps.
+//   7. Se suscribe a los eventos de RoutePlanner 'route:cleared' y 'points:changed' (sin parchear sus métodos).
 //
 // Dependencias externas:
 //   - window.map / maplibregl: instancia global de MapLibre GL y librería MapLibre.
@@ -44,7 +46,7 @@
 //
 // Almacenamiento local (localStorage):
 //   - otromundo_custom_pois ........ array JSON de objetos POI { id, name, category, customIcon,
-//                                    customColor, customLabel, description, asRoutePoint,
+//                                    customColor, customLabel, description, asRoutePoint, osmId (opcional),
 //                                    coords: [lng, lat], createdAt }.
 //   - otromundo_pois_always_labels . 'true' / 'false' (mostrar siempre los nombres sobre los pines).
 // ------------------------------------------------------------------
@@ -331,7 +333,7 @@ const PoiManager = {
         this.setupMapListeners();
         this.hookRoutePointCreationBlock();
         this.hookRouteSyncListeners();
-        this.hookExporter();
+        this.registerExportProvider();
     },
 
     // Optimiza la altura flexible del contenedor de Puntos, Segmentos y POIs para PC y móvil
@@ -610,33 +612,33 @@ const PoiManager = {
     // elimina puntos intermedios desde Acciones o arrastra un punto vinculado en el mapa,
     // ocultando el marcador genérico de RoutePlanner para dejar visible el icono del POI.
     hookRouteSyncListeners() {
-        const waitForPlanner = setInterval(() => {
-            const planner = window.RoutePlanner;
-            if (!planner || typeof planner.renderMarkers !== "function" || planner._poiRouteSyncHooked) return;
+        const attach = (planner) => {
+            if (planner._poiRouteSyncHooked) return;
             planner._poiRouteSyncHooked = true;
-            clearInterval(waitForPlanner);
 
             // clearAllPoints() vacía los puntos pero no repinta los marcadores, y la limpieza de 'asRoutePoint' solo ocurre
             // al repintar: los POIs seguían marcados como punto de ruta (insignia RUTA y marcador). Se reconcilia al terminar.
-            if (typeof planner.clearAllPoints === "function" && !planner._poiClearHooked) {
-                planner._poiClearHooked = true;
-                const origClearAll = planner.clearAllPoints.bind(planner);
-                planner.clearAllPoints = (...args) => {
-                    const res = origClearAll(...args);
-                    let changed = false;
-                    this.pois.forEach(poi => {
-                        if (poi.asRoutePoint) { poi.asRoutePoint = false; changed = true; }
-                    });
-                    this.renderAllMarkers();
-                    if (changed) this.saveToStorage();
-                    this.refreshDrawerListIfActive();
-                    return res;
-                };
-            }
+            planner.on("route:cleared", (info) => {
+                if (!info || info.reason !== "clearAll") return;
+                let changed = false;
+                this.pois.forEach(poi => {
+                    if (poi.asRoutePoint) { poi.asRoutePoint = false; changed = true; }
+                });
+                this.renderAllMarkers();
+                if (changed) this.saveToStorage();
+                this.refreshDrawerListIfActive();
+            });
 
-            const origRenderMarkers = planner.renderMarkers.bind(planner);
-            planner.renderMarkers = (...args) => {
-                const res = origRenderMarkers(...args);
+            // El km / desvío de cada POI depende de la ruta: se refresca la pestaña POIs (si está abierta) al cambiarla.
+            const refreshOnRoute = () => {
+                clearTimeout(this._routeRefreshTimer);
+                this._routeRefreshTimer = setTimeout(() => this.refreshDrawerListIfActive(), 150);
+            };
+            planner.on("route:calculated", refreshOnRoute);
+            planner.on("route:cleared", refreshOnRoute);
+
+            // Cada vez que RoutePlanner repinta sus marcadores se reconcilia la vinculación con los POIs
+            planner.on("points:changed", () => {
                 const points = planner.points || [];
                 const linkedIds = new Set(
                     points.map(pt => pt.linkedPoiId).filter(Boolean)
@@ -664,6 +666,7 @@ const PoiManager = {
                             const moved = Math.hypot(pt.coords[0] - poi.coords[0], pt.coords[1] - poi.coords[1]) > 1e-6;
                             if (moved) {
                                 poi.coords = [pt.coords[0], pt.coords[1]];
+                                this.refreshPoiEleFromDem(poi);
                                 changed = true;
                             }
                         }
@@ -675,8 +678,15 @@ const PoiManager = {
                     this.saveToStorage();
                     this.refreshDrawerListIfActive();
                 }
-                return res;
-            };
+            });
+        };
+
+        const ready = () => window.RoutePlanner && typeof window.RoutePlanner.on === "function";
+        if (ready()) { attach(window.RoutePlanner); return; }
+        let tries = 0;
+        const wait = setInterval(() => {
+            if (ready()) { clearInterval(wait); attach(window.RoutePlanner); }
+            else if (++tries > 100) clearInterval(wait);
         }, 150);
     },
 
@@ -1024,6 +1034,7 @@ const PoiManager = {
             marker.on("dragend", () => {
                 const lngLat = marker.getLngLat();
                 poi.coords = [lngLat.lng, lngLat.lat];
+                this.refreshPoiEleFromDem(poi);
                 this.saveToStorage();
                 this.stopMovingPoi();
                 if (poi.asRoutePoint) {
@@ -1101,6 +1112,91 @@ const PoiManager = {
         });
     },
 
+    // ------------------------------------------------------------------
+    // Proyección sobre la ruta y cota DEM
+    // ------------------------------------------------------------------
+    // Los POIs a más de esta distancia del trazado se consideran lejanos: sin km ni marca en el perfil.
+    MAX_ROUTE_PROJECTION_M: 500,
+
+    // Proyecta un POI ([lng, lat] o { coords }) sobre la polilínea 'coords' ([lng, lat, ele?]...).
+    // Proyección equirectangular local (cos lat) en metros. Devuelve { distAlongM, lateralDistM, eleAtRoute }
+    // o null si no hay ruta (menos de 2 puntos) o el POI no tiene coordenadas válidas.
+    // distAlongM usa el mismo haversine acumulado que el perfil de elevación, para que ambos coincidan.
+    projectPoiOntoRoute(poi, coords) {
+        const pc = Array.isArray(poi) ? poi : (poi && poi.coords);
+        if (!Array.isArray(coords) || coords.length < 2 || !Array.isArray(pc)) return null;
+        const pLng = Number(pc[0]), pLat = Number(pc[1]);
+        if (!Number.isFinite(pLng) || !Number.isFinite(pLat)) return null;
+
+        const R = 6371008.8, RAD = Math.PI / 180;
+        const kx = Math.cos(pLat * RAD) * R * RAD, ky = R * RAD;
+        const hav = (lng1, lat1, lng2, lat2) => {
+            const dLat = (lat2 - lat1) * RAD, dLng = (lng2 - lng1) * RAD;
+            const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.sin(dLng / 2) ** 2;
+            return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+        };
+
+        let cum = 0, best = null;
+        for (let i = 0; i < coords.length - 1; i++) {
+            const A = coords[i], B = coords[i + 1];
+            const segLen = hav(A[0], A[1], B[0], B[1]);
+            const ax = (A[0] - pLng) * kx, ay = (A[1] - pLat) * ky;
+            const bx = (B[0] - pLng) * kx, by = (B[1] - pLat) * ky;
+            const dx = bx - ax, dy = by - ay;
+            const len2 = dx * dx + dy * dy;
+            let t = len2 > 0 ? -(ax * dx + ay * dy) / len2 : 0;
+            t = Math.max(0, Math.min(1, t));
+            const lat = Math.hypot(ax + t * dx, ay + t * dy);
+            if (!best || lat < best.lateralDistM) {
+                let ele = null;
+                if (Number.isFinite(A[2]) && Number.isFinite(B[2])) ele = A[2] + (B[2] - A[2]) * t;
+                else if (Number.isFinite(A[2])) ele = A[2];
+                else if (Number.isFinite(B[2])) ele = B[2];
+                best = { distAlongM: cum + segLen * t, lateralDistM: lat, eleAtRoute: ele };
+            }
+            cum += segLen;
+        }
+        return best;
+    },
+
+    // Proyección del POI sobre la ruta activa, solo si está dentro del umbral. null si no hay ruta o está lejos.
+    getPoiRouteInfo(poi) {
+        const coords = window.RoutePlanner?.currentRouteData?.coordinates;
+        const proj = this.projectPoiOntoRoute(poi, coords);
+        return proj && proj.lateralDistM <= this.MAX_ROUTE_PROJECTION_M ? proj : null;
+    },
+
+    // Cota del terreno (m) en [lng, lat] según el DEM de MapLibre, o null si no hay terreno activo / dato.
+    queryDemElevation(coords) {
+        try {
+            const m = window.map;
+            if (!m || typeof m.queryTerrainElevation !== "function" || !Array.isArray(coords)) return null;
+            const ele = m.queryTerrainElevation([Number(coords[0]), Number(coords[1])]);
+            return Number.isFinite(ele) ? Math.round(ele * 10) / 10 : null;
+        } catch (e) {
+            return null;
+        }
+    },
+
+    // ¿La cota viene fijada (OSM o manual)? Entonces no se recalcula con el DEM al mover el POI.
+    hasOsmEle(poi) {
+        return Boolean(poi && Number.isFinite(poi.ele) && (poi.eleSource === "osm" || poi.eleSource === "manual"));
+    },
+
+    // Recalcula poi.ele con el DEM salvo que la cota esté fijada. Sin dato DEM se elimina la cota anterior (ya no vale).
+    refreshPoiEleFromDem(poi) {
+        if (!poi || this.hasOsmEle(poi)) return false;
+        const ele = this.queryDemElevation(poi.coords);
+        if (ele === null) {
+            if (poi.ele === undefined) return false;
+            delete poi.ele; delete poi.eleSource;
+            return true;
+        }
+        const changed = poi.ele !== ele;
+        poi.ele = ele; poi.eleSource = "dem";
+        return changed;
+    },
+
     createPoi(coords, customData = {}) {
         const idx = this.pois.length + 1;
         const defaultCat = this.categories[0];
@@ -1116,6 +1212,12 @@ const PoiManager = {
             coords: [coords[0], coords[1]],
             createdAt: Date.now()
         };
+        if (Number.isFinite(customData.ele)) {
+            poi.ele = customData.ele;
+            poi.eleSource = customData.eleSource || "manual";
+        } else {
+            this.refreshPoiEleFromDem(poi);
+        }
 
         this.pois.push(poi);
         this.saveToStorage();
@@ -1125,6 +1227,209 @@ const PoiManager = {
             this.syncPoiWithRoute(poi, true);
         }
         return poi;
+    },
+
+    // ==========================================
+    // ENRIQUECIMIENTO BAJO DEMANDA CON OPENSTREETMAP (API v0.6)
+    // Solo para POIs con poi.osmId = "node/<id>" | "way/<id>" | "relation/<id>". Añade a poi.description un bloque
+    // "--- Datos OpenStreetMap ---" (conservando la nota manual) que viaja en GPX / KML / KMZ y al compartir.
+    // ==========================================
+    OSM_HEADER: "--- Datos OpenStreetMap ---",
+    _osmBusy: false,
+
+    parseOsmUid(osmId) {
+        const m = /^(node|way|relation)\/(\d+)$/.exec(String(osmId || "").trim());
+        return m ? { type: m[1], id: m[2], uid: `${m[1]}/${m[2]}` } : null;
+    },
+
+    hasOsmData(poi) {
+        return Boolean(poi && typeof poi.description === "string" && poi.description.includes(this.OSM_HEADER));
+    },
+
+    // Parte de la descripción escrita por el usuario (sin el bloque OSM), en una sola línea para listados
+    getUserNote(poi) {
+        const d = String((poi && poi.description) || "");
+        const i = d.indexOf(this.OSM_HEADER);
+        return (i >= 0 ? d.slice(0, i) : d).replace(/\s+/g, " ").trim();
+    },
+
+    escapeHtml(v) {
+        return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    },
+
+    // Open Location Code (Plus Code) de 10 dígitos, calculado en local (sin API externa).
+    generatePlusCode(lat, lon) {
+        const ALPHABET = "23456789CFGHJMPQRVWX";
+        let la = Math.min(90, Math.max(-90, Number(lat)));
+        let lo = Number(lon);
+        if (!isFinite(la) || !isFinite(lo)) return "";
+        lo = ((lo + 180) % 360 + 360) % 360 - 180;
+        // Unidad de 1/8000 de grado con enteros para evitar errores de coma flotante
+        let latVal = Math.floor(Math.round((la + 90) * 1e7) / 1250);
+        let lonVal = Math.floor(Math.round((lo + 180) * 1e7) / 1250);
+        latVal = Math.min(latVal, 180 * 8000 - 1);
+        lonVal = Math.min(lonVal, 360 * 8000 - 1);
+        let code = "";
+        for (let i = 0; i < 5; i++) {
+            const div = Math.pow(20, 4 - i);
+            code += ALPHABET[Math.floor(latVal / div) % 20] + ALPHABET[Math.floor(lonVal / div) % 20];
+            if (i === 3) code += "+";
+        }
+        return code;
+    },
+
+    isMountainOrPanoramicPoi(tags) {
+        const t = tags || {};
+        return ["peak", "volcano", "saddle", "cave_entrance"].includes(t.natural) ||
+            t.mountain_pass === "yes" ||
+            ["viewpoint", "alpine_hut", "wilderness_hut"].includes(t.tourism) ||
+            t.man_made === "survey_point" ||
+            ["alpine_hut", "wilderness_hut"].includes(t.building);
+    },
+
+    // Texto seguro para XML/GPX/KML: sin < ni >, sin caracteres de control y en una sola línea
+    _osmClean(v, max = 300) {
+        return String(v ?? "").replace(/[<>]/g, "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+    },
+
+    // Etiquetas que se convierten en enlace pulsable
+    _osmUrlFromTag(key, value) {
+        const raw = String(value ?? "").split(";")[0].trim();
+        if (!raw) return "";
+        if (key === "website" || key === "contact:website" || key === "url") {
+            const u = raw.replace(/[<>\s]/g, "");
+            return /^https?:\/\//i.test(u) ? u : `https://${u}`;
+        }
+        if (key === "wikipedia") {
+            const m = /^([a-z\-]{2,12}):(.+)$/i.exec(raw);
+            const lang = m ? m[1].toLowerCase() : "es";
+            const title = (m ? m[2] : raw).trim().replace(/ /g, "_");
+            return `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title)}`;
+        }
+        if (key === "wikidata") {
+            return /^Q\d+$/i.test(raw) ? `https://www.wikidata.org/wiki/${raw.toUpperCase()}` : "";
+        }
+        if (key === "wikimedia_commons") {
+            const path = raw.replace(/ /g, "_").split("/").map(encodeURIComponent).join("/").replace(/%3A/gi, ":");
+            return `https://commons.wikimedia.org/wiki/${path}`;
+        }
+        return "";
+    },
+
+    // Bloque de texto plano con TODAS las etiquetas OSM (claves ordenadas), enlaces completos, Plus Code y panorámica.
+    formatOsmEnrichedBlock(poi, tags) {
+        const t = tags || {};
+        const c = (v, max = 500) => this._osmClean(v, max);
+        const LINK_KEYS = ["website", "contact:website", "url", "wikipedia", "wikidata", "wikimedia_commons"];
+        const lines = [this.OSM_HEADER];
+
+        Object.keys(t).filter(k => !LINK_KEYS.includes(k) && c(t[k]) !== "").sort((x, y) => x.localeCompare(y))
+            .forEach(k => lines.push(`${c(k, 60)}: ${c(t[k])}`));
+        LINK_KEYS.forEach(k => {
+            if (t[k] == null) return;
+            const url = this._osmUrlFromTag(k, t[k]);
+            if (url) lines.push(`${k}: ${this._osmClean(url, 600).replace(/\s/g, "")}`);
+        });
+
+        const eleNum = t.ele != null ? parseFloat(String(t.ele).replace(",", ".")) : NaN;
+        const lat = poi && poi.coords ? Number(poi.coords[1]) : NaN;
+        const lon = poi && poi.coords ? Number(poi.coords[0]) : NaN;
+        if (isFinite(lat) && isFinite(lon)) {
+            const plus = this.generatePlusCode(lat, lon);
+            if (plus) lines.push(`Plus Code: ${plus}`);
+            const la = lat.toFixed(6), lo = lon.toFixed(6);
+            if (this.isMountainOrPanoramicPoi(t)) {
+                lines.push(`Panorámica PeakFinder: https://www.peakfinder.org/es?lat=${la}&lng=${lo}` + (isFinite(eleNum) ? `&ele=${Math.round(eleNum)}` : ""));
+            } else {
+                lines.push(`Street View: https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${la},${lo}`);
+            }
+        }
+        return lines.join("\n");
+    },
+
+    // Descripción en texto plano -> HTML para OruxMaps: la conversión vive en RouteExporter.descriptionToHtml (exporter.js)
+    formatDescriptionAsHtmlForOrux(rawText) {
+        const exp = window.RouteExporter;
+        if (exp && typeof exp.descriptionToHtml === "function") return exp.descriptionToHtml(rawText);
+        return String(rawText ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br/>");
+    },
+
+    // Sustituye (o añade) el bloque OSM conservando la nota manual anterior y cualquier texto escrito después del bloque.
+    // El bloque no contiene líneas en blanco: termina en la primera línea vacía.
+    mergeDescriptionWithOsm(existing, block) {
+        const text = String(existing || "");
+        const i = text.indexOf(this.OSM_HEADER);
+        if (i < 0) return [text.trim(), block].filter(Boolean).join("\n\n");
+        const rest = text.slice(i);
+        const j = rest.search(/\n\s*\n/);
+        const before = text.slice(0, i).trim();
+        const after = j >= 0 ? rest.slice(j).trim() : "";
+        return [before, block, after].filter(Boolean).join("\n\n");
+    },
+
+    // Consulta la API de OSM y devuelve { description, tags }. Con apply:true guarda además la descripción en el POI.
+    // baseDescription permite partir del texto que el usuario tiene a medias en el modal de edición.
+    async enrichPoiFromOsm(poi, { apply = false, baseDescription = null } = {}) {
+        const ref = this.parseOsmUid(poi && poi.osmId);
+        if (!ref) throw new Error("este POI no tiene identificador de OpenStreetMap");
+        const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+        let data;
+        try {
+            const res = await fetch(`https://api.openstreetmap.org/api/0.6/${ref.type}/${ref.id}.json`, ctrl ? { signal: ctrl.signal } : undefined);
+            if (res.status === 404 || res.status === 410) throw new Error("el elemento ya no existe en OpenStreetMap");
+            if (res.status === 429) { const e = new Error("OpenStreetMap pide esperar un poco (demasiadas peticiones)"); e.rateLimited = true; throw e; }
+            if (!res.ok) throw new Error(`OpenStreetMap respondió ${res.status}`);
+            data = await res.json();
+        } catch (err) {
+            if (err && err.name === "AbortError") throw new Error("OpenStreetMap tardó demasiado en responder");
+            throw err;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+        const el = data && Array.isArray(data.elements) ? data.elements[0] : null;
+        const tags = (el && el.tags) || {};
+        const block = this.formatOsmEnrichedBlock(poi, tags);
+        const description = this.mergeDescriptionWithOsm(baseDescription != null ? baseDescription : poi.description, block);
+        // La cota de OSM (tag ele) tiene prioridad sobre la del DEM y deja de recalcularse al mover el POI.
+        const osmEle = tags.ele != null ? parseFloat(String(tags.ele).replace(",", ".")) : NaN;
+        if (Number.isFinite(osmEle)) {
+            poi.ele = Math.round(osmEle * 10) / 10;
+            poi.eleSource = "osm";
+            this.saveToStorage();
+        }
+        if (apply) this.updatePoi(poi.id, { description });
+        return { description, tags };
+    },
+
+    // Cola secuencial respetuosa con la API: ~1,05 s entre peticiones y progreso en pantalla.
+    async enrichMultiplePoisFromOsm(ids) {
+        if (this._osmBusy) { window.RoutePlanner?.showToast?.("Ya hay un enriquecimiento OSM en curso"); return; }
+        const list = (ids || []).map(id => this.pois.find(p => p.id === id)).filter(p => p && this.parseOsmUid(p.osmId));
+        if (list.length === 0) { window.RoutePlanner?.showToast?.("No hay POIs de OpenStreetMap que enriquecer"); return; }
+        this._osmBusy = true;
+        this.renderPoisListDrawer();
+        let ok = 0, fail = 0, stopped = false;
+        try {
+            for (let i = 0; i < list.length; i++) {
+                window.RoutePlanner?.showToast?.(`Enriqueciendo desde OSM (${i + 1}/${list.length})...`);
+                try {
+                    await this.enrichPoiFromOsm(list[i], { apply: true });
+                    ok++;
+                } catch (err) {
+                    console.warn("Enriquecimiento OSM:", list[i].name, err);
+                    fail++;
+                    if (err && err.rateLimited) { stopped = true; break; }
+                }
+                if (i < list.length - 1) await new Promise(r => setTimeout(r, 1050));
+            }
+        } finally {
+            this._osmBusy = false;
+            this.renderPoisListDrawer();
+        }
+        window.RoutePlanner?.showToast?.(
+            stopped ? `OSM: pausado por límite de peticiones (${ok} enriquecidos). Reintenta en un minuto`
+                : `OSM: ${ok} enriquecido${ok === 1 ? "" : "s"}` + (fail ? ` · ${fail} con error` : ""));
     },
 
     updatePoi(id, updates) {
@@ -1334,12 +1639,15 @@ const PoiManager = {
                     </div>
 
                     <div style="display: flex; flex-direction: column; gap: 4px;">
-                        <label style="font-size: 0.75rem; color: #aaa;">Notas o descripción (opcional):</label>
-                        <textarea id="poi-edit-desc" rows="2" placeholder="Ej. Fuente con agua todo el año, desvío a la izquierda..." style="background: #09090b; border: 1px solid rgba(255,255,255,0.18); border-radius: 9px; color: #fff; padding: 7px 10px; font-size: 0.8rem; outline: none; resize: none; font-family: sans-serif;">${poi.description || ""}</textarea>
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                            <label style="font-size: 0.75rem; color: #aaa;">Notas o descripción (opcional):</label>
+                            ${this.parseOsmUid(poi.osmId) ? `<button id="btn-poi-enrich-osm" type="button" style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 7px; padding: 4px 9px; font-size: 0.72rem; font-weight: bold; cursor: pointer; white-space: nowrap;">${this.hasOsmData(poi) ? "✓ Datos OSM · Actualizar" : "✨ Enriquecer con OSM"}</button>` : ""}
+                        </div>
+                        <textarea id="poi-edit-desc" rows="${this.hasOsmData(poi) ? 7 : 2}" placeholder="Ej. Fuente con agua todo el año, desvío a la izquierda..." style="background: #09090b; border: 1px solid rgba(255,255,255,0.18); border-radius: 9px; color: #fff; padding: 7px 10px; font-size: 0.8rem; outline: none; resize: vertical; font-family: sans-serif;">${this.escapeHtml(poi.description || "")}</textarea>
                     </div>
 
                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.7rem; color: #999; background: rgba(255,255,255,0.03); padding: 7px 9px; border-radius: 8px;">
-                        <span>📍 ${poi.coords[1].toFixed(5)}, ${poi.coords[0].toFixed(5)}</span>
+                        <span>📍 ${poi.coords[1].toFixed(5)}, ${poi.coords[0].toFixed(5)}${Number.isFinite(poi.ele) ? ` · ${Math.round(poi.ele)} m` : ""}</span>
                         <button id="btn-move-poi-on-map" type="button" style="background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.5); color: #00e5ff; border-radius: 7px; padding: 5px 10px; font-size: 0.74rem; font-weight: bold; cursor: pointer; white-space: nowrap;">
                             ✥ Mover en el mapa
                         </button>
@@ -1426,6 +1734,29 @@ const PoiManager = {
                 bindCatalogEvents();
             }
         });
+
+        const enrichBtn = document.getElementById("btn-poi-enrich-osm");
+        if (enrichBtn) {
+            enrichBtn.addEventListener("click", async () => {
+                const ta = document.getElementById("poi-edit-desc");
+                if (!ta || enrichBtn.disabled) return;
+                enrichBtn.disabled = true;
+                enrichBtn.textContent = "Consultando OSM…";
+                try {
+                    const res = await this.enrichPoiFromOsm(poi, { baseDescription: ta.value });
+                    ta.value = res.description;
+                    ta.rows = 7;
+                    enrichBtn.textContent = "✓ Datos OSM · Actualizar";
+                    window.RoutePlanner?.showToast?.("Datos de OSM añadidos: revísalos y pulsa Guardar");
+                } catch (err) {
+                    console.warn("Enriquecimiento OSM:", err);
+                    enrichBtn.textContent = this.hasOsmData(poi) ? "✓ Datos OSM · Actualizar" : "✨ Enriquecer con OSM";
+                    window.RoutePlanner?.showToast?.(`No se pudo consultar OSM: ${(err && err.message) || err}`);
+                } finally {
+                    enrichBtn.disabled = false;
+                }
+            });
+        }
 
         document.getElementById("btn-close-poi-modal")?.addEventListener("click", closeModal);
         modal.addEventListener("click", (e) => {
@@ -1827,7 +2158,7 @@ const PoiManager = {
         bulkBar.style.cssText = `
             display: flex; align-items: center; justify-content: space-between; gap: 6px;
             background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08);
-            border-radius: 9px; padding: 6px 9px; flex-shrink: 0;
+            border-radius: 9px; padding: 6px 9px; flex-shrink: 0; flex-wrap: wrap;
         `;
 
         if (this.confirmBulkDelete) {
@@ -1855,6 +2186,7 @@ const PoiManager = {
         } else if (this.isSelectMode) {
             const allSelected = this.selectedPoiIds.size === this.pois.length;
             const selCount = this.selectedPoiIds.size;
+            const osmSelCount = this.pois.filter(p => this.selectedPoiIds.has(p.id) && this.parseOsmUid(p.osmId)).length;
 
             bulkBar.innerHTML = `
                 <div style="display: flex; align-items: center; gap: 6px;">
@@ -1864,6 +2196,7 @@ const PoiManager = {
                     <span style="font-size: 0.72rem; color: #aaa;">${selCount} sel.</span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 5px;">
+                    ${osmSelCount > 0 ? `<button type="button" id="poi-bulk-osm-selected" ${this._osmBusy ? "disabled" : ""} style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">✨ OSM (${osmSelCount})</button>` : ""}
                     <button type="button" id="poi-bulk-delete-selected" ${selCount === 0 ? "disabled" : ""} style="background: ${selCount > 0 ? "rgba(255, 59, 48, 0.18)" : "rgba(255,255,255,0.04)"}; border: 1px solid ${selCount > 0 ? "#ff3b30" : "rgba(255,255,255,0.1)"}; color: ${selCount > 0 ? "#ff3b30" : "#666"}; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: ${selCount > 0 ? "pointer" : "default"};">
                         Borrar (${selCount})
                     </button>
@@ -1881,6 +2214,10 @@ const PoiManager = {
                 }
                 this.renderPoisListDrawer();
             });
+            bulkBar.querySelector("#poi-bulk-osm-selected")?.addEventListener("click", () => {
+                const ids = this.pois.filter(p => this.selectedPoiIds.has(p.id) && this.parseOsmUid(p.osmId)).map(p => p.id);
+                this.enrichMultiplePoisFromOsm(ids);
+            });
             bulkBar.querySelector("#poi-bulk-delete-selected")?.addEventListener("click", () => {
                 if (this.selectedPoiIds.size === 0) return;
                 this.confirmBulkDelete = true;
@@ -1893,9 +2230,11 @@ const PoiManager = {
                 this.renderPoisListDrawer();
             });
         } else {
+            const osmPending = this.pois.filter(p => this.parseOsmUid(p.osmId) && !this.hasOsmData(p)).length;
             bulkBar.innerHTML = `
                 <span style="font-size: 0.72rem; color: #999;">Gestión en lote</span>
-                <div style="display: flex; align-items: center; gap: 5px;">
+                <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                    ${osmPending > 0 ? `<button type="button" id="poi-bulk-osm-all" ${this._osmBusy ? "disabled" : ""} style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">✨ Enriquecer OSM (${osmPending})</button>` : ""}
                     <button type="button" id="poi-bulk-enter-select" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); color: #ddd; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">
                         Seleccionar
                     </button>
@@ -1905,6 +2244,9 @@ const PoiManager = {
                 </div>
             `;
 
+            bulkBar.querySelector("#poi-bulk-osm-all")?.addEventListener("click", () => {
+                this.enrichMultiplePoisFromOsm(this.pois.filter(p => this.parseOsmUid(p.osmId) && !this.hasOsmData(p)).map(p => p.id));
+            });
             bulkBar.querySelector("#poi-bulk-enter-select")?.addEventListener("click", () => {
                 this.isSelectMode = true;
                 this.selectedPoiIds.clear();
@@ -1922,6 +2264,15 @@ const PoiManager = {
         this.pois.forEach(poi => {
             const visual = this.getPoiVisualMeta(poi);
             const inRoute = Boolean(poi.asRoutePoint);
+            // Km sobre el trazado y desvío lateral (solo con ruta calculada y POI a <= 500 m)
+            const proj = this.getPoiRouteInfo(poi);
+            let routeInfoHtml = "";
+            if (proj) {
+                const km = (proj.distAlongM / 1000).toFixed(1).replace(".", ",");
+                const onRoute = inRoute || proj.lateralDistM <= 15;
+                const txt = onRoute ? `Km ${km} · en ruta` : `Km ${km} · a ${Math.round(proj.lateralDistM)} m del trazado`;
+                routeInfoHtml = `<div style="font-size: 0.7rem; font-weight: bold; color: ${onRoute ? "#00e5ff" : "#ffab40"}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${txt}</div>`;
+            }
             const row = document.createElement("div");
             row.style.cssText = `
                 display: flex; align-items: center; justify-content: space-between;
@@ -1937,8 +2288,12 @@ const PoiManager = {
                     <div style="display: flex; align-items: center; gap: 5px;">
                         <span style="font-size: 0.84rem; font-weight: bold; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${poi.name}</span>
                         ${inRoute ? `<span style="font-size: 0.62rem; font-weight: bold; background: #00e5ff; color: #121214; padding: 1px 5px; border-radius: 999px; flex-shrink: 0;">RUTA</span>` : ""}
+                        ${this.parseOsmUid(poi.osmId) ? (this.hasOsmData(poi)
+                            ? `<span title="Datos de OpenStreetMap añadidos" style="font-size: 0.62rem; font-weight: bold; background: rgba(0, 230, 118, 0.16); color: #00e676; border: 1px solid #00e676; padding: 0 5px; border-radius: 999px; flex-shrink: 0;">OSM ✓</span>`
+                            : `<span title="Pendiente de enriquecer con OpenStreetMap" style="font-size: 0.62rem; font-weight: bold; background: rgba(255, 171, 64, 0.16); color: #ffab40; border: 1px solid #ffab40; padding: 0 5px; border-radius: 999px; flex-shrink: 0;">OSM</span>`) : ""}
                     </div>
-                    <div style="font-size: 0.72rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${visual.label}${poi.description ? " · " + poi.description : ""}</div>
+                    <div style="font-size: 0.72rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${visual.label}${this.getUserNote(poi) ? " · " + this.getUserNote(poi) : ""}</div>
+                    ${routeInfoHtml}
                 </div>
                 <div class="poi-row-actions" style="display: flex; align-items: center; gap: 3px; flex-shrink: 0;">
                     <button type="button" class="poi-btn-route" title="${inRoute ? "Quitar punto del trazado" : "Integrar como punto de paso en la ruta"}" style="background: ${inRoute ? "rgba(0, 229, 255, 0.18)" : "transparent"}; border: 1px solid ${inRoute ? "rgba(0, 229, 255, 0.5)" : "transparent"}; border-radius: 6px; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
@@ -2003,99 +2358,39 @@ const PoiManager = {
     // ==========================================
     // 6. INTEGRACIÓN CON EXPORTADOR GPX / KML
     // ==========================================
-    hookExporter() {
-        let attempts = 0;
-        const waitForExporter = setInterval(() => {
-            attempts++;
-            const exp = window.RouteExporter || (typeof RouteExporter !== "undefined" ? RouteExporter : null);
+    // POIs en el formato neutro que consume RouteExporter: { name, description, lat, lon, type, icon, ele? }.
+    // El exportador decide si se incluyen (interruptor "POIs" del modal) y cómo se escriben en GPX / KML / KMZ.
+    getExportablePois() {
+        return this.pois
+            .filter(poi => Array.isArray(poi.coords) && poi.coords.length >= 2)
+            .map(poi => {
+                const visual = this.getPoiVisualMeta(poi);
+                return {
+                    name: poi.name,
+                    description: poi.description || "",
+                    lat: poi.coords[1],
+                    lon: poi.coords[0],
+                    type: visual.label,
+                    icon: visual.icon,
+                    ele: Number.isFinite(poi.ele) ? poi.ele : undefined
+                };
+            });
+    },
 
-            if (!exp || typeof exp.buildGpx !== "function" || typeof exp.buildKmlHierarchical !== "function") {
-                if (attempts > 40) clearInterval(waitForExporter);
-                return;
-            }
-
-            if (exp._poisHooked) {
-                clearInterval(waitForExporter);
-                return;
-            }
-
-            exp._poisHooked = true;
-            clearInterval(waitForExporter);
-
-            // CDATA seguro (escapa ']]>'): usa el del exportador si existe
-            const cd = (v) => typeof exp.cdata === "function"
-                ? exp.cdata(v)
-                : `<![CDATA[${String(v ?? "").replace(/]]>/g, "]]]]><![CDATA[>")}]]>`;
-
-            const origBuildGpx = exp.buildGpx.bind(exp);
-            exp.buildGpx = (filename, planner) => {
-                let gpx = origBuildGpx(filename, planner);
-                // Si en el modal de exportación se desactivaron los POIs, no se añaden
-                if (this.pois.length === 0 || (typeof exp.includePois === "function" && !exp.includePois())) return gpx;
-
-                const poiWaypoints = this.pois.map(poi => {
-                    const visual = this.getPoiVisualMeta(poi);
-                    const descTag = poi.description ? `\n    <desc>${cd(poi.description)}</desc>` : "";
-                    return `  <wpt lat="${poi.coords[1]}" lon="${poi.coords[0]}">\n    <name>${cd(poi.name)}</name>${descTag}\n    <type>${cd(visual.label)}</type>\n  </wpt>`;
-                }).join("\n");
-
-                // GPX 1.1 exige el orden metadata > wpt* > rte* > trk*: los POIs se insertan ANTES de la primera <rte> o <trk>
-                // (si no hay ninguna, justo antes de </gpx>)
-                const rteIdx = gpx.indexOf("  <rte>");
-                const trkIdx = gpx.indexOf("  <trk>");
-                const firstBodyTag = [rteIdx, trkIdx].filter(i => i !== -1).sort((a, b) => a - b)[0];
-                const insertAt = firstBodyTag !== undefined ? firstBodyTag : gpx.lastIndexOf("</gpx>");
-                return gpx.slice(0, insertAt) + poiWaypoints + "\n" + gpx.slice(insertAt);
-            };
-
-                       const origBuildKml = exp.buildKmlHierarchical.bind(exp);
-            exp.buildKmlHierarchical = (filename, planner, isKmz = false) => {
-                let kml = origBuildKml(filename, planner, isKmz);
-                if (this.pois.length === 0 || (typeof exp.includePois === "function" && !exp.includePois())) return kml;
-
-                const uniqueIcons = [...new Set(this.pois.map(p => this.getPoiVisualMeta(p).icon))];
-                const styleIdMap = {};
-
-                const poiStyles = uniqueIcons.map((iconPath, idx) => {
-                    const styleId = `poi_icon_style_${idx}`;
-                    styleIdMap[iconPath] = styleId;
-                    const iconUrl = isKmz
-                        ? `files/${iconPath}`
-                        : this.resolvePublicIconUrl(iconPath);
-                    return [
-                        `  <Style id="${styleId}">`,
-                        `    <IconStyle>`,
-                        `      <scale>1.1</scale>`,
-                        `      <Icon>`,
-                        `        <href>${iconUrl}</href>`,
-                        `      </Icon>`,
-                        `      <hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/>`,
-                        `    </IconStyle>`,
-                        `  </Style>`
-                    ].join("\n");
-                }).join("\n");
-
-                // Nombre de carpeta elegido en el modal de exportación (si el exportador lo ofrece)
-                const folderName = typeof exp.name === "function" ? exp.name("folderPois") : "Puntos de Interés (POIs)";
-                let poiFolder = `  <Folder>\n    <name>${cd(folderName)}</name>\n`;
-                this.pois.forEach(poi => {
-                    const visual = this.getPoiVisualMeta(poi);
-                    const styleId = styleIdMap[visual.icon];
-                    poiFolder += `    <Placemark>\n`;
-                    poiFolder += `      <name>${cd(poi.name)}</name>\n`;
-                    poiFolder += `      <styleUrl>#${styleId}</styleUrl>\n`;
-                    if (poi.description) {
-                        poiFolder += `      <description>${cd(poi.description)}</description>\n`;
-                    }
-                    poiFolder += `      <Point>\n        <coordinates>${poi.coords[0]},${poi.coords[1]},0</coordinates>\n      </Point>\n`;
-                    poiFolder += `    </Placemark>\n`;
-                });
-                poiFolder += `  </Folder>\n`;
-
-                // Función de reemplazo: un nombre con '$&' o "$'" no debe interpretarse como patrón de replace()
-                return kml.replace("</Document>", () => `${poiStyles}\n${poiFolder}</Document>`);
-            };
-        }, 200);
+    // Registra los POIs como proveedor de waypoints del exportador (sin sobrescribir sus métodos).
+    registerExportProvider() {
+        const register = () => {
+            const exp = window.RouteExporter;
+            if (!exp || typeof exp.registerWaypointProvider !== "function") return false;
+            exp.registerWaypointProvider(() => this.getExportablePois(), {
+                id: "poi-manager",
+                iconUrl: (path) => this.resolvePublicIconUrl(path)
+            });
+            return true;
+        };
+        if (register()) return;
+        // exporter.js puede cargarse después: se reintenta al terminar de cargar la página
+        window.addEventListener("load", () => { if (!register()) setTimeout(register, 500); }, { once: true });
     }
 };
 

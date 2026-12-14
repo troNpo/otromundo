@@ -40,10 +40,16 @@
 //   queryBRouterShortProbe, la rama de alternativas y la rama 'por tramos'
 //   de calcularRutaBRouter.
 //
-// La lista de perfiles de enrutamiento se repite en 4 sitios: formatBRouterTime
-// (velocidades), updateDefaultProfileStatus (nombres), renderSegmentsListDrawer
-// (selector por tramo) y el HTML (radios de la ventana de perfiles). Al añadir
-// un perfil nuevo hay que actualizar los cuatro.
+// Los perfiles de enrutamiento viven en UN solo sitio: window.OTROMUNDO_PROFILES (justo antes de RoutePlanner).
+// formatBRouterTime, updateDefaultProfileStatus, getProfileGroups y la ruta circular leen de ahí. Al añadir un perfil
+// nuevo basta una línea en el registro y su radio en el HTML de la ventana de perfiles.
+//
+// Bus de eventos: RoutePlanner.on(evento, fn) / off / emit. Eventos: 'points:changed' (se repintaron los marcadores),
+// 'route:calculated' (ruta activa lista o cambiada de alternativa), 'route:cleared' (sin ruta: 'Limpiar todo' o menos
+// de 2 puntos), 'map:style-loaded' (cambio de estilo base ya repintado). Sustituye a los parches de métodos.
+//
+// Cliente BRouter: brouterUrl() construye siempre la URL (con turnInstructionMode=6) y fetchBRouterJson() la pide con
+// cola de concurrencia y reintento ante 403/429/5xx.
 // ------------------------------------------------------------------
 
 // BLOQUE 1: Creación del mapa
@@ -71,6 +77,60 @@ const geolocateControl = new maplibregl.GeolocateControl({
 map.addControl(geolocateControl);
 
 // ==== OBJETO PRINCIPAL DEL PLANIFICADOR ====
+// ------------------------------------------------------------------
+// REGISTRO ÚNICO DE PERFILES (fuente de verdad): window.OTROMUNDO_PROFILES
+// Cada perfil define: value (id de BRouter), label (selector), status (franja superior), speedKmh (estimación
+// de tiempo cuando BRouter no lo da) y, opcionalmente, tortuosity (cuánto más largo que la línea recta es un camino
+// real; lo usa la ruta circular, que aplica 1,40 si falta). Lo consumen RoutePlanner, CircularRouteManager y los
+// demás módulos. Para añadir un perfil: una línea aquí + el radio en el HTML de la ventana de perfiles.
+// ------------------------------------------------------------------
+window.OTROMUNDO_PROFILES = (function () {
+    const groups = [
+        { label: "Senderismo", options: [
+            { value: "hiking-mountain", label: "Montaña estándar", status: "Senderismo", speedKmh: 4.0, tortuosity: 1.50 },
+            { value: "hiking-beta", label: "Senderos técnicos (Beta)", status: "Senderismo (Beta)", speedKmh: 3.8 }
+        ] },
+        { label: "Trekking", options: [
+            { value: "trekking", label: "Estándar", status: "Trekking", speedKmh: 4.5, tortuosity: 1.42 },
+            { value: "safety", label: "Seguro / Carril bici", status: "Trekking (Seguro)", speedKmh: 14.0 },
+            { value: "trekking-nosteps", label: "Sin escaleras", status: "Trekking (Sin escaleras)", speedKmh: 14.0 },
+            { value: "trekking-steep", label: "Pendientes fuertes", status: "Trekking (Pendientes)", speedKmh: 13.0 },
+            { value: "trekking-ignore-cr", label: "Ignorar rutas ciclistas", status: "Trekking (Sin rutas CR)", speedKmh: 14.5 }
+        ] },
+        { label: "Bici de montaña y gravel", options: [
+            { value: "mtb", label: "MTB", status: "MTB", speedKmh: 12.0, tortuosity: 1.40 },
+            { value: "gravel", label: "Gravel", status: "Gravel", speedKmh: 15.0, tortuosity: 1.32 }
+        ] },
+        { label: "Ciclismo de carretera", options: [
+            { value: "fastbike", label: "Carretera rápida estándar", status: "Carretera", speedKmh: 22.0, tortuosity: 1.25 },
+            { value: "fastbike-lowtraffic", label: "Carretera poco tráfico", status: "Carretera (Poco tráfico)", speedKmh: 22.0 },
+            { value: "fastbike-verylowtraffic", label: "Carretera tráfico muy bajo", status: "Carretera (Muy bajo tráfico)", speedKmh: 21.0 },
+            { value: "shortest", label: "Carretera más corta", status: "Carretera (Más corta)", speedKmh: 16.0 },
+            { value: "vm-forum-velomobile-schnell", label: "Velomóvil rápido", status: "Velomóvil rápido", speedKmh: 32.0 },
+            { value: "vm-forum-liegerad-schnell", label: "Bicicleta reclinada rápida", status: "Reclinada rápida", speedKmh: 26.0 }
+        ] },
+        { label: "Coche y ciclomotor", options: [
+            { value: "car-fast", label: "Coche rápido", status: "Coche (Rápido)", speedKmh: 70.0 },
+            { value: "car-eco", label: "Coche económico", status: "Coche (Económico)", speedKmh: 55.0 },
+            { value: "car-vario", label: "Coche equilibrado", status: "Coche (Equilibrado)", speedKmh: 60.0 },
+            { value: "moped", label: "Ciclomotor", status: "Ciclomotor", speedKmh: 40.0 }
+        ] },
+        { label: "Manual", options: [
+            { value: "manual-straight", label: "Punto a punto (Recto)", status: "Punto a punto (Recto)", speedKmh: 5.0, tortuosity: 1.00 }
+        ] }
+    ];
+    const byValue = {};
+    groups.forEach(g => g.options.forEach(o => { byValue[o.value] = o; }));
+    return {
+        groups,
+        byValue,
+        get: (v) => byValue[v] || null,
+        speedKmh: (v, fallback = 4.5) => (byValue[v] && byValue[v].speedKmh) || fallback,
+        statusName: (v) => (byValue[v] && byValue[v].status) || null,
+        tortuosity: (v, fallback = 1.40) => (byValue[v] && byValue[v].tortuosity) || fallback
+    };
+})();
+
 // Agrupa el estado y todas las funciones. Se expone como window.RoutePlanner (final del archivo).
 const RoutePlanner = {
     // ESTADO (qué guarda cada campo):
@@ -179,6 +239,7 @@ const RoutePlanner = {
                     if (this.points && this.points.length > 0) {
                         this.renderMarkers();
                     }
+                    this.emit('map:style-loaded');
                 }, 200);
             });
 
@@ -262,11 +323,11 @@ const RoutePlanner = {
 
     // Pide a BRouter una ruta cortísima (unos 15-20 m) desde el punto para obtener un trozo de camino real cercano.
     // Sirve de referencia para el ajuste. Devuelve la lista de coordenadas o null.
-    // OJO: aquí hay una URL de BRouter (ver guía de mantenimiento al inicio del archivo).
+    // (URL de BRouter: ver brouterUrl()).
     async queryBRouterShortProbe(lng, lat, profile) {
         const offsetLng = lng + 0.00015;
         const offsetLat = lat + 0.0001;
-        const url = `https://brouter.de/brouter?lonlats=${lng},${lat}|${offsetLng},${offsetLat}&profile=${profile}&alternativeidx=0&turnInstructionMode=6&format=geojson`;
+        const url = this.brouterUrl(`${lng},${lat}|${offsetLng},${offsetLat}`, profile);
         const res = await fetch(url);
         if (!res.ok) return null;
         const data = await res.json();
@@ -1064,6 +1125,7 @@ const RoutePlanner = {
     // Inserta un punto en medio de la ruta: busca el tramo cuyo punto medio esté más cerca del clic,
     // hereda el perfil de ese tramo, lo ajusta a carretera y recalcula. Con menos de 2 puntos solo añade un punto.
     async insertIntermediatePoint(lngLat) {
+        if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
         if (this.points.length < 2) {
             this.addPoint([lngLat.lng, lngLat.lat], "Punto");
             return;
@@ -1160,62 +1222,37 @@ const RoutePlanner = {
         }
     },
 
-    // Lista de perfiles agrupados (selector de cada tramo y de la barra de unión). Al añadir un perfil nuevo hay que
-    // añadirlo aquí (y en formatBRouterTime, updateDefaultProfileStatus y el HTML).
+    // Lista de perfiles agrupados (selector de cada tramo y de la barra de unión), derivada de OTROMUNDO_PROFILES.
     getProfileGroups() {
-        return [
-            {
-                label: "Senderismo",
-                options: [
-                    { value: "hiking-mountain", label: "Montaña estándar" },
-                    { value: "hiking-beta", label: "Senderos técnicos (Beta)" }
-                ]
-            },
-            {
-                label: "Trekking",
-                options: [
-                    { value: "trekking", label: "Estándar" },
-                    { value: "safety", label: "Seguro / Carril bici" },
-                    { value: "trekking-nosteps", label: "Sin escaleras" },
-                    { value: "trekking-steep", label: "Pendientes fuertes" },
-                    { value: "trekking-ignore-cr", label: "Ignorar rutas ciclistas" }
-                ]
-            },
-            {
-                label: "Bici de montaña y gravel",
-                options: [
-                    { value: "mtb", label: "MTB" },
-                    { value: "gravel", label: "Gravel" }
-                ]
-            },
-           {
-    label: "Ciclismo de carretera",
-    options: [
-        { value: "fastbike", label: "Carretera rápida estándar" },
-        { value: "fastbike-lowtraffic", label: "Carretera poco tráfico" },
-        { value: "fastbike-verylowtraffic", label: "Carretera tráfico muy bajo" },
-        { value: "shortest", label: "Carretera más corta" },
-        { value: "vm-forum-velomobile-schnell", label: "Velomóvil rápido" },
-        { value: "vm-forum-liegerad-schnell", label: "Bicicleta reclinada rápida" }
-    ]
-},
+        return window.OTROMUNDO_PROFILES.groups.map(g => ({
+            label: g.label,
+            options: g.options.map(o => ({ value: o.value, label: o.label }))
+        }));
+    },
 
-            {
-                label: "Coche y ciclomotor",
-                options: [
-                    { value: "car-fast", label: "Coche rápido" },
-                    { value: "car-eco", label: "Coche económico" },
-                    { value: "car-vario", label: "Coche equilibrado" },
-                    { value: "moped", label: "Ciclomotor" }
-                ]
-            },
-            {
-                label: "Manual",
-                options: [
-                    { value: "manual-straight", label: "Punto a punto (Recto)" }
-                ]
-            }
-        ];
+    // ------------------------------------------------------------------
+    // Bus de eventos ligero (ver cabecera del archivo)
+    // ------------------------------------------------------------------
+    _listeners: {},
+    on(event, fn) {
+        if (typeof fn !== "function") return () => {};
+        (this._listeners[event] = this._listeners[event] || []).push(fn);
+        return () => this.off(event, fn);
+    },
+    off(event, fn) {
+        const list = this._listeners[event];
+        if (list) this._listeners[event] = list.filter(f => f !== fn);
+    },
+    emit(event, payload) {
+        (this._listeners[event] || []).slice().forEach(fn => {
+            try { fn(payload); } catch (err) { console.error(`RoutePlanner: error en un oyente de '${event}':`, err); }
+        });
+    },
+
+    // URL única de BRouter. 'lonlats' = "lng,lat|lng,lat|..." . Siempre pide indicaciones de giro (modo 6) salvo { turns:false }.
+    brouterUrl(lonlats, profile, altIdx = 0, { turns = true } = {}) {
+        return `https://brouter.de/brouter?lonlats=${lonlats}&profile=${profile}&alternativeidx=${altIdx}` +
+            (turns ? "&turnInstructionMode=6" : "") + "&format=geojson";
     },
 
     // Nombre legible de un perfil (para el selector de la unión). Si no está en la lista se devuelve tal cual.
@@ -1654,6 +1691,7 @@ const RoutePlanner = {
     // añadir varios puntos seguidos (p. ej. la ruta circular) y llamar a calcularRutaBRouter() una sola vez
     // al final. Si se omite, el comportamiento es el de siempre.
     async addPoint(lngLat, defaultName = "Punto", options = {}) {
+        if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
         const rawCoords = Array.isArray(lngLat) ? [lngLat[0], lngLat[1]] : [lngLat.lng, lngLat.lat];
         const snapRes = this.isManualStraightProfile(this.profile)
             ? { coords: rawCoords, snapped: false, skippedManual: true, outOfRange: false }
@@ -1716,6 +1754,7 @@ const RoutePlanner = {
                 }
 
                 this.showToast("Punto eliminado.");
+                this.emit('route:cleared', { reason: 'removePoint', points: this.points.length });
             }
             this.updateDynamicCursorLine();
         }
@@ -1753,34 +1792,11 @@ const RoutePlanner = {
     // SECCIÓN F: Cálculo de la ruta con BRouter
     // ------------------------------------------------------------------
     // Devuelve el tiempo como texto ('1h 20m'). Usa el tiempo que da BRouter; si no lo hay, lo estima
-    // dividiendo la distancia por una velocidad media del perfil (tabla 'speeds', en km/h).
-    // Al añadir un perfil nuevo hay que añadir también su velocidad aquí.
+    // dividiendo la distancia por la velocidad media del perfil (OTROMUNDO_PROFILES, en km/h).
     formatBRouterTime(totalSeconds, totalDistMeters, profile) {
         let seconds = totalSeconds;
         if (!seconds || isNaN(seconds) || seconds <= 0) {
-            const speeds = {
-                "hiking-mountain": 4.0,
-                "hiking-beta": 3.8,
-                "trekking": 4.5,
-                "safety": 14.0,
-                "trekking-nosteps": 14.0,
-                "trekking-steep": 13.0,
-                "trekking-ignore-cr": 14.5,
-                "mtb": 12.0,
-                "gravel": 15.0,
-                "fastbike": 22.0,
-                "fastbike-lowtraffic": 22.0,
-                "fastbike-verylowtraffic": 21.0,
-                "shortest": 16.0,
-                "vm-forum-velomobile-schnell": 32.0,
-                "vm-forum-liegerad-schnell": 26.0,
-                "car-fast": 70.0,
-                "car-eco": 55.0,
-                "car-vario": 60.0,
-                "moped": 40.0,
-                "manual-straight": 5.0
-            };
-            const speedKmH = speeds[profile] || 4.5;
+            const speedKmH = window.OTROMUNDO_PROFILES.speedKmh(profile, 4.5);
             const speedMps = (speedKmH * 1000) / 3600;
             seconds = totalDistMeters / speedMps;
         }
@@ -1864,7 +1880,7 @@ const RoutePlanner = {
                 const altPromises = [];
 
                 for (let altIdx = 0; altIdx <= this.maxAlternatives; altIdx++) {
-                    const url = `https://brouter.de/brouter?lonlats=${lonlatsStr}&profile=${firstProfile}&alternativeidx=${altIdx}&turnInstructionMode=6&format=geojson`;
+                    const url = this.brouterUrl(lonlatsStr, firstProfile, altIdx);
                     altPromises.push(
                         this.fetchBRouterJson(url)
                             .then(data => ({ altIdx, data }))
@@ -1989,8 +2005,8 @@ const RoutePlanner = {
                     );
                 } else {
                     // Tramo con BRouter: si la petición falla se usa una línea recta [p1, p2] como respaldo.
-                    // OJO: aquí hay una URL de BRouter (ver guía de mantenimiento al inicio del archivo).
-                    const url = `https://brouter.de/brouter?lonlats=${p1[0]},${p1[1]}|${p2[0]},${p2[1]}&profile=${segProfile}&alternativeidx=0&turnInstructionMode=6&format=geojson`;
+                    // (URL de BRouter: ver brouterUrl()).
+                    const url = this.brouterUrl(`${p1[0]},${p1[1]}|${p2[0]},${p2[1]}`, segProfile);
 
                     // Caché de tramos ya calculados (mismos dos puntos y mismo perfil => mismo resultado).
                     // Al borrar/mover un punto solo hay que pedir los tramos nuevos; el resto sale de aquí al instante.
@@ -2204,6 +2220,7 @@ const RoutePlanner = {
         if (counter) {
             counter.innerText = `${index + 1}/${this.routesList.length}`;
         }
+        this.emit('route:calculated', { index, route: activeRoute });
     },
 
     // Muestra el botón de alternar rutas solo si hay más de una.
@@ -2710,6 +2727,7 @@ const RoutePlanner = {
         }
 
         this.showToast("Planificación limpia.");
+        this.emit('route:cleared', { reason: 'clearAll', points: 0 });
     },
 
     // Abre o cierra el panel de la gráfica de elevación y recoloca los botones de zoom y candado para que no la tapen.
@@ -2768,35 +2786,11 @@ const RoutePlanner = {
     },
 
     // Muestra en la franja de estado el nombre legible del perfil activo.
-    // Al añadir un perfil nuevo hay que añadir su nombre en la tabla 'profileNames'.
     updateDefaultProfileStatus() {
         const statusTextEl = document.getElementById("banner-status-text");
         if (!statusTextEl) return;
 
-        const profileNames = {
-            "hiking-mountain": "Senderismo",
-            "hiking-beta": "Senderismo (Beta)",
-            "trekking": "Trekking",
-            "safety": "Trekking (Seguro)",
-            "trekking-nosteps": "Trekking (Sin escaleras)",
-            "trekking-steep": "Trekking (Pendientes)",
-            "trekking-ignore-cr": "Trekking (Sin rutas CR)",
-            "mtb": "MTB",
-            "gravel": "Gravel",
-            "fastbike": "Carretera",
-            "fastbike-lowtraffic": "Carretera (Poco tráfico)",
-            "fastbike-verylowtraffic": "Carretera (Muy bajo tráfico)",
-            "shortest": "Carretera (Más corta)",
-            "vm-forum-velomobile-schnell": "Velomóvil rápido",
-            "vm-forum-liegerad-schnell": "Reclinada rápida",
-            "car-fast": "Coche (Rápido)",
-            "car-eco": "Coche (Económico)",
-            "car-vario": "Coche (Equilibrado)",
-            "moped": "Ciclomotor",
-            "manual-straight": "Punto a punto (Recto)"
-        };
-
-        statusTextEl.innerText = profileNames[this.profile] || "Planificador";
+        statusTextEl.innerText = window.OTROMUNDO_PROFILES.statusName(this.profile) || "Planificador";
         statusTextEl.style.color = "var(--primary-cyan)";
     },
 
@@ -2906,6 +2900,11 @@ const RoutePlanner = {
             // Al soltar el marcador: ajuste a carretera, actualización del punto y recálculo de la ruta.
             // isDraggingMarker se mantiene 300 ms para que el clic de soltar no añada un punto nuevo.
             marker.on('dragend', async () => {
+                // En modo análisis la edición está congelada: el marcador vuelve a su sitio sin tocar la ruta
+                if (this.statsManager && this.statsManager.isOpen) {
+                    if (this.points[index]) marker.setLngLat(this.points[index].coords);
+                    return;
+                }
                 el.style.borderWidth = "2px";
                 const lngLat = marker.getLngLat();
                 let finalCoords = [lngLat.lng, lngLat.lat];
@@ -2948,6 +2947,7 @@ const RoutePlanner = {
 
             this.markers.push(marker);
         });
+        this.emit('points:changed', { count: this.points.length });
     },
 
     // Pestaña 'Puntos' del panel lateral: lista editable. Cada fila tiene número, nombre (editable),

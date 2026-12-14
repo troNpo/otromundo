@@ -1,7 +1,42 @@
 window.PLANNER_CHANGELOG_DATA = {
-    "version": "V1.7",
-    "title": "Novedades en OtroMundo",
-    "sections": [
+        "version": "V1.7.1",
+        "title": "Novedades en OtroMundo",
+        "sections": [
+                {
+                    "isHeader": true,
+                    "title": "V1.7.1 (14/12/26) - Novedades",
+                    "icon": "ui-icons/fi-rr-star.svg"
+                },
+                {
+                    "title": "Enriquecimiento de POIs bajo demanda con OpenStreetMap",
+                    "desc": "Los Puntos de Interés procedentes de Nominatim (nodos, vías o relaciones) incluyen ahora el botón «Enriquecer con OSM» en su ficha y opciones de enriquecimiento individual o en lote desde la pestaña POIs (con indicador visual OSM / OSM ✓). Extrae todas las etiquetas del elemento ordenadas alfabéticamente sin alterar tus notas manuales, convierte en enlaces directos las referencias web, Wikipedia, Wikidata y Wikimedia Commons, y añade el Plus Code local junto con acceso directo a panorámicas en PeakFinder o Google Street View.",
+                    "icon": "ui-icons/fi-rr-search.svg"
+                },
+                {
+                    "isHeader": true,
+                    "title": "V1.7.1 - Mejoras y Correcciones",
+                    "icon": "ui-icons/fi-rr-tools.svg"
+                },
+                {
+                    "title": "Descripciones HTML pulsables y categorías para OruxMaps",
+                    "desc": "Al exportar en GPX, KML o KMZ, las descripciones de los POIs se formatean automáticamente en HTML limpio dentro de CDATA con saltos de línea reales y enlaces web, Wikipedia, Wikidata y Street View pulsables desde OruxMaps, manteniendo texto plano en el editor. Además, se sanean los caracteres adyacentes a las URLs y se incluye la categoría del POI en KML/KMZ mediante ExtendedData como complemento al campo type de GPX.",
+                    "icon": "ui-icons/fi-rr-file-download.svg"
+                },
+                {
+                    "title": "Sincronización limpia al desvincular o vaciar POIs de ruta",
+                    "desc": "Al quitar o borrar en bloque POIs integrados en la ruta dejando menos de dos puntos activos, se limpia por completo el trazado dibujado y las estadísticas del planificador. También se reconcilian automáticamente las insignias y el estado de ruta al vaciar todos los puntos de paso.",
+                    "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+                },
+                                {
+                    "title": "Proyección en ruta y cota DEM automática en POIs",
+                    "desc": "Cada Punto de Interés cercano al trazado calcula y muestra en su tarjeta el kilómetro exacto de ruta y su desvío lateral (Km X · en ruta o a Y m del trazado). Además, al crear o mover un POI sin altitud procedente de OpenStreetMap, se consulta automáticamente el relieve del terreno (DEM) para asignar su cota y exportarla en GPX, KML y KMZ.",
+                    "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+                },
+                {
+                    "title": "Aislamiento y bloqueo de edición en el modo Análisis de Ruta",
+                    "desc": "Optimización interna del modo pantalla dividida mediante aislamiento visual por CSS y cancelación automática de herramientas activas (gráfica clásica, selección circular y colocación de POIs) al abrir el análisis, garantizando el bloqueo total de adición o arrastre de puntos hasta volver al modo edición.",
+                    "icon": "ui-icons/fi-rr-lock.svg"
+                },
         {        
             "isHeader": true,
             "title": "V1.7 (13/12/26) - Novedades",

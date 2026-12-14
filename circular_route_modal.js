@@ -23,10 +23,9 @@
 //     'side-panel-planner-options'. El modal se crea por código (initUI) y se añade al <body>.
 //   - Icono: ./ui-icons/fi-rr-rotate-right.svg.
 //
-// Perfiles: el selector del modal (initUI) y la tabla de sinuosidad (generateCircularRoute) solo
-// contemplan 5 perfiles (hiking-mountain, trekking, mtb, gravel, fastbike). Para añadir uno hay que
-// ponerlo en las dos listas; si no aparece en la tabla se usa un factor de 1,40. Si el planificador
-// tiene activo un perfil que no está en el selector, el modal lo añade como opción temporal.
+// Perfiles: el selector del modal se genera desde RoutePlanner.getProfileGroups() y la sinuosidad se lee de
+// window.OTROMUNDO_PROFILES (app-planner.js); si un perfil no define 'tortuosity' se usa 1,40. Si el planificador
+// tiene activo un perfil que no está en el selector (p. ej. 'manual-straight'), el modal lo añade como opción temporal.
 // ------------------------------------------------------------------
 
 // Gestor de rutas circulares. Se expone como window.CircularRouteManager (final del archivo).
@@ -108,13 +107,7 @@ class CircularRouteManager {
                 <!-- Selector de Perfil Sincronizado -->
                 <div style="width: 100%; display: flex; flex-direction: column; gap: 4px;">
                     <label style="font-size: 0.78rem; color: #ddd; font-weight: 500;">Perfil de enrutamiento:</label>
-                    <select id="loop-profile-select" style="width: 100%; background: rgba(18, 18, 20, 0.85); color: #fff; border: 1px solid rgba(0,229,255,0.4); padding: 7px; border-radius: 8px; font-size: 0.8rem; outline: none;">
-                        <option value="hiking-mountain">Senderismo</option>
-                        <option value="trekking">Trekking</option>
-                        <option value="mtb">MTB</option>
-                        <option value="gravel">Gravel</option>
-                        <option value="fastbike">Carretera</option>
-                    </select>
+                    <select id="loop-profile-select" style="width: 100%; background: rgba(18, 18, 20, 0.85); color: #fff; border: 1px solid rgba(0,229,255,0.4); padding: 7px; border-radius: 8px; font-size: 0.8rem; outline: none;"></select>
                 </div>
 
                 <!-- Botón Generar -->
@@ -139,10 +132,11 @@ class CircularRouteManager {
         const distSlider = document.getElementById('loop-distance-slider');
         const distValueLabel = document.getElementById('dist-value');
         const profileSelect = document.getElementById('loop-profile-select');
+        this.fillProfileOptions(profileSelect);
 
         // Radar: al pulsar o arrastrar sobre la rueda se calcula el ángulo respecto al centro y se gira la aguja.
-        // Los eventos 'pointermove' y 'pointerup' se registran en window (no se retiran nunca) para poder
-        // seguir el arrastre aunque el dedo salga de la rueda.
+        // setPointerCapture envía todos los eventos del puntero a la propia rueda mientras dura el arrastre, aunque el
+        // dedo salga de ella (sin listeners globales en window).
         let isDragging = false;
         const updateRadar = (clientX, clientY) => {
             const rect = radarWheel.getBoundingClientRect();
@@ -161,9 +155,19 @@ class CircularRouteManager {
             this.updateInfoText(radarInfo);
         };
 
-        radarWheel.addEventListener('pointerdown', (e) => { isDragging = true; updateRadar(e.clientX, e.clientY); });
-        window.addEventListener('pointermove', (e) => { if (!isDragging) return; updateRadar(e.clientX, e.clientY); });
-        window.addEventListener('pointerup', () => { isDragging = false; });
+        const endDrag = (e) => {
+            isDragging = false;
+            try { if (radarWheel.hasPointerCapture && radarWheel.hasPointerCapture(e.pointerId)) radarWheel.releasePointerCapture(e.pointerId); } catch (_) { /* ya liberado */ }
+        };
+        radarWheel.addEventListener('pointerdown', (e) => {
+            isDragging = true;
+            try { radarWheel.setPointerCapture(e.pointerId); } catch (_) { /* sin captura: el arrastre sigue dentro de la rueda */ }
+            updateRadar(e.clientX, e.clientY);
+        });
+        radarWheel.addEventListener('pointermove', (e) => { if (!isDragging) return; updateRadar(e.clientX, e.clientY); });
+        radarWheel.addEventListener('pointerup', endDrag);
+        radarWheel.addEventListener('pointercancel', endDrag);
+        radarWheel.addEventListener('lostpointercapture', () => { isDragging = false; });
 
         // Deslizador de distancia: actualiza la distancia objetivo y los textos.
         distSlider.addEventListener('input', (e) => {
@@ -187,6 +191,29 @@ class CircularRouteManager {
             this.modalElement.style.display = 'none';
             this.generateCircularRoute();
         });
+    }
+
+    // Rellena el selector con los perfiles del registro central (RoutePlanner.getProfileGroups). Se omite 'Manual'
+    // (punto a punto): una ruta circular necesita enrutado real para calibrar la distancia.
+    fillProfileOptions(select) {
+        if (!select) return;
+        const groups = (this.planner && typeof this.planner.getProfileGroups === 'function') ? this.planner.getProfileGroups() : [];
+        select.innerHTML = '';
+        groups.forEach(g => {
+            const og = document.createElement('optgroup');
+            og.label = g.label;
+            g.options.filter(o => o.value !== 'manual-straight').forEach(o => {
+                const opt = document.createElement('option');
+                opt.value = o.value;
+                opt.textContent = o.label;
+                og.appendChild(opt);
+            });
+            if (og.children.length) select.appendChild(og);
+        });
+        if (!select.options.length) {
+            [['hiking-mountain', 'Senderismo'], ['trekking', 'Trekking'], ['mtb', 'MTB'], ['gravel', 'Gravel'], ['fastbike', 'Carretera']]
+                .forEach(([v, l]) => { const o = document.createElement('option'); o.value = v; o.textContent = l; select.appendChild(o); });
+        }
     }
 
     // Aplica el perfil elegido al planificador (perfil por defecto + franja de estado) y marca el radio
@@ -308,16 +335,13 @@ class CircularRouteManager {
 
     // Consulta rápida a BRouter para medir la distancia real del bucle propuesto
     // Pide a BRouter la ruta inicio -> 4 puntos -> inicio y devuelve su longitud en km (null si falla).
-    // OJO: aquí hay una URL de BRouter; la del planificador está en app-planner.js (ver su guía de mantenimiento).
+    // Usa planner.brouterUrl() y planner.fetchBRouterJson() (cliente único de BRouter).
     async measureLoopDistanceKm(startPt, waypoints, profile) {
         const allPts = [startPt, ...waypoints, startPt];
         const lonlatsStr = allPts.map(p => `${p[0].toFixed(6)},${p[1].toFixed(6)}`).join('|');
-        const url = `https://brouter.de/brouter?lonlats=${lonlatsStr}&profile=${profile}&alternativeidx=0&format=geojson`;
-
         try {
-            const res = await fetch(url);
-            if (!res.ok) return null;
-            const data = await res.json();
+            // Mismo cliente que el planificador: cola de concurrencia y reintento ante 403/429. Sin giros: solo se mide la longitud.
+            const data = await this.planner.fetchBRouterJson(this.planner.brouterUrl(lonlatsStr, profile, 0, { turns: false }));
             const feature = data?.features?.[0];
             if (!feature) return null;
 
@@ -363,19 +387,10 @@ class CircularRouteManager {
         const startLat = this.activePoint.lat !== undefined ? this.activePoint.lat : this.activePoint[1];
         const startPt = [startLng, startLat];
 
-        // 1. Factor de sinuosidad inicial según el perfil (caminos reales vs línea recta)
-        // Tabla de sinuosidad: cuánto más largo que la línea recta es un camino real según el perfil.
-        // Un valor mayor genera un radio menor. Se puede afinar con la experiencia.
-        const tortuosityFactors = {
-            'hiking-mountain': 1.50,
-            'trekking': 1.42,
-            'mtb': 1.40,
-            'gravel': 1.32,
-            'fastbike': 1.25,
-            'manual-straight': 1.00   // línea recta: la distancia coincide con la geométrica
-        };
-        // Si el perfil no está en la tabla se usa 1,40.
-        const initialFactor = tortuosityFactors[this.currentProfile] || 1.40;
+        // 1. Factor de sinuosidad inicial según el perfil (caminos reales vs línea recta).
+        // Un valor mayor genera un radio menor. Se afina en OTROMUNDO_PROFILES (app-planner.js).
+        // La sinuosidad sale del registro central (OTROMUNDO_PROFILES.tortuosity); si el perfil no la define se usa 1,40.
+        const initialFactor = window.OTROMUNDO_PROFILES ? window.OTROMUNDO_PROFILES.tortuosity(this.currentProfile, 1.40) : 1.40;
         
         // Radio inicial compensado por sinuosidad
         // Perímetro del círculo = 2 * pi * radio -> radio = distancia / (2 * pi), dividido por la sinuosidad.

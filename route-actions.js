@@ -23,9 +23,9 @@
 //   1. Instanciado desde 'app-planner.js' pasando la referencia al planificador ('new RouteActionsManager(this)')
 //      y arrancado con 'init()'.
 //   2. injectTabButton() añade '#tab-btn-actions' junto a '#tab-btn-points' y '#tab-btn-segments'.
-//   3. patchPlannerMethods() envuelve 'planner.renderMarkers' (para reaplicar la ocultación de
-//      marcadores intermedios tras cada redibujado) y 'planner.renderActiveDrawerTab' (para
-//      delegar el renderizado cuando 'planner.activeTab === "actions"').
+//   3. patchPlannerMethods() se suscribe a los eventos 'points:changed' (reaplica la ocultación de marcadores
+//      intermedios tras cada redibujado) y 'route:cleared' (restablece el filtro), y envuelve
+//      'planner.renderActiveDrawerTab' (para delegar el renderizado cuando 'planner.activeTab === "actions"').
 //
 // Dependencias externas:
 //   - planner (instancia de RoutePlanner en app-planner.js):
@@ -114,30 +114,22 @@ class RouteActionsManager {
         });
     }
 
-    // Envuelve renderMarkers() y renderActiveDrawerTab() de RoutePlanner para:
-    //   1. Mantener ocultos los marcadores intermedios cada vez que el mapa redibuja pines.
-    //   2. Dibujar el contenido de "Acciones" cuando la pestaña activa sea "actions".
+    // Se engancha a RoutePlanner para:
+    //   1. Mantener ocultos los marcadores intermedios cada vez que el mapa redibuja pines (evento 'points:changed').
+    //   2. Dibujar el contenido de "Acciones" cuando la pestaña activa sea "actions" (envuelve renderActiveDrawerTab).
     patchPlannerMethods() {
         const p = this.planner;
 
-        const originalRenderMarkers = p.renderMarkers.bind(p);
-        p.renderMarkers = (...args) => {
-            const res = originalRenderMarkers(...args);
-            this.applyIntermediateVisibility();
-            return res;
-        };
+        // Marcadores repintados: se reaplica la ocultación de los intermedios (evento del bus de RoutePlanner).
+        p.on("points:changed", () => this.applyIntermediateVisibility());
 
         // Al borrar toda la planificación se restablece el filtro: si no, los puntos de la ruta nueva nacían ocultos
         // sin que el usuario lo supiera (el interruptor solo se ve dentro de la pestaña Acciones).
-        if (typeof p.clearAllPoints === "function") {
-            const originalClearAll = p.clearAllPoints.bind(p);
-            p.clearAllPoints = (...args) => {
-                const res = originalClearAll(...args);
-                this.hideIntermediatePoints = false;
-                if (p.activeTab === "actions") this.renderActionsDrawer();
-                return res;
-            };
-        }
+        p.on("route:cleared", (info) => {
+            if (!info || info.reason !== "clearAll") return;
+            this.hideIntermediatePoints = false;
+            if (p.activeTab === "actions") this.renderActionsDrawer();
+        });
 
         const originalRenderTab = p.renderActiveDrawerTab.bind(p);
         p.renderActiveDrawerTab = (...args) => {
