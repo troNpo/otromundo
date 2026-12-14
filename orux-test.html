@@ -107,7 +107,7 @@
     </div>
 
     <p>Selecciona un archivo GPX o pega su contenido XML para abrirlo directamente en el analizador de OtroMundo.</p>
-    <p style="font-size:0.8rem">Ambos formularios envían un POST <code>multipart/form-data</code> con el campo <code>gpx</code> a <code>./analyze</code>, igual que lo haría OruxMaps.</p>
+    <p style="font-size:0.8rem">Ambos formularios envían un POST con el campo <code>gpx</code> a <code>./analyze</code>, igual que lo haría OruxMaps.</p>
 
     <div id="swStatus" class="sw-badge">
         <span class="sw-dot"></span>
@@ -116,7 +116,7 @@
 
     <form id="fileForm" action="./analyze" method="post" enctype="multipart/form-data">
         <label for="gpxFile">Archivo GPX</label>
-        <input id="gpxFile" type="file" name="gpx" accept=".gpx,application/gpx+xml,text/xml" required>
+        <input id="gpxFile" type="file" name="gpx" required>
         <button type="submit">Analizar archivo en OtroMundo</button>
     </form>
 
@@ -145,6 +145,40 @@
                 text.textContent = 'Error activando Service Worker: ' + (err.message || err);
             }
         })();
+
+        // En iOS Safari, un <input type="file"> dentro de multipart/form-data bloquea el cuerpo en el SW.
+        // Leemos el archivo como texto y lo enviamos como POST urlencoded a ./analyze para que pase siempre por orux-sw.js.
+        document.getElementById('fileForm').addEventListener('submit', async (e) => {
+            const input = document.getElementById('gpxFile');
+            const file = input.files && input.files[0];
+            if (!file) return;
+
+            e.preventDefault();
+            try {
+                const gpxText = await file.text();
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = './analyze';
+                form.style.display = 'none';
+
+                const fGpx = document.createElement('input');
+                fGpx.type = 'hidden';
+                fGpx.name = 'gpx';
+                fGpx.value = gpxText;
+
+                const fName = document.createElement('input');
+                fName.type = 'hidden';
+                fName.name = 'name';
+                fName.value = file.name;
+
+                form.appendChild(fGpx);
+                form.appendChild(fName);
+                document.body.appendChild(form);
+                form.submit();
+            } catch (err) {
+                alert('No se pudo leer el archivo: ' + (err.message || err));
+            }
+        });
     </script>
 </body>
 </html>
