@@ -1,68 +1,143 @@
-// ============================================================================
-// orux-sw.js  ·  OtroMundo · Recepción de tracks de OruxMaps (POST) en el service worker
-// ----------------------------------------------------------------------------
-// Se carga desde sw.js con UNA línea, lo más arriba posible (antes de cualquier otro 'fetch'):
-//        importScripts('./orux-sw.js');
-// Qué hace: intercepta  POST <scope>analyze  (multipart/form-data o x-www-form-urlencoded) con el campo 'gpx'
-// (texto del GPX o archivo), lo guarda en IndexedDB ('otromundo-orux' / 'inbox' / 'last') y responde con una
-// redirección 303 a  <scope>?orux=1, donde orux-analyzer.js lo recoge y abre el análisis.
-// No toca ninguna otra petición (los GET y el resto de POST pasan de largo) ni la caché de la app.
-// ============================================================================
-(function () {
-    'use strict';
-    const ENTRY = 'analyze';
-    const DB_NAME = 'otromundo-orux', STORE = 'inbox', KEY = 'last';
+/* orux-sw.js - Intercepta POST /analyze de OruxMaps en el Service Worker */
 
-    function putInbox(record) {
-        return new Promise((resolve, reject) => {
-            const rq = indexedDB.open(DB_NAME, 1);
-            rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains(STORE)) rq.result.createObjectStore(STORE); };
-            rq.onerror = () => reject(rq.error);
-            rq.onsuccess = () => {
-                const db = rq.result;
-                const tx = db.transaction(STORE, 'readwrite');
-                tx.objectStore(STORE).put(record, KEY);
-                tx.oncomplete = () => { db.close(); resolve(); };
-                tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
-            };
-        });
-    }
+const ORUX_DB_NAME = 'otromundo-orux';
+const ORUX_STORE_NAME = 'inbox';
+const ORUX_RECORD_KEY = 'last';
 
-    function errorPage(status, msg) {
-        const html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            + '<body style="background:#121214;color:#fff;font:16px sans-serif;padding:24px"><h3>OtroMundo</h3><p>' + msg + '</p>'
-            + '<p><a style="color:#00e5ff" href="./">Abrir OtroMundo</a></p>';
-        return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
-    }
-
-    async function handle(request, scope) {
-        try {
-            const fd = await request.formData();
-            let gpx = null, filename = '';
-            const direct = fd.get('gpx');
-            if (direct != null) {
-                if (typeof direct === 'string') gpx = direct;
-                else { gpx = await direct.text(); filename = direct.name || ''; }
-            } else {
-                // Si el archivo llega con otro nombre de campo, se acepta el primero que sea un archivo.
-                for (const v of fd.values()) { if (typeof v !== 'string') { gpx = await v.text(); filename = v.name || ''; break; } }
+function openOruxDb() {
+    return new Promise((resolve, reject) => {
+        const req = indexedDB.open(ORUX_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(ORUX_STORE_NAME)) {
+                db.createObjectStore(ORUX_STORE_NAME);
             }
-            if (!gpx || !gpx.trim()) return errorPage(400, 'No se recibió ningún GPX (campo «gpx» vacío).');
-            await putInbox({ gpx, filename, ts: Date.now() });
-            return Response.redirect(new URL('./?orux=1', scope).href, 303);
-        } catch (e) {
-            return errorPage(500, 'No se pudo recibir el track: ' + String(e && e.message ? e.message : e).replace(/[<>&]/g, ''));
-        }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+}
+
+async function saveOruxPayload(payload) {
+    const db = await openOruxDb();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(ORUX_STORE_NAME, 'readwrite');
+        tx.objectStore(ORUX_STORE_NAME).put(payload, ORUX_RECORD_KEY);
+        tx.oncomplete = () => {
+            db.close();
+            resolve();
+        };
+        tx.onerror = () => {
+            db.close();
+            reject(tx.error);
+        };
+    });
+}
+
+// Fallback para Safari/WebKit cuando request.formData() lanza TypeError en Service Workers
+async function extractGpxFallback(request) {
+    const contentType = (request.headers.get('content-type') || '').toLowerCase();
+    const raw = await request.text();
+
+    // 1) Caso application/x-www-form-urlencoded (ej. textarea)
+    if (contentType.includes('application/x-www-form-urlencoded')) {
+        const params = new URLSearchParams(raw);
+        return {
+            gpxText: params.get('gpx') || '',
+            fileName: params.get('name') || 'track_orux.gpx'
+        };
     }
 
-    self.addEventListener('fetch', (event) => {
-        const req = event.request;
-        if (req.method !== 'POST') return;
-        const scope = self.registration && self.registration.scope;
-        if (!scope) return;
-        const target = new URL(ENTRY, scope);
-        const url = new URL(req.url);
-        if (url.origin !== target.origin || url.pathname !== target.pathname) return;
-        event.respondWith(handle(req, scope));
+    // 2) Caso multipart/form-data (archivo o campo gpx en WebKit/OruxMaps)
+    let fileName = 'track_orux.gpx';
+    const fnMatch = raw.match(/name="gpx"[^]*?filename="([^"]+)"/i);
+    if (fnMatch && fnMatch[1]) {
+        fileName = fnMatch[1];
+    }
+
+    // Extraer el bloque XML/GPX completo directamente del cuerpo multipart
+    const gpxMatch = raw.match(/(<\?xml[\s\S]*?<\/gpx>|<gpx[\s\S]*?<\/gpx>)/i);
+    if (gpxMatch && gpxMatch[1]) {
+        return {
+            gpxText: gpxMatch[1].trim(),
+            fileName
+        };
+    }
+
+    // 3) Si el cuerpo entero ya es XML GPX directo
+    if (raw.includes('<gpx')) {
+        return { gpxText: raw.trim(), fileName };
+    }
+
+    return { gpxText: '', fileName };
+}
+
+async function handleOruxAnalyzePost(request) {
+    let gpxText = '';
+    let fileName = 'track_orux.gpx';
+
+    try {
+        // Intento estándar (Chrome / Android / Firefox)
+        const cloned = request.clone();
+        const formData = await cloned.formData();
+        const entry = formData.get('gpx');
+
+        if (entry && typeof entry === 'object' && typeof entry.text === 'function') {
+            fileName = entry.name || fileName;
+            gpxText = await entry.text();
+        } else if (typeof entry === 'string') {
+            gpxText = entry;
+            const customName = formData.get('name');
+            if (typeof customName === 'string' && customName.trim()) {
+                fileName = customName.trim();
+            }
+        }
+    } catch (_safariTypeError) {
+        // Fallback para Safari iOS donde formData() lanza TypeError
+        const extracted = await extractGpxFallback(request);
+        gpxText = extracted.gpxText;
+        fileName = extracted.fileName;
+    }
+
+    if (!gpxText || !gpxText.includes('<gpx')) {
+        return new Response(
+            '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OtroMundo</title></head>' +
+            '<body style="font-family:system-ui;padding:24px;background:#111;color:#fff">' +
+            '<h2>OtroMundo</h2><p>No se recibió ningún archivo GPX válido en el campo <code>gpx</code>.</p>' +
+            '<p><a href="./" style="color:#38bdf8">Abrir OtroMundo</a></p></body></html>',
+            { status: 400, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+    }
+
+    await saveOruxPayload({
+        gpxText,
+        fileName,
+        receivedAt: Date.now()
     });
-})();
+
+    const redirectUrl = new URL('./?orux=1', self.registration.scope).href;
+    return Response.redirect(redirectUrl, 303);
+}
+
+self.addEventListener('fetch', (event) => {
+    const req = event.request;
+    if (req.method !== 'POST') return;
+
+    const url = new URL(req.url);
+    const scopePath = new URL(self.registration.scope).pathname.replace(/\/+$/, '');
+    const targetPath = `${scopePath}/analyze`;
+
+    if (url.pathname === targetPath || url.pathname === `${targetPath}/`) {
+        event.respondWith(
+            handleOruxAnalyzePost(req).catch((err) => {
+                return new Response(
+                    '<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OtroMundo</title></head>' +
+                    '<body style="font-family:system-ui;padding:24px;background:#111;color:#fff">' +
+                    '<h2>OtroMundo</h2><p>No se pudo recibir el track: ' + String(err && err.message ? err.message : err) + '</p>' +
+                    '<p><a href="./" style="color:#38bdf8">Abrir OtroMundo</a></p></body></html>',
+                    { status: 500, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+                );
+            })
+        );
+    }
+});
