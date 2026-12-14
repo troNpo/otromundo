@@ -625,7 +625,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
         _render() {
             if (!this.isOpen) return;
             const multi = this.planner.routesList.length > 1;
-            const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['segments', multi ? 'Comparar' : 'Tramos']];
+            const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['segments', multi ? 'Comparar' : 'Subidas']];
             this._panel.querySelector('#ox-tabs').innerHTML = tabs.map(([k, l]) =>
                 `<button type="button" class="ox-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')
                 + `<button type="button" class="ox-pdf" id="ox-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`;
@@ -1085,6 +1085,8 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 const v = (prof.dist[j] - prof.dist[i]) / ((times[j] - times[i]) / 1000);
                 if (v > vmax) vmax = v;
             }
+            // horas imposibles (velocidad media > 216 km/h, típico de horas inventadas): no se usan
+            if (elapsed <= 0 || dist / elapsed > 60) return (prof._ts = null);
             return (prof._ts = { start: times[first], end: times[last], elapsed, moving, dist,
                 avg: dist / elapsed, avgMoving: moving > 0 ? dist / moving : 0, max: vmax });
         }
@@ -1249,7 +1251,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             }
             const times = this.planner.times;
             const durOf = (c) => (this._timeStats() && Number.isFinite(times[c.a]) && Number.isFinite(times[c.b]) && times[c.b] > times[c.a]
-                ? ' · ' + fmtTime((times[c.b] - times[c.a]) / 1000) : '');
+                ? '⏱ ' + fmtTime((times[c.b] - times[c.a]) / 1000) : '');
             const sum = climbs.reduce((t, c) => t + c.gain, 0);
             const share = prof.gain > 0 ? Math.min(100, Math.round((sum / prof.gain) * 100)) : 0;
             body.innerHTML = `<div class="ox-legend" style="padding-top:0">${BANDS.map((b) =>
@@ -1258,7 +1260,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 + `<b style="color:#fff">+${fmtM(sum)}</b>${share ? ` (${share} % del desnivel positivo)` : ''}.</div>`
                 + climbs.map((c, i) => `<div class="ox-seg" data-climb="${i}">
 <span class="badge" style="background:${BANDS[bandOf(c.avg)].color}">${i + 1}</span>
-<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${fmtPct(c.avg, true)} · máx ${fmtPct(c.max, true)}${durOf(c)}</small></div>
+<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${fmtPct(c.avg, true)} · máx ${fmtPct(c.max, true)}</small>${durOf(c) ? `<small>${durOf(c)}</small>` : ''}</div>
 <div class="n"><span style="color:#81c784">+${Math.round(c.gain)} m</span><small>${Math.round(c.z0)} → ${Math.round(c.z1)} m</small></div></div>`).join('')
                 + `<div class="ox-note">Pulsa una subida para verla en el mapa; púlsala de nuevo para quitar el resalte. El color indica la pendiente media.</div>`;
 
@@ -1285,7 +1287,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             this._setPdfBtn();
             try {
                 const jsPDF = await this._loadJsPdf();
-                const mapImg = await this._captureMapImage();
+                const mapImg = await this._captureFramed();
                 const doc = this._buildPdf(jsPDF, mapImg);
                 const d = new Date(), z = (n) => String(n).padStart(2, '0');
                 const name = `OtroMundo-analisis-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}.pdf`;
@@ -1318,7 +1320,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     await once('idle', 5000);
                 }
                 const jsPDF = await this._loadJsPdf();
-                const mapImg = await this._captureMapImage();
+                const mapImg = await this._captureFramed();
                 const doc = this._buildPdf(jsPDF, mapImg);
                 return { blob: doc.output('blob'), hasMapImage: !!mapImg };
             } finally {
@@ -1363,7 +1365,12 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (blob) {
                 const url = URL.createObjectURL(blob);
                 this._pdfUrl = url;
-                const base = String(name || 'OtroMundo-analisis.pdf').replace(/\.pdf$/i, '');
+                let base = String(name || 'OtroMundo-analisis.pdf').replace(/\.pdf$/i, '');
+                const tn = this.planner && this.planner.trackName ? String(this.planner.trackName).trim() : '';
+                if (tn) {
+                    const slug = tn.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ').replace(/^[\s.\-]+|[\s.\-]+$/g, '').slice(0, 80);
+                    if (slug) base = slug;
+                }
                 const nm = document.createElement('label');
                 nm.className = 'nm';
                 nm.innerHTML = '<input type="text" id="ox-pdf-name" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Nombre del archivo"><span>.pdf</span>';
@@ -1478,6 +1485,39 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 if (list.length) return 'Mapa: ' + list.join(' · ');
             } catch (_) {}
             return 'Mapa: © colaboradores de los proveedores de mapas (ver Atribuciones en OtroMundo)';
+        }
+
+        // Reencuadra la ruta entera sin animación, espera a que carguen los tiles, captura y restaura la cámara.
+        async _captureFramed() {
+            const map = window.map;
+            const coords = this.planner && this.planner.currentRouteData && this.planner.currentRouteData.coordinates;
+            if (!map || !coords || coords.length < 2 || typeof map.getCenter !== 'function') return this._captureMapImage();
+            const cam = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+            const hadHl = this._selectedClimb;
+            try {
+                this._removeHighlight && this._removeHighlight();
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                for (const c of coords) { if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1]; }
+                map.stop();
+                map.fitBounds([[minX, minY], [maxX, maxY]], {
+                    padding: { top: (this._topbar ? this._topbar.offsetHeight : 48) + 32,
+                        bottom: (this._panel ? this._panel.offsetHeight : Math.round(window.innerHeight * 0.5)) + 32, left: 32, right: 32 },
+                    maxZoom: 17, duration: 0, bearing: 0, pitch: 0 });
+                await new Promise((res) => {
+                    const to = setTimeout(res, 4000);
+                    const done = () => { clearTimeout(to); res(); };
+                    if (typeof map.loaded === 'function' && map.loaded() && !(map.isMoving && map.isMoving())) requestAnimationFrame(() => setTimeout(done, 150));
+                    else map.once('idle', done);
+                });
+                return await this._captureMapImage();
+            } catch (e) {
+                console.warn('OruxAnalyzer: reencuadre para PDF', e);
+                return this._captureMapImage();
+            } finally {
+                try { map.easeTo({ ...cam, duration: 300 }); } catch (_) {}
+                this._selectedClimb = null;
+                document.querySelectorAll('[data-climb].active').forEach((x) => x.classList.remove('active'));
+            }
         }
 
         async _captureMapImage() {
