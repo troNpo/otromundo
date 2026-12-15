@@ -2017,7 +2017,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         if (document.getElementById('ox-boot-styles')) return;
         const st = document.createElement('style');
         st.id = 'ox-boot-styles';
-        st.textContent = 'body.ox-analysis-mode .maplibregl-marker:not(.ox-pulse-marker){display:none !important}';
+        st.textContent = 'body.ox-analysis-mode .maplibregl-marker:not(.ox-pulse-marker){display:none !important}'
+            // El modal de novedades de OtroMundo (se abre solo tras una actualización) no debe tapar el análisis.
+            // Solo se oculta: al cerrar el análisis vuelve a mostrarse si seguía abierto.
+            + 'body.ox-analysis-mode #planner-changelog-modal{display:none !important}';
         document.head.appendChild(st);
     }
 
