@@ -1092,6 +1092,29 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 avg: dist / elapsed, avgMoving: moving > 0 ? dist / moving : 0, max: vmax });
         }
 
+        // Subidas destacadas como waypoints para exportar (GPX/KML/KMZ): nombre corto y datos en la descripción.
+        _climbWaypoints() {
+            const prof = this._prof;
+            if (!prof || !prof.hasEle) return [];
+            const climbs = this._getClimbs(prof), times = this.planner.times, ts = this._timeStats();
+            return climbs.map((c, i) => {
+                const pt = prof.coords[c.a];
+                if (!pt) return null;
+                const lines = [
+                    `Subida ${i + 1} de ${climbs.length}`,
+                    `Km ${comma((c.d0 / 1000).toFixed(1))} a ${comma((c.d1 / 1000).toFixed(1))} (${fmtKm(c.len)})`,
+                    `Desnivel +${Math.round(c.gain)} m (de ${Math.round(c.z0)} a ${Math.round(c.z1)} m)`,
+                    `Pendiente media ${fmtPct(c.avg, true)} · máxima ${fmtPct(c.max, true)}`
+                ];
+                if (ts && Number.isFinite(times[c.a]) && Number.isFinite(times[c.b]) && times[c.b] > times[c.a]) {
+                    const sec = (times[c.b] - times[c.a]) / 1000;
+                    lines.push(`Tiempo ${fmtTime(sec)} · ${comma((c.len / sec * 3.6).toFixed(1))} km/h`);
+                }
+                return { name: `Subida ${i + 1} · +${Math.round(c.gain)} m · ${Math.round(c.avg)} %`, description: lines.join('\n'),
+                    lat: pt[1], lon: pt[0], ele: c.z0, type: 'Subida' };
+            }).filter(Boolean);
+        }
+
         // Con horas reales en el GPX: velocidad/tiempo en movimiento por banda de pendiente y lista de paradas.
         _timeExtras() {
             const prof = this._prof, times = this.planner.times;
@@ -1453,15 +1476,32 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     ex.append('Adjuntar', sel);
                     bar.appendChild(ex);
                 }
+                // Waypoints con las subidas destacadas (inicio de cada subida, con sus datos en la descripción).
+                const wpChk = document.createElement('input');
+                wpChk.type = 'checkbox';
+                try { wpChk.checked = localStorage.getItem('otromundo_orux_climb_wps') !== '0'; } catch (_) { wpChk.checked = true; }
+                const wpLbl = document.createElement('label');
+                wpLbl.className = 'ex';
+                wpLbl.append(wpChk, ' Subidas como waypoints');
+                const climbWps = () => this._climbWaypoints();
+                const hasClimbs = canTrack && !!climbWps().length;
+                if (hasClimbs) bar.appendChild(wpLbl);
                 const buildTrack = async (fmt, fname) => {
                     EX._turnSel = null;
+                    // El módulo Orux es independiente: solo exporta sus propios waypoints (no los POIs guardados del planificador).
+                    const saved = { prov: EX._wpProviders, inc: EX.includePois };
+                    EX._wpProviders = [];
+                    EX.includePois = () => true;
+                    if (hasClimbs && wpChk.checked && typeof EX.registerWaypointProvider === 'function') {
+                        EX.registerWaypointProvider(climbWps, { id: 'ox-climbs' });
+                    }
                     try {
                         let payload;
                         if (fmt === 'kmz') payload = await EX.buildKmzBlob(fname, this.planner);
                         else if (fmt === 'kml') payload = EX.buildKmlHierarchical(fname, this.planner, false);
                         else payload = EX.buildGpx(fname, this.planner);
                         return mkFile(fname, TRACK_MIME[fmt], payload);
-                    } finally { EX._turnSel = null; }
+                    } finally { EX._turnSel = null; EX._wpProviders = saved.prov; EX.includePois = saved.inc; }
                 };
                 const prepare = () => {
                     const fmt = canTrack ? sel.value : '';
@@ -1474,6 +1514,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         .then((f) => { if (extra === cur) msgEl.textContent = f ? baseMsg : baseMsg + ' · no se pudo preparar la ruta ' + fmt.toUpperCase(); return f; });
                     return cur.promise;
                 };
+                wpChk.addEventListener('change', () => {
+                    try { localStorage.setItem('otromundo_orux_climb_wps', wpChk.checked ? '1' : '0'); } catch (_) {}
+                    extra = null; prepare();
+                });
                 sel.addEventListener('change', () => {
                     try { localStorage.setItem('otromundo_stats_pdf_track', sel.value); } catch (_) {}
                     prepare();
