@@ -2287,7 +2287,54 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
     window.OruxAnalyzer = { parseGpx, start };
 
-    const wanted = () => new URLSearchParams(location.search).get('orux') === '1';
-    const go = () => { if (wanted()) start(); };
+    // ---- Primer uso: preparar el Service Worker y devolver al usuario a la página local de OruxMaps ------
+    // OruxMaps abre  <esta app>/?orux_return=http://127.0.0.1:PUERTO/RUTA . Aquí se registra el SW, se espera a que
+    // esté activo y se vuelve a esa URL añadiendo  orux_sw=ready  (o  orux_sw=fail ). OruxMaps solo debe enviar el
+    // POST del GPX si recibe 'ready': sin SW activo, el POST llegaría a GitHub Pages en lugar de quedarse en el dispositivo.
+    const SW_WAIT_MS = 20000;
+    function parseReturnUrl(raw) {
+        try {
+            const u = new URL(raw);
+            // Solo bucle local con puerto numérico y sin credenciales (evita 'http://127.0.0.1:80@sitio.com').
+            if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1' || !/^\d{2,5}$/.test(u.port) || u.username || u.password) return null;
+            return u;
+        } catch (e) { return null; }
+    }
+    async function swReady(ms) {
+        if (!('serviceWorker' in navigator)) return false;
+        try {
+            try { await navigator.serviceWorker.register('./sw.js'); } catch (e) { /* lo registrará la app al cargar */ }
+            return await Promise.race([
+                navigator.serviceWorker.ready.then((reg) => !!(reg && reg.active)),
+                new Promise((res) => setTimeout(() => res(false), ms))
+            ]);
+        } catch (e) { return false; }
+    }
+    async function handleReturn(target) {
+        const ov = document.createElement('div');
+        ov.id = 'ox-prep';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#121214;color:#eee;display:flex;flex-direction:column;'
+            + 'align-items:center;justify-content:center;gap:14px;font:15px/1.4 system-ui,sans-serif;text-align:center;padding:24px';
+        ov.innerHTML = '<img src="ui-icons/logo_rojo.png" alt="" style="width:64px;height:64px;object-fit:contain">'
+            + '<div style="font-weight:700;font-size:1.1rem">Preparando el análisis…</div>'
+            + '<div style="color:#9aa;font-size:.85rem">Primer uso: se está instalando OtroMundo en este dispositivo.</div>';
+        document.body.appendChild(ov);
+        const ok = await swReady(SW_WAIT_MS);
+        target.searchParams.set('orux_sw', ok ? 'ready' : 'fail');
+        location.replace(target.toString());
+    }
+
+    const params = () => new URLSearchParams(location.search);
+    const wanted = () => params().get('orux') === '1';
+    const go = () => {
+        const ret = params().get('orux_return');
+        if (ret) {
+            const target = parseReturnUrl(ret);
+            if (target) { handleReturn(target); return; }
+            console.warn('OruxAnalyzer: orux_return ignorado (solo http://127.0.0.1:PUERTO/...)');
+            return;
+        }
+        if (wanted()) start();
+    };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
 })();
