@@ -1100,9 +1100,10 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             return climbs.map((c, i) => {
                 const pt = prof.coords[c.a];
                 if (!pt) return null;
+                // La primera línea resume todo: OruxMaps solo enseña el principio de la descripción en la lista.
                 const lines = [
+                    `Km ${comma((c.d0 / 1000).toFixed(1))}-${comma((c.d1 / 1000).toFixed(1))} · ${fmtKm(c.len)} · ${fmtPct(c.avg, true)}`,
                     `Subida ${i + 1} de ${climbs.length}`,
-                    `Km ${comma((c.d0 / 1000).toFixed(1))} a ${comma((c.d1 / 1000).toFixed(1))} (${fmtKm(c.len)})`,
                     `Desnivel +${Math.round(c.gain)} m (de ${Math.round(c.z0)} a ${Math.round(c.z1)} m)`,
                     `Pendiente media ${fmtPct(c.avg, true)} · máxima ${fmtPct(c.max, true)}`
                 ];
