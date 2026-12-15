@@ -1,6 +1,6 @@
-importScripts('./orux-sw.js');
+ñimportScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v1.9';
+const CACHE_NAME = 'otromundo-v1.9.1';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -96,7 +96,7 @@ self.addEventListener('install', (event) => {
             await Promise.allSettled(
                 ASSETS_TO_CACHE.map(async (url) => {
                     try {
-                        const res = await fetch(url);
+                        const res = await fetch(url, { cache: 'reload' }); // salta la caché HTTP (max-age de GitHub Pages)
                         if (res.ok) await cache.put(url, res);
                         else console.warn('[SW] No encontrado (404):', url);
                     } catch (e) {
@@ -120,22 +120,63 @@ self.addEventListener('activate', (event) => {
     );
 });
 
-// Estrategia de respuesta: Cache First con fallback a Red (Network)
+// Estrategia de respuesta:
+//  - Navegaciones y código propio (.js/.css/.html): RED PRIMERO (con revalidación, saltando el max-age de GitHub Pages),
+//    con tiempo máximo: si la red tarda más de NETWORK_TIMEOUT_MS o falla, se sirve la copia en caché (uso sin cobertura).
+//  - Todo lo demás (iconos, estilos de mapa, librerías externas): CACHÉ PRIMERO.
+const NETWORK_TIMEOUT_MS = 4000;
+
+function isFreshFirst(req, url) {
+    if (url.origin !== self.location.origin) return false;
+    return req.mode === 'navigate' || /\.(?:js|css|html)$/i.test(url.pathname) || url.pathname.endsWith('/');
+}
+
+function networkFirst(event, req, url) {
+    return (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        // En navegaciones se guarda sin ?query (p. ej. ?orux_return=...) para no llenar la caché de variantes.
+        const key = req.mode === 'navigate' ? url.origin + url.pathname : req.url;
+        const netP = fetch(req, { cache: 'no-cache' }).then(async (res) => {
+            if (res && res.status === 200 && res.type === 'basic') {
+                try { await cache.put(key, res.clone()); } catch (e) { /* ignorar */ }
+            }
+            return res;
+        });
+        const timeout = new Promise((resolve) => setTimeout(() => resolve(null), NETWORK_TIMEOUT_MS));
+        let res = null;
+        try { res = await Promise.race([netP, timeout]); } catch (e) { res = null; }
+        if (res) return res;
+        const cached = (await cache.match(key)) || (await cache.match(req, { ignoreSearch: true }));
+        if (cached) {
+            event.waitUntil(netP.catch(() => {})); // la red sigue en segundo plano y deja la caché al día
+            return cached;
+        }
+        return netP; // sin copia en caché: esperar a la red
+    })();
+}
+
 self.addEventListener('fetch', (event) => {
-    if (event.request.method !== 'GET') return;
-    
+    const req = event.request;
+    if (req.method !== 'GET') return;
+    const url = new URL(req.url);
+
+    if (isFreshFirst(req, url)) {
+        event.respondWith(networkFirst(event, req, url));
+        return;
+    }
+
     event.respondWith(
-        caches.match(event.request).then((cachedResponse) => {
+        caches.match(req).then((cachedResponse) => {
             if (cachedResponse) return cachedResponse;
-            return fetch(event.request).then((networkResponse) => {
+            return fetch(req).then((networkResponse) => {
                 if (
                     networkResponse &&
                     networkResponse.status === 200 &&
-                    event.request.url.startsWith(self.location.origin)
+                    req.url.startsWith(self.location.origin)
                 ) {
                     const responseToCache = networkResponse.clone();
                     caches.open(CACHE_NAME).then((cache) => {
-                        cache.put(event.request, responseToCache);
+                        cache.put(req, responseToCache);
                     });
                 }
                 return networkResponse;
