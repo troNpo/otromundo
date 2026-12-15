@@ -57,6 +57,7 @@
     const CLIMB_DROP = 15;      // una bajada de este tamaño desde la cima cierra la subida
     const CLIMB_MAX_LIST = 8;
     const MOVING_MIN_MS = 0.25;  // m/s (~0,9 km/h): por debajo se considera parado (calibrado con un track real de Orux: 1h35 / 15,97 km/h)
+    const STOP_MIN_S = 60;      // una parada se lista a partir de 1 min (las de >10 min se resaltan)
     const VMAX_WINDOW_S = 10;   // la velocidad máxima se mide en ventanas de ≥10 s para no contar saltos del GPS
 
     const ALT_COLORS = ['#ff9800', '#ab47bc', '#4caf50']; // mismos que las alternativas del mapa
@@ -1091,6 +1092,40 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 avg: dist / elapsed, avgMoving: moving > 0 ? dist / moving : 0, max: vmax });
         }
 
+        // Con horas reales en el GPX: velocidad/tiempo en movimiento por banda de pendiente y lista de paradas.
+        _timeExtras() {
+            const prof = this._prof, times = this.planner.times;
+            if (!prof || !prof.hasEle || !this._timeStats()) return null;
+            if (prof._tx !== undefined) return prof._tx;
+            const n = prof.n;
+            const bandT = [0, 0, 0, 0, 0], bandD = [0, 0, 0, 0, 0];
+            const stops = [];
+            let t0 = NaN;
+            for (let i = 0; i < n; i++) if (Number.isFinite(times[i])) { t0 = times[i]; break; }
+            let cur = null, prevEnd = t0;
+            const close = () => {
+                if (cur && cur.dur >= STOP_MIN_S) {
+                    stops.push({ dist: prof.dist[cur.i], ele: prof.ele[cur.i], dur: cur.dur,
+                        sinceStart: (cur.t - t0) / 1000, sinceLast: (cur.t - prevEnd) / 1000 });
+                    prevEnd = cur.t + cur.dur * 1000;
+                }
+                cur = null;
+            };
+            for (let i = 0; i < n - 1; i++) {
+                if (!Number.isFinite(times[i]) || !Number.isFinite(times[i + 1])) continue;
+                const dt = (times[i + 1] - times[i]) / 1000, len = prof.dist[i + 1] - prof.dist[i];
+                if (!(dt > 0)) continue;
+                if (len / dt >= MOVING_MIN_MS) {
+                    close();
+                    const b = bandOf((prof.slope[i] + prof.slope[i + 1]) / 2);
+                    bandT[b] += dt; bandD[b] += len;
+                } else if (cur) cur.dur += dt;
+                else cur = { i, t: times[i], dur: dt };
+            }
+            close();
+            return (prof._tx = { bandT, bandD, stops, stopSum: stops.reduce((a, x) => a + x.dur, 0) });
+        }
+
         // ---------------------------------------------------------------- pestaña 2: desglose
         _summaryData() {
             const p = this.planner, prof = this._prof, r = this._activeRoute();
@@ -1120,6 +1155,8 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 ] : [['Tiempo estimado', time]]),
                 ['Desnivel +', e ? '+' + fmtM(gain) : '—'],
                 ['Desnivel −', e ? '−' + fmtM(loss) : '—'],
+                ['Desnivel + por km', e && prof.total > 0 ? Math.round(gain / (prof.total / 1000)) + ' m/km' : '—'],
+                ['Desnivel − por km', e && prof.total > 0 ? Math.round(loss / (prof.total / 1000)) + ' m/km' : '—'],
                 ['Cota máxima', e ? fmtM(prof.max) : '—'],
                 ['Cota mínima', e ? fmtM(prof.min) : '—'],
                 ['Pendiente media subida', e ? fmtPct(prof.avgUp, true) : '—'],
@@ -1155,12 +1192,22 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             }
 
             if (e) {
+                const tx = this._timeExtras();
                 html += `<div class="ox-h">Reparto de pendientes</div>` + BANDS.map((b, i) => {
                     const pct = prof.total > 0 ? (prof.bandM[i] / prof.total) * 100 : 0;
+                    const sp = tx && tx.bandT[i] > 0 ? `<small>${comma((tx.bandD[i] / tx.bandT[i] * 3.6).toFixed(1))} km/h · ${fmtTime(tx.bandT[i])}</small>` : '';
                     return `<div class="ox-band"><div><span style="color:${b.color};font-weight:bold">${b.name}</span><small>${b.range}</small></div>
 <div class="ox-bar"><div style="width:${pct.toFixed(1)}%;background:${b.color}"></div></div>
-<div class="r">${fmtKm(prof.bandM[i])} · ${Math.round(pct)} %</div></div>`;
+<div class="r">${fmtKm(prof.bandM[i])} · ${Math.round(pct)} %${sp}</div></div>`;
                 }).join('');
+                if (tx) {
+                    html += `<div class="ox-h">Paradas${tx.stops.length ? ` (${tx.stops.length} · ${fmtTime(tx.stopSum)})` : ''}</div>`;
+                    if (!tx.stops.length) html += `<div class="ox-note">No se detectan paradas de 1 min o más.</div>`;
+                    else html += tx.stops.map((x, k) => `<div class="ox-seg" style="cursor:default"><span class="badge" style="background:${x.dur >= 600 ? ACCENT : '#555'}">${k + 1}</span>
+<div class="m"><b>km ${comma((x.dist / 1000).toFixed(1))} · ${fmtTime(x.dur)}</b><small>a ${fmtTime(x.sinceStart)} de la salida · ${fmtTime(x.sinceLast)} desde la anterior</small></div>
+<div class="n"><span>${Math.round(x.ele)} m</span></div></div>`).join('')
+                        + `<div class="ox-note">En rojo, las paradas de más de 10 min.</div>`;
+                }
             } else {
                 html += this._noEleMessage();
             }
@@ -1761,12 +1808,24 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 });
                 y += 3;
 
+                const tx = this._timeExtras();
                 ensure(52);
                 section('Reparto de pendientes');
                 bars(BANDS.map((b, i) => {
                     const pct = prof.total > 0 ? (prof.bandM[i] / prof.total) * 100 : 0;
-                    return { name: b.name, sub: b.range, color: rgb(b.color), pct, right: `${fmtKm(prof.bandM[i])}  ·  ${Math.round(pct)} %` };
+                    const sp = tx && tx.bandT[i] > 0 ? `  ·  ${comma((tx.bandD[i] / tx.bandT[i] * 3.6).toFixed(1))} km/h  ·  ${fmtTime(tx.bandT[i])}` : '';
+                    return { name: b.name, sub: b.range, color: rgb(b.color), pct, right: `${fmtKm(prof.bandM[i])}  ·  ${Math.round(pct)} %${sp}` };
                 }));
+                if (tx && tx.stops.length) {
+                    section(`Paradas (${tx.stops.length} · ${fmtTime(tx.stopSum)})`);
+                    table(
+                        [{ h: '#', w: 9 }, { h: 'Km', w: 22, a: 'right' }, { h: 'Duración', w: 28, a: 'right' }, { h: 'Cota', w: 24, a: 'right' },
+                         { h: 'Desde la salida', w: 40, a: 'right' }, { h: 'Desde la anterior', w: CW - 123, a: 'right' }],
+                        tx.stops.map((x, k) => [String(k + 1), comma((x.dist / 1000).toFixed(1)), fmtTime(x.dur) + (x.dur >= 600 ? ' *' : ''),
+                            Math.round(x.ele) + ' m', fmtTime(x.sinceStart), fmtTime(x.sinceLast)])
+                    );
+                    font(6.5, false); ink(GRAY); text('* Parada de más de 10 min.', M, y); y += 4;
+                }
             } else {
                 font(8.5, false); ink(GRAY);
                 text('Esta ruta no incluye datos de altitud: no hay perfil ni pendientes.', M, y + 4);
