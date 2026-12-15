@@ -559,6 +559,7 @@
             document.addEventListener('keydown', this._onKey);
             map.on('dragstart', this._onMapDrag);
             ['move', 'moveend', 'styledata'].forEach((ev) => map.on(ev, this._onMapMoveHide));
+            try { this._extrasOpen(map); } catch (e) { console.warn('OruxAnalyzer: extras del mapa', e); }
         }
 
         close() {
@@ -574,6 +575,7 @@
             this._measure = false;
             this._range = null;
             this._rangeDragging = false;
+            try { this._extrasClose(map); } catch (e) { /* ignorar */ }
             this._clearScrubber();
             this._removeHighlight();
             document.removeEventListener('keydown', this._onKey);
@@ -1074,6 +1076,10 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             wrap.addEventListener('pointermove', handler);
             wrap.addEventListener('pointerup', endDrag);
             wrap.addEventListener('pointercancel', endDrag);
+            wrap.addEventListener('click', (e) => {
+                const t = e.target && e.target.closest ? e.target.closest('[data-wpt]') : null;
+                if (t && this._wptList && this._wptList[+t.dataset.wpt]) this._showCard(this._wptList[+t.dataset.wpt]);
+            });
 
             body.querySelector('#ox-btn-measure').addEventListener('click', () => this._setMeasure(!this._measure));
             body.querySelector('#ox-btn-play').addEventListener('click', () => {
@@ -1206,6 +1212,16 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 const name = String(p.name || '').slice(0, 12);
                 marks += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#fff" stroke="${ACCENT}" stroke-width="2"/>` + label(x, y - 8, name, '#fff');
             });
+
+            // Waypoints del GPX: marca fina en la base (solo si son pocos); el nombre sale al tocarla.
+            const wl = this._wptList || [];
+            if (wl.length && wl.length <= 15) {
+                wl.forEach((w, k) => {
+                    const x = g.xOf(w.d), yb = H - g.pb;
+                    marks += `<path d="M${(x - 4).toFixed(1)},${yb} L${(x + 4).toFixed(1)},${yb} L${x.toFixed(1)},${yb - 8} Z" fill="#ffb300" stroke="#121214" stroke-width="1"/>`
+                        + `<circle data-wpt="${k}" cx="${x.toFixed(1)}" cy="${yb - 4}" r="11" fill="transparent"/>`;
+                });
+            }
 
             svg.innerHTML = `<defs><linearGradient id="ox-grad" x1="0" y1="0" x2="0" y2="1">
 <stop offset="0" stop-color="${ACCENT}" stop-opacity=".22"/><stop offset="1" stop-color="${ACCENT}" stop-opacity="0"/></linearGradient></defs>`
@@ -1482,7 +1498,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             const close = () => {
                 if (cur && cur.dur < STOP_MIN_S) { short.n++; short.dur += cur.dur; }
                 if (cur && cur.dur >= STOP_MIN_S) {
-                    stops.push({ dist: prof.dist[cur.i], ele: prof.ele[cur.i], dur: cur.dur,
+                    stops.push({ dist: prof.dist[cur.i], ele: prof.ele[cur.i], dur: cur.dur, lng: prof.coords[cur.i][0], lat: prof.coords[cur.i][1],
                         sinceStart: (cur.t - t0) / 1000, sinceLast: (cur.t - prevEnd) / 1000 });
                     prevEnd = cur.t + cur.dur * 1000;
                 }
@@ -2434,6 +2450,172 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         }
 
         // ---------------------------------------------------------------- resalte de tramo en el mapa
+        // ---------------------------------------------------------------- extras sobre el mapa
+        // Waypoints del GPX y paradas como marcadores con tarjeta; clic en el mapa -> posición en el perfil;
+        // track coloreado por pendiente (opcional).
+        _projectOnTrack(lng, lat) {
+            const prof = this._prof, k = Math.cos(lat * Math.PI / 180), R = 111320;
+            let best = { off: Infinity, d: 0 };
+            for (let i = 0; i < prof.n - 1; i++) {
+                const ax = prof.coords[i][0] * k * R, ay = prof.coords[i][1] * R;
+                const bx = prof.coords[i + 1][0] * k * R, by = prof.coords[i + 1][1] * R;
+                const px = lng * k * R, py = lat * R;
+                const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+                const t = l2 > 0 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0;
+                const off = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+                if (off < best.off) best = { off, d: prof.dist[i] + t * (prof.dist[i + 1] - prof.dist[i]) };
+            }
+            return best;
+        }
+
+        _extrasOpen(map) {
+            this._extrasClose(map);
+            const prof = this._prof;
+            this._mapMarkers = [];
+            this._wptList = [];
+            if (typeof maplibregl === 'undefined' || !prof) return;
+            const add = (el, lng, lat, onClick) => {
+                el.classList.add('ox-keep-marker');
+                el.addEventListener('click', (ev) => { ev.stopPropagation(); onClick(); });
+                const m = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lng, lat]).addTo(map);
+                this._mapMarkers.push(m);
+            };
+            (this.planner.waypoints || []).forEach((w) => {
+                const pr = this._projectOnTrack(w.lng, w.lat);
+                const item = { kind: 'wpt', name: w.name || 'Punto', desc: w.desc || '', ele: w.ele, lng: w.lng, lat: w.lat, d: pr.d, off: pr.off };
+                this._wptList.push(item);
+                const el = document.createElement('div');
+                el.className = 'ox-wpt-pin'; el.title = item.name;
+                add(el, w.lng, w.lat, () => this._showCard(item));
+            });
+            const tx = this._timeExtras();
+            if (tx) tx.stops.forEach((x, k) => {
+                const item = { kind: 'stop', name: `Parada ${k + 1} · ${fmtTime(x.dur)}`, ele: x.ele, lng: x.lng, lat: x.lat, d: x.dist, off: 0,
+                    desc: `A ${fmtTime(x.sinceStart)} de la salida\n${fmtTime(x.sinceLast)} desde la anterior` };
+                const el = document.createElement('div');
+                el.className = 'ox-stop-pin' + (x.dur >= 600 ? ' long' : ''); el.textContent = String(k + 1); el.title = item.name;
+                add(el, x.lng, x.lat, () => this._showCard(item));
+            });
+            this._onMapClickX = (e) => this._mapClick(e);
+            map.on('click', this._onMapClickX);
+            let on = false;
+            try { on = localStorage.getItem('otromundo_orux_slope') === '1'; } catch (_) { /* sin almacenamiento */ }
+            this._slopeOn = on && prof.hasEle;
+            this.refreshSlopeLayer();
+            if (this._tab === 'profile') this._drawProfileChart();
+        }
+
+        _extrasClose(map) {
+            (this._mapMarkers || []).forEach((m) => { try { m.remove(); } catch (_) { /* ignorar */ } });
+            this._mapMarkers = [];
+            this._hideCard();
+            if (map && this._onMapClickX) { map.off('click', this._onMapClickX); this._onMapClickX = null; }
+            this._slopeOn = false;
+            this.refreshSlopeLayer();
+        }
+
+        _mapClick(e) {
+            this._hideCard();
+            const prof = this._prof, map = window.map;
+            if (!this.isOpen || this._measure || !prof || !prof.hasEle || !map || !e || !e.point) return;
+            const step = Math.max(1, Math.floor(prof.n / 2000));
+            let best = -1, bd = Infinity;
+            for (let i = 0; i < prof.n; i += step) {
+                const p = map.project(prof.coords[i]);
+                const d2 = (p.x - e.point.x) ** 2 + (p.y - e.point.y) ** 2;
+                if (d2 < bd) { bd = d2; best = i; }
+            }
+            if (best < 0 || bd > 30 * 30) return;
+            this._stopPlay();
+            this._playDist = prof.dist[best];
+            if (this._tab !== 'profile') { this._tab = 'profile'; this._render(); }
+            this._updateScrub(this._playDist, true);
+        }
+
+        _showCard(item) {
+            this._hideCard();
+            const clean = String(item.desc || '')
+                .replace(/<a\s[^>]*href=["']([^"']+)["'][^>]*>(.*?)<\/a>/gi, '$2 $1')
+                .replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<[^>]+>/g, '')
+                .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+            const body = esc(clean).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, '<br>');
+            const meta = [`Km ${comma((item.d / 1000).toFixed(1))}`];
+            if (item.kind === 'wpt') meta.push(item.off < 15 ? 'en el track' : `a ${item.off >= 1000 ? comma((item.off / 1000).toFixed(1)) + ' km' : Math.round(item.off) + ' m'} del track`);
+            if (Number.isFinite(item.ele)) meta.push(`${Math.round(item.ele)} m`);
+            const card = document.createElement('div');
+            card.id = 'ox-wpt-card';
+            card.style.top = ((this._topbar ? this._topbar.offsetHeight : 52) + 10) + 'px';
+            card.innerHTML = `<button type="button" class="x" aria-label="Cerrar">✕</button><h4>${esc(item.name)}</h4><div class="m">${meta.join(' · ')}</div>`
+                + (body ? `<div>${body}</div>` : '') + (this._prof.hasEle ? `<button type="button" class="go">Ver en el perfil</button>` : '');
+            card.querySelector('.x').addEventListener('click', () => this._hideCard());
+            const go = card.querySelector('.go');
+            if (go) go.addEventListener('click', () => {
+                this._stopPlay();
+                this._playDist = item.d;
+                if (this._tab !== 'profile') { this._tab = 'profile'; this._render(); }
+                this._updateScrub(item.d, true);
+            });
+            document.body.appendChild(card);
+            this._card = card;
+        }
+
+        _hideCard() { if (this._card) { this._card.remove(); this._card = null; } }
+
+        // Tramos del track coloreados por banda de pendiente (los de < 50 m se funden con el anterior para que no parpadee).
+        _slopeData() {
+            const prof = this._prof;
+            if (!prof || !prof.hasEle) return null;
+            if (this._slopeFC) return this._slopeFC;
+            const runs = [];
+            let cur = null;
+            for (let i = 0; i < prof.n - 1; i++) {
+                const b = bandOf((prof.slope[i] + prof.slope[i + 1]) / 2), len = prof.dist[i + 1] - prof.dist[i];
+                if (!cur || cur.band !== b) { cur = { band: b, idx: [i, i + 1], len }; runs.push(cur); }
+                else { cur.idx.push(i + 1); cur.len += len; }
+            }
+            const merged = [];
+            runs.forEach((r) => {
+                const last = merged[merged.length - 1];
+                if (last && r.len < 50) { last.idx.push(...r.idx.slice(1)); last.len += r.len; }
+                else merged.push(r);
+            });
+            this._slopeFC = { type: 'FeatureCollection', features: merged.map((r) => ({
+                type: 'Feature', properties: { color: BANDS[r.band].color },
+                geometry: { type: 'LineString', coordinates: r.idx.map((i) => [prof.coords[i][0], prof.coords[i][1]]) } })) };
+            return this._slopeFC;
+        }
+
+        setSlopeColor(on) {
+            this._slopeOn = !!on && !!(this._prof && this._prof.hasEle);
+            try { localStorage.setItem('otromundo_orux_slope', this._slopeOn ? '1' : '0'); } catch (_) { /* sin almacenamiento */ }
+            this.refreshSlopeLayer();
+        }
+
+        refreshSlopeLayer() {
+            const map = window.map;
+            try {
+                if (map && this._slopeOn && this.isOpen !== false) {
+                    const data = this._slopeData();
+                    if (data) {
+                        const src = map.getSource('ox-slope-src');
+                        if (src) src.setData(data); else map.addSource('ox-slope-src', { type: 'geojson', data });
+                        if (!map.getLayer('ox-slope-line')) map.addLayer({ id: 'ox-slope-line', type: 'line', source: 'ox-slope-src',
+                            layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
+                    }
+                } else if (map) {
+                    if (map.getLayer('ox-slope-line')) map.removeLayer('ox-slope-line');
+                    if (map.getSource('ox-slope-src')) map.removeSource('ox-slope-src');
+                }
+            } catch (e) { /* el estilo puede estar recargándose: se reintenta en el siguiente styledata */ }
+            // Leyenda
+            let lg = document.getElementById('ox-slope-legend');
+            if (this._slopeOn && this.isOpen !== false && this._panel) {
+                if (!lg) { lg = document.createElement('div'); lg.id = 'ox-slope-legend'; document.body.appendChild(lg); }
+                lg.innerHTML = BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('');
+                lg.style.bottom = (this._panel.offsetHeight + 10) + 'px';
+            } else if (lg) lg.remove();
+        }
+
         _setHighlight(coords) {
             const map = window.map; if (!map) return;
             const data = { type: 'Feature', geometry: { type: 'LineString', coordinates: coords.map((c) => [c[0], c[1]]) } };
@@ -2539,7 +2721,17 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         const nameNode = tagged(doc, 'trk').map((t) => tagged(t, 'name')[0]).find(Boolean)
             || tagged(doc, 'metadata').map((m) => tagged(m, 'name')[0]).find(Boolean)
             || tagged(doc, 'rte').map((r) => tagged(r, 'name')[0]).find(Boolean);
-        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times };
+        // Waypoints del GPX (sin los que genera OtroMundo al exportar: Subida N / Inicio · Informe).
+        const wpts = [];
+        tagged(doc, 'wpt').forEach((n) => {
+            const lat = parseFloat(n.getAttribute('lat')), lng = parseFloat(n.getAttribute('lon'));
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+            const txt = (tag) => { const e = tagged(n, tag)[0]; return e ? e.textContent.trim() : ''; };
+            const w = { name: txt('name'), desc: txt('desc') || txt('cmt'), ele: parseFloat(txt('ele')), type: txt('type'), lat, lng };
+            if (w.type === 'Subida' || w.type === 'Informe' || /^(Subida \d+ ·|Inicio · Informe)/.test(w.name)) return;
+            wpts.push(w);
+        });
+        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times, wpts };
     }
 
     // ---- "Planificador virtual": la única interfaz que el motor necesita ------------------------
@@ -2547,6 +2739,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         const coords = track.coords;
         return {
             trackName: track.name,
+            waypoints: track.wpts || [],
             times: track.times || null, // horas de los puntos (ms) para tiempos y velocidades reales
             currentRouteData: { coordinates: coords, voiceHints: [] },
             routesList: [{ coordinates: coords, name: track.name || 'Track de OruxMaps' }],
@@ -2585,7 +2778,18 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         if (document.getElementById('ox-boot-styles')) return;
         const st = document.createElement('style');
         st.id = 'ox-boot-styles';
-        st.textContent = 'body.ox-analysis-mode .maplibregl-marker:not(.ox-pulse-marker){display:none !important}'
+        st.textContent = 'body.ox-analysis-mode .maplibregl-marker:not(.ox-pulse-marker):not(.ox-keep-marker){display:none !important}'
+            + '.ox-wpt-pin{width:16px;height:16px;border-radius:50%;background:#ffb300;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer}'
+            + '.ox-stop-pin{min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;border-radius:10px;background:#546e7a;color:#fff;border:2px solid #fff;font:700 11px/16px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer}'
+            + '.ox-stop-pin.long{background:' + ACCENT + '}'
+            + '#ox-wpt-card{position:fixed;left:10px;right:64px;z-index:9150;max-height:32vh;overflow:auto;background:rgba(18,18,20,.98);color:#eee;border:1px solid rgba(255,179,0,.7);border-radius:12px;padding:10px 34px 10px 12px;font:13px/1.4 system-ui,sans-serif;box-shadow:0 6px 22px rgba(0,0,0,.55)}'
+            + '#ox-wpt-card h4{margin:0 0 3px;font-size:.95rem;color:#ffb300}'
+            + '#ox-wpt-card .m{color:#9aa;font-size:.78rem;margin-bottom:6px}'
+            + '#ox-wpt-card .x{position:absolute;top:4px;right:6px;background:none;border:none;color:#aaa;font-size:18px;padding:4px 8px;cursor:pointer}'
+            + '#ox-wpt-card a{color:#6cf;word-break:break-all}'
+            + '#ox-wpt-card .go{margin-top:8px;background:rgba(255,179,0,.15);color:#ffb300;border:1px solid rgba(255,179,0,.6);border-radius:8px;padding:6px 10px;font-size:.8rem;cursor:pointer}'
+            + '#ox-slope-legend{position:fixed;left:10px;z-index:9050;display:flex;gap:8px;flex-wrap:wrap;background:rgba(18,18,20,.88);color:#ddd;border-radius:8px;padding:5px 8px;font:11px/1 system-ui,sans-serif}'
+            + '#ox-slope-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}'
             // El modal de novedades de OtroMundo (se abre solo tras una actualización) no debe tapar el análisis.
             // Solo se oculta: al cerrar el análisis vuelve a mostrarse si seguía abierto.
             + 'body.ox-analysis-mode #planner-changelog-modal{display:none !important}';
@@ -2702,9 +2906,17 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             sheet.id = 'ox-map-sheet';
             sheet.style.top = (btn.offsetTop + btn.offsetHeight + 8) + 'px';
             const cur = getStyle();
+            let slopeOn = false;
+            try { slopeOn = localStorage.getItem('otromundo_orux_slope') === '1'; } catch (_) { /* sin almacenamiento */ }
+            const canSlope = !!(engine && engine._prof && engine._prof.hasEle);
             sheet.innerHTML = '<h4>Mapa base</h4>' + BASEMAPS.map(([v, n]) =>
-                `<label><input type="radio" name="ox-basemap" value="${v}"${v === cur ? ' checked' : ''}> ${n}</label>`).join('');
-            sheet.addEventListener('change', (e) => { if (e.target && e.target.name === 'ox-basemap') { apply(e.target.value); closeSheet(); } });
+                `<label><input type="radio" name="ox-basemap" value="${v}"${v === cur ? ' checked' : ''}> ${n}</label>`).join('')
+                + (canSlope ? `<h4 style="margin-top:10px">Track</h4><label><input type="checkbox" id="ox-slope-chk"${slopeOn ? ' checked' : ''}> Colorear por pendiente</label>` : '');
+            sheet.addEventListener('change', (e) => {
+                if (!e.target) return;
+                if (e.target.name === 'ox-basemap') { apply(e.target.value); closeSheet(); }
+                else if (e.target.id === 'ox-slope-chk' && engine) engine.setSlopeColor(e.target.checked);
+            });
             document.body.appendChild(sheet);
             document.addEventListener('pointerdown', outside, true);
         });
@@ -2746,7 +2958,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             try { window.RoutePlanner && typeof window.RoutePlanner.setEditUnlocked === 'function' && window.RoutePlanner.setEditUnlocked(false, true); } catch (e) { /* opcional */ }
 
             drawTrack(map, track.coords);
-            const redraw = () => { try { drawTrack(map, track.coords); } catch (e) { /* estilo en recarga */ } };
+            const redraw = () => {
+                try { drawTrack(map, track.coords); } catch (e) { /* estilo en recarga */ }
+                try { if (engine && engine.isOpen) engine.refreshSlopeLayer(); } catch (e) { /* estilo en recarga */ }
+            };
             map.on('styledata', redraw);
 
             engine = new window.OruxAnalyzerEngine(makeVirtualPlanner(track));
