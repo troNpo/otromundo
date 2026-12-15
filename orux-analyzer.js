@@ -57,7 +57,7 @@
     const CLIMB_DROP = 15;      // una bajada de este tamaño desde la cima cierra la subida
     const CLIMB_MAX_LIST = 8;
     const MOVING_MIN_MS = 0.25;  // m/s (~0,9 km/h): por debajo se considera parado (calibrado con un track real de Orux: 1h35 / 15,97 km/h)
-    const STOP_MIN_S = 60;      // una parada se lista a partir de 1 min (las de >10 min se resaltan)
+    const STOP_MIN_S = 180;     // una parada se lista a partir de 3 min (las de >10 min se resaltan)
     const VMAX_WINDOW_S = 10;   // la velocidad máxima se mide en ventanas de ≥10 s para no contar saltos del GPS
 
     const ALT_COLORS = ['#ff9800', '#ab47bc', '#4caf50']; // mismos que las alternativas del mapa
@@ -1103,7 +1103,9 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             let t0 = NaN;
             for (let i = 0; i < n; i++) if (Number.isFinite(times[i])) { t0 = times[i]; break; }
             let cur = null, prevEnd = t0;
+            const short = { n: 0, dur: 0 };
             const close = () => {
+                if (cur && cur.dur < STOP_MIN_S) { short.n++; short.dur += cur.dur; }
                 if (cur && cur.dur >= STOP_MIN_S) {
                     stops.push({ dist: prof.dist[cur.i], ele: prof.ele[cur.i], dur: cur.dur,
                         sinceStart: (cur.t - t0) / 1000, sinceLast: (cur.t - prevEnd) / 1000 });
@@ -1123,7 +1125,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 else cur = { i, t: times[i], dur: dt };
             }
             close();
-            return (prof._tx = { bandT, bandD, stops, stopSum: stops.reduce((a, x) => a + x.dur, 0) });
+            return (prof._tx = { bandT, bandD, stops, short, stopSum: stops.reduce((a, x) => a + x.dur, 0) });
         }
 
         // ---------------------------------------------------------------- pestaña 2: desglose
@@ -1202,11 +1204,11 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 }).join('');
                 if (tx) {
                     html += `<div class="ox-h">Paradas${tx.stops.length ? ` (${tx.stops.length} · ${fmtTime(tx.stopSum)})` : ''}</div>`;
-                    if (!tx.stops.length) html += `<div class="ox-note">No se detectan paradas de 1 min o más.</div>`;
+                    if (!tx.stops.length) html += `<div class="ox-note">No se detectan paradas de 3 min o más.</div>`;
                     else html += tx.stops.map((x, k) => `<div class="ox-seg" style="cursor:default"><span class="badge" style="background:${x.dur >= 600 ? ACCENT : '#555'}">${k + 1}</span>
 <div class="m"><b>km ${comma((x.dist / 1000).toFixed(1))} · ${fmtTime(x.dur)}</b><small>a ${fmtTime(x.sinceStart)} de la salida · ${fmtTime(x.sinceLast)} desde la anterior</small></div>
 <div class="n"><span>${Math.round(x.ele)} m</span></div></div>`).join('')
-                        + `<div class="ox-note">En rojo, las paradas de más de 10 min.</div>`;
+                        + `<div class="ox-note">Paradas de 3 min o más; en rojo, las de más de 10 min.${tx.short.n ? ` Además, ${tx.short.n} ${tx.short.n === 1 ? 'parada corta' : 'paradas cortas'} (${fmtTime(tx.short.dur)} en total).` : ''}</div>`;
                 }
             } else {
                 html += this._noEleMessage();
@@ -1824,7 +1826,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         tx.stops.map((x, k) => [String(k + 1), comma((x.dist / 1000).toFixed(1)), fmtTime(x.dur) + (x.dur >= 600 ? ' *' : ''),
                             Math.round(x.ele) + ' m', fmtTime(x.sinceStart), fmtTime(x.sinceLast)])
                     );
-                    font(6.5, false); ink(GRAY); text('* Parada de más de 10 min.', M, y); y += 4;
+                    font(6.5, false); ink(GRAY); text('Paradas de 3 min o más. * Más de 10 min.' + (tx.short.n ? ` Además, ${tx.short.n} ${tx.short.n === 1 ? 'parada corta' : 'paradas cortas'} (${fmtTime(tx.short.dur)} en total).` : ''), M, y); y += 4;
                 }
             } else {
                 font(8.5, false); ink(GRAY);
