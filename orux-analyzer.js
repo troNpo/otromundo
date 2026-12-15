@@ -2668,7 +2668,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             st.id = 'ox-map-btn-styles';
             st.textContent = `#ox-map-btn{position:fixed;right:12px;z-index:9050;width:42px;height:42px;border-radius:50%;border:1px solid rgba(${ACCENT_RGB},.7);`
                 + `background:rgba(18,18,20,.92);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.4)}`
-                + `#ox-map-btn img{width:22px;height:22px;filter:invert(1)}`
+                + `#ox-map-btn img{width:22px;height:22px}`
                 + `#ox-map-sheet{position:fixed;right:12px;z-index:9200;min-width:230px;max-width:calc(100vw - 24px);background:rgba(18,18,20,.98);color:#eee;`
                 + `border:1px solid rgba(${ACCENT_RGB},.6);border-radius:12px;padding:10px 12px;box-shadow:0 6px 22px rgba(0,0,0,.55);font:14px/1.3 system-ui,sans-serif}`
                 + `#ox-map-sheet h4{margin:0 0 8px;font-size:.8rem;color:${ACCENT};text-transform:uppercase;letter-spacing:.04em}`
