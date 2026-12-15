@@ -1483,6 +1483,26 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const wpLbl = document.createElement('label');
                 wpLbl.className = 'ex';
                 wpLbl.append(wpChk, ' Subidas como waypoints');
+                // KMZ con el informe PDF dentro (files/<nombre>.pdf) y enlace pulsable en el waypoint de inicio.
+                const pdfChk = document.createElement('input');
+                pdfChk.type = 'checkbox';
+                try { pdfChk.checked = localStorage.getItem('otromundo_orux_pdf_in_kmz') === '1'; } catch (_) { pdfChk.checked = false; }
+                const pdfLbl = document.createElement('label');
+                pdfLbl.className = 'ex';
+                pdfLbl.append(pdfChk, ' PDF dentro del KMZ');
+                if (canTrack && blob) bar.appendChild(pdfLbl);
+                const syncPdfLbl = () => { pdfLbl.style.display = sel.value === 'kmz' ? '' : 'none'; };
+                syncPdfLbl();
+                const OX_TOKEN = '@@OXPDFLINK@@';
+                const startWp = (pdfName) => {
+                    const pt = this._prof && this._prof.coords && this._prof.coords[0];
+                    if (!pt) return [];
+                    const prof = this._prof, ts = this._timeStats();
+                    const l = [OX_TOKEN, `Distancia ${fmtKm(prof.total)}`];
+                    if (prof.hasEle) l.push(`Desnivel +${Math.round(prof.gain)} m / -${Math.round(prof.loss)} m`);
+                    if (ts) l.push(`Tiempo ${fmtTime(ts.elapsed)} (en movimiento ${fmtTime(ts.moving)})`);
+                    return [{ name: 'Inicio · Informe de análisis', description: l.join('\n'), lat: pt[1], lon: pt[0], ele: prof.hasEle ? prof.ele[0] : undefined, type: 'Informe' }];
+                };
                 const climbWps = () => this._climbWaypoints();
                 const hasClimbs = canTrack && !!climbWps().length;
                 if (hasClimbs) bar.appendChild(wpLbl);
@@ -1492,12 +1512,29 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     const saved = { prov: EX._wpProviders, inc: EX.includePois };
                     EX._wpProviders = [];
                     EX.includePois = () => true;
-                    if (hasClimbs && wpChk.checked && typeof EX.registerWaypointProvider === 'function') {
-                        EX.registerWaypointProvider(climbWps, { id: 'ox-climbs' });
+                    const withPdf = fmt === 'kmz' && pdfChk.checked && !!blob;
+                    const pdfSafe = withPdf ? (getName().replace(/\.pdf$/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                        .replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'informe') + '.pdf' : '';
+                    if (typeof EX.registerWaypointProvider === 'function') {
+                        if (withPdf) EX.registerWaypointProvider(() => startWp(pdfSafe), { id: 'ox-start' });
+                        if (hasClimbs && wpChk.checked) EX.registerWaypointProvider(climbWps, { id: 'ox-climbs' });
                     }
                     try {
                         let payload;
-                        if (fmt === 'kmz') payload = await EX.buildKmzBlob(fname, this.planner);
+                        if (fmt === 'kmz') {
+                            payload = await EX.buildKmzBlob(fname, this.planner);
+                            if (withPdf) {
+                                const JSZipLib = await EX.ensureJSZip();
+                                const zip = await JSZipLib.loadAsync(payload);
+                                let kml = await zip.file('doc.kml').async('string');
+                                const link = `<a href="files/${pdfSafe}">&#128196; Abrir informe de an&#225;lisis (PDF)</a>`;
+                                if (kml.indexOf(OX_TOKEN) < 0) throw new Error('no se pudo enlazar el PDF en el KMZ');
+                                kml = kml.replace(OX_TOKEN, link);
+                                zip.file('doc.kml', kml);
+                                zip.file('files/' + pdfSafe, blob);
+                                payload = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.google-earth.kmz', compression: 'DEFLATE' });
+                            }
+                        }
                         else if (fmt === 'kml') payload = EX.buildKmlHierarchical(fname, this.planner, false);
                         else payload = EX.buildGpx(fname, this.planner);
                         return mkFile(fname, TRACK_MIME[fmt], payload);
@@ -1514,12 +1551,17 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         .then((f) => { if (extra === cur) msgEl.textContent = f ? baseMsg : baseMsg + ' · no se pudo preparar la ruta ' + fmt.toUpperCase(); return f; });
                     return cur.promise;
                 };
+                pdfChk.addEventListener('change', () => {
+                    try { localStorage.setItem('otromundo_orux_pdf_in_kmz', pdfChk.checked ? '1' : '0'); } catch (_) {}
+                    extra = null; prepare();
+                });
                 wpChk.addEventListener('change', () => {
                     try { localStorage.setItem('otromundo_orux_climb_wps', wpChk.checked ? '1' : '0'); } catch (_) {}
                     extra = null; prepare();
                 });
                 sel.addEventListener('change', () => {
                     try { localStorage.setItem('otromundo_stats_pdf_track', sel.value); } catch (_) {}
+                    syncPdfLbl();
                     prepare();
                 });
                 nm.firstChild.addEventListener('change', () => prepare());
