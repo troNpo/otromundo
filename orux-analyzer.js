@@ -417,8 +417,16 @@
     const TRAIL_COLOR = '#00e5ff'; // estela recorrida: cian para destacar sobre el track rojo
     const LOGO_URL = './ui-icons/logo_rojo.png';
     const SLOPE_HALF_WINDOW_M = 20; // ventana móvil total ≈ 40 m (20 atrás + 20 adelante)
-    const PLAY_SPEEDS = [1, 2, 4];
-    const PLAY_BASE_DURATION_SEC = 18; // duración total a 1× en segundos
+    const PLAY_SPEEDS = [1, 2, 4, 8];
+    const SIDE_MQ = '(orientation: landscape) and (max-height: 560px)'; // móvil apaisado: el panel pasa a un lateral
+    const PANEL_HEIGHTS = ['calc(62px + env(safe-area-inset-bottom,0px))', '50dvh', '86dvh'];
+    // Velocidad de la reproducción a 1×: proporcional a la longitud del track (así una ruta de 60 km no va a un ritmo
+    // desproporcionado respecto a una de 8 km), con un mínimo y un máximo de duración.
+    const PLAY_M_PER_SEC = 80;     // metros de track recorridos por segundo a 1×
+    const PLAY_MIN_SEC = 45;       // duración mínima a 1× (tracks cortos)
+    const PLAY_MAX_SEC = 240;      // duración máxima a 1× (tracks muy largos)
+    const PLAY_REAL_X = 60;        // modo tiempo real: 1× = 60 veces el tiempo real (con los mismos mínimos/máximos de duración)
+    const PLAY_STOP_KEEP_MS = 5 * 60 * 1000; // en modo tiempo real, las paradas largas se comprimen a como mucho 5 min de pista
 
     // ---- Utilidades -------------------------------------------------------------
     const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
@@ -553,6 +561,13 @@
 
             this._topbar.style.display = 'flex';
             this._panel.style.display = 'flex';
+            try { const v = parseInt(localStorage.getItem('otromundo_orux_panel'), 10); this._panelState = (v === 0 || v === 1 || v === 2) ? v : 1; } catch (_) { this._panelState = 1; }
+            try { this._pace = localStorage.getItem('otromundo_orux_pace') === 'time' ? 'time' : 'dist'; } catch (_) { this._pace = 'dist'; }
+            this._setTop();
+            this._applyPanelState(false);
+            this._mq = window.matchMedia ? window.matchMedia(SIDE_MQ) : null;
+            this._mqFn = () => this._onPanelResize();
+            if (this._mq && this._mq.addEventListener) this._mq.addEventListener('change', this._mqFn);
             this._render();
             // Espera al reflow para medir bien topbar/panel (iOS/PWA con dvh y safe-area).
             requestAnimationFrame(() => { if (this.isOpen) this.fitRoute(); });
@@ -569,6 +584,9 @@
             const p = this.planner, map = window.map;
 
             this._stopPlay();
+            this._wakeOff();
+            if (this._mq && this._mq.removeEventListener) this._mq.removeEventListener('change', this._mqFn);
+            this._mq = null;
             this._closePdfBar();
             this._playDist = 0;
             this._followCamera = false;
@@ -616,6 +634,102 @@
             this._fitCoords(coords);
         }
 
+        _side() { return !!(window.matchMedia && window.matchMedia(SIDE_MQ).matches); }
+
+        // Márgenes del mapa según dónde esté el panel (abajo, o a la derecha en apaisado).
+        _pad(extra) {
+            const top = (this._topbar ? this._topbar.offsetHeight : 48) + extra;
+            if (this._side()) return { top, bottom: extra, left: extra, right: (this._panel ? this._panel.offsetWidth : Math.round(window.innerWidth * 0.46)) + extra };
+            return { top, bottom: (this._panel ? this._panel.offsetHeight : Math.round(window.innerHeight * 0.5)) + extra, left: extra, right: extra };
+        }
+
+        _setTop() {
+            const h = this._topbar ? this._topbar.offsetHeight : 56;
+            document.documentElement.style.setProperty('--ox-top', h + 'px');
+        }
+
+        // ---- Persiana: 0 = cerrada (solo cápsula), 1 = media, 2 = alta ----
+        _applyPanelState(animate) {
+            const p = this._panel; if (!p) return;
+            p.classList.toggle('ox-drag', false);
+            p.classList.toggle('ox-collapsed', this._panelState === 0);
+            p.style.setProperty('--ox-ph', PANEL_HEIGHTS[this._panelState]);
+            const prof = this._prof, txt = document.getElementById('ox-mini-txt');
+            if (txt && prof && !txt.dataset.live) txt.textContent = `${fmtKm(prof.total)}` + (prof.hasEle ? ` · +${Math.round(prof.gain)} m / -${Math.round(prof.loss)} m` : '');
+            clearTimeout(this._panelTimer);
+            this._panelTimer = setTimeout(() => this._onPanelResize(), animate ? 260 : 0);
+        }
+
+        _setPanelState(n, persist = true) {
+            this._panelState = n;
+            if (persist) { try { localStorage.setItem('otromundo_orux_panel', String(n)); } catch (_) { /* sin almacenamiento */ } }
+            this._applyPanelState(true);
+        }
+
+        _onPanelResize() {
+            if (!this.isOpen) return;
+            this._setTop();
+            try { this.refreshSlopeLayer(); } catch (_) { /* ignorar */ }
+            const bar = document.getElementById('ox-pdf-bar');
+            if (bar && !this._side()) bar.style.bottom = ((this._panel ? this._panel.offsetHeight : 0) + 10) + 'px';
+            if (this._card) this._card.style.top = ((this._topbar ? this._topbar.offsetHeight : 52) + 10) + 'px';
+            if (!this._followCamera) this.fitRoute();
+        }
+
+        _initPanelDrag() {
+            const grip = this._panel.querySelector('#ox-grip');
+            const mini = this._panel.querySelector('#ox-mini-play');
+            let drag = null;
+            const bounds = () => [62 + 10, Math.round(window.innerHeight * 0.5), Math.round(window.innerHeight * 0.86)];
+            grip.addEventListener('pointerdown', (e) => {
+                if (this._side()) return;
+                drag = { y: e.clientY, h: this._panel.offsetHeight, moved: false };
+                try { grip.setPointerCapture(e.pointerId); } catch (_) { /* ignorar */ }
+                this._panel.classList.add('ox-drag');
+            });
+            grip.addEventListener('pointermove', (e) => {
+                if (!drag) return;
+                const dy = drag.y - e.clientY;
+                if (Math.abs(dy) > 6) drag.moved = true;
+                const h = Math.max(56, Math.min(Math.round(window.innerHeight * 0.9), drag.h + dy));
+                this._panel.style.setProperty('--ox-ph', h + 'px');
+            });
+            const end = (e) => {
+                if (!drag) return;
+                const d = drag; drag = null;
+                this._panel.classList.remove('ox-drag');
+                if (!d.moved) { this._setPanelState(this._panelState === 0 ? 1 : 0); return; }
+                const h = this._panel.offsetHeight, b = bounds();
+                let n = 0, best = Infinity;
+                b.forEach((v, i) => { const dd = Math.abs(v - h); if (dd < best) { best = dd; n = i; } });
+                const dy = d.y - (e && e.clientY != null ? e.clientY : d.y);
+                if (Math.abs(dy) >= 40 && n === this._panelState) n = Math.max(0, Math.min(2, this._panelState + (dy > 0 ? 1 : -1))); // gesto rápido: al menos un escalón
+                this._setPanelState(n);
+            };
+            grip.addEventListener('pointerup', end);
+            grip.addEventListener('pointercancel', end);
+            mini.addEventListener('click', () => { if (this._playing) this._stopPlay(); else this._startPlay(); });
+        }
+
+        // ---- Pantalla encendida durante Play / Seguir ----
+        async _wakeOn() {
+            try {
+                if (!('wakeLock' in navigator) || this._wake) return;
+                this._wake = await navigator.wakeLock.request('screen');
+                this._wake.addEventListener('release', () => { this._wake = null; });
+                if (!this._wakeVis) {
+                    this._wakeVis = () => { if (document.visibilityState === 'visible' && this.isOpen && (this._playing || this._followCamera)) this._wakeOn(); };
+                    document.addEventListener('visibilitychange', this._wakeVis);
+                }
+            } catch (e) { /* no disponible o denegado */ }
+        }
+
+        _wakeOff() {
+            try { if (this._wake) this._wake.release(); } catch (_) { /* ignorar */ }
+            this._wake = null;
+            if (this._wakeVis) { document.removeEventListener('visibilitychange', this._wakeVis); this._wakeVis = null; }
+        }
+
         _fitCoords(coords) {
             const map = window.map;
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -626,11 +740,7 @@
             try {
                 map.stop();
                 map.fitBounds([[minX, minY], [maxX, maxY]], {
-                    padding: {
-                        top: (this._topbar ? this._topbar.offsetHeight : 48) + 32,
-                        bottom: (this._panel ? this._panel.offsetHeight : Math.round(window.innerHeight * 0.5)) + 32,
-                        left: 32, right: 32
-                    },
+                    padding: this._pad(32),
                     maxZoom: 17, duration: 500
                 });
             } catch (e) { console.warn('RouteStats: fitBounds falló', e); }
@@ -840,9 +950,24 @@ body.ox-analysis-mode .maplibregl-ctrl {
 #ox-stats-topbar button{background:rgba(${ACCENT_RGB},.14);color:${ACCENT};border:1px solid rgba(${ACCENT_RGB},.5);border-radius:8px;
   padding:6px 10px;font-size:.78rem;font-weight:bold;cursor:pointer;white-space:nowrap}
 #ox-stats-topbar button.ox-primary{background:${ACCENT};color:#fff;border-color:${ACCENT}}
-#ox-stats-panel{position:fixed;left:0;right:0;bottom:0;height:50vh;height:50dvh;z-index:9000;display:none;flex-direction:column;
+#ox-stats-panel{position:fixed;left:0;right:0;bottom:0;height:50vh;height:var(--ox-ph,50dvh);transition:height .22s ease;z-index:9000;display:none;flex-direction:column;
   background:#121214;border-top:1.5px solid rgba(${ACCENT_RGB},.55);border-radius:16px 16px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.5);
   font-family:sans-serif;color:#eee;box-sizing:border-box;padding-bottom:env(safe-area-inset-bottom,0px)}
+#ox-stats-panel.ox-drag{transition:none}
+#ox-stats-panel .ox-grip{flex-shrink:0;height:24px;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+#ox-stats-panel .ox-grip i{width:46px;height:5px;border-radius:3px;background:rgba(255,255,255,.38)}
+#ox-stats-panel .ox-mini{display:none;flex-shrink:0;align-items:center;gap:10px;padding:0 12px 6px;font-size:.82rem;color:#ddd;min-height:32px}
+#ox-stats-panel .ox-mini button{flex-shrink:0;width:36px;height:30px;border-radius:8px;border:1px solid rgba(${ACCENT_RGB},.6);background:rgba(${ACCENT_RGB},.16);color:${ACCENT};font-size:.9rem;cursor:pointer;padding:0}
+#ox-stats-panel .ox-mini span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+#ox-stats-panel.ox-collapsed .ox-mini{display:flex}
+#ox-stats-panel.ox-collapsed .ox-tabs,#ox-stats-panel.ox-collapsed #ox-body{display:none}
+@media (orientation: landscape) and (max-height: 560px){
+  #ox-stats-panel{left:auto;top:var(--ox-top,56px);width:46vw;height:auto !important;border-radius:16px 0 0 0;border-left:1.5px solid rgba(${ACCENT_RGB},.55);padding-bottom:0;padding-right:env(safe-area-inset-right,0px);box-shadow:-6px 0 20px rgba(0,0,0,.5)}
+  #ox-stats-panel .ox-grip,#ox-stats-panel .ox-mini{display:none !important}
+  #ox-stats-panel.ox-collapsed .ox-tabs{display:flex}
+  #ox-stats-panel.ox-collapsed #ox-body{display:flex}
+  .ox-pdf-bar{right:calc(46vw + 10px) !important;bottom:10px !important}
+}
 #ox-stats-panel .ox-tabs{display:flex;gap:6px;padding:8px 10px 6px;flex-shrink:0}
 #ox-stats-panel .ox-tab{flex:1;background:rgba(255,255,255,.05);color:#aaa;border:none;border-radius:8px;padding:8px 4px;
   font-size:.8rem;font-weight:bold;cursor:pointer}
@@ -949,7 +1074,10 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 this._topbar.dataset.ready = '1';
             }
             if (!this._panel.dataset.ready) {
-                this._panel.innerHTML = `<div class="ox-tabs" id="ox-tabs"></div><div id="ox-body"></div>`;
+                this._panel.innerHTML = `<div class="ox-grip" id="ox-grip" title="Arrastra para subir o bajar el panel"><i></i></div>
+<div class="ox-mini" id="ox-mini"><button type="button" id="ox-mini-play" aria-label="Reproducir">▶</button><span id="ox-mini-txt"></span></div>
+<div class="ox-tabs" id="ox-tabs"></div><div id="ox-body"></div>`;
+                this._initPanelDrag();
                 this._panel.querySelector('#ox-tabs').addEventListener('click', (e) => {
                     if (e.target.closest('#ox-btn-pdf')) { this.exportPdf(); return; }
                     const b = e.target.closest('.ox-tab');
@@ -1036,7 +1164,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
 <div class="ox-player">
   <button type="button" class="ox-play-btn" id="ox-btn-play">${this._playing ? '⏸ Pausa' : '▶ Play'}</button>
   <button type="button" id="ox-btn-speed">${PLAY_SPEEDS[this._playSpeedIdx]}×</button>
-  <button type="button" id="ox-btn-follow" class="${this._followCamera ? 'active' : ''}">Seguir</button>
+${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pace === 'time' ? 'active' : ''}" title="Ritmo de la reproducción: por distancia o a tiempo real acelerado">${this._pace === 'time' ? 'Real' : 'Dist.'}</button>\n` : ''}  <button type="button" id="ox-btn-follow" class="${this._followCamera ? 'active' : ''}">Seguir</button>
   <button type="button" id="ox-btn-measure" class="${this._measure ? 'active' : ''}">Medir</button>
   <div class="ox-prog"><div id="ox-prog-fill"></div></div>
 </div>`;
@@ -1091,10 +1219,19 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 this._playSpeedIdx = (this._playSpeedIdx + 1) % PLAY_SPEEDS.length;
                 e.currentTarget.textContent = `${PLAY_SPEEDS[this._playSpeedIdx]}×`;
             });
+            const paceBtn = body.querySelector('#ox-btn-pace');
+            if (paceBtn) paceBtn.addEventListener('click', (e) => {
+                this._pace = this._pace === 'time' ? 'dist' : 'time';
+                try { localStorage.setItem('otromundo_orux_pace', this._pace); } catch (_) { /* sin almacenamiento */ }
+                e.currentTarget.textContent = this._pace === 'time' ? 'Real' : 'Dist.';
+                e.currentTarget.classList.toggle('active', this._pace === 'time');
+                this._updateScrub(this._playDist, true);
+            });
             body.querySelector('#ox-btn-follow').addEventListener('click', (e) => {
                 this._followCamera = !this._followCamera;
                 e.currentTarget.classList.toggle('active', this._followCamera);
-                if (this._followCamera) this._updateScrub(this._playDist, true, true);
+                if (this._followCamera) { this._wakeOn(); this._updateScrub(this._playDist, true, true); }
+                else if (!this._playing) this._wakeOff();
             });
         }
 
@@ -1104,16 +1241,28 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             if (this._playDist >= prof.total - 1) this._playDist = 0;
             this._playing = true;
             this._playLastTs = performance.now();
+            this._wakeOn();
             const btn = document.getElementById('ox-btn-play');
             if (btn) btn.textContent = '⏸ Pausa';
+            const mp = document.getElementById('ox-mini-play'); if (mp) mp.textContent = '⏸';
 
             const step = (now) => {
                 if (!this._playing || !this.isOpen) return;
                 const dt = Math.min(0.1, (now - this._playLastTs) / 1000);
                 this._playLastTs = now;
 
-                const mPerSec = (prof.total / PLAY_BASE_DURATION_SEC) * PLAY_SPEEDS[this._playSpeedIdx];
-                this._playDist = Math.min(prof.total, this._playDist + mPerSec * dt);
+                const baseSec = Math.max(PLAY_MIN_SEC, Math.min(PLAY_MAX_SEC, prof.total / PLAY_M_PER_SEC));
+                const tl = this._pace === 'time' ? this._timeline() : null;
+                if (tl) {
+                    // El estado es el tiempo virtual: en una parada la distancia no cambia, así que no se puede deducir de ella.
+                    if (this._playV == null || Math.abs(this._playDist - (this._playVDist || 0)) > 0.5) this._playV = this._vtOfDist(tl, this._playDist);
+                    this._playV += dt * tl.F * PLAY_SPEEDS[this._playSpeedIdx];
+                    this._playDist = this._playV >= tl.total ? prof.total : this._distOfVt(tl, this._playV);
+                    this._playVDist = this._playDist;
+                } else {
+                    const mPerSec = (prof.total / baseSec) * PLAY_SPEEDS[this._playSpeedIdx];
+                    this._playDist = Math.min(prof.total, this._playDist + mPerSec * dt);
+                }
                 this._updateScrub(this._playDist);
 
                 if (this._playDist >= prof.total) {
@@ -1130,6 +1279,8 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             if (this._playRaf) { cancelAnimationFrame(this._playRaf); this._playRaf = null; }
             const btn = document.getElementById('ox-btn-play');
             if (btn) btn.textContent = '▶ Play';
+            const mp = document.getElementById('ox-mini-play'); if (mp) mp.textContent = '▶';
+            if (!this._followCamera) this._wakeOff();
         }
 
         // Rejilla + ejes (compartida por la gráfica de perfil y la comparativa).
@@ -1252,10 +1403,13 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
 
             const cap = document.getElementById('ox-capsule');
             if (cap) {
-                cap.innerHTML = `<b>${fmtKm(d)}</b> · quedan ${fmtKm(prof.total - d)} | <b>${Math.round(ele)} m</b> | `
-                    + `<b style="color:${BANDS[bandOf(slope)].color}">${fmtPct(slope, true)}</b>`;
+                const clock = this._clockAt(d), stp = this._stopAt(d);
+                cap.innerHTML = `<b>${fmtKm(d)}</b>${clock ? ' <span style="color:#9aa">' + clock + '</span>' : ''} · quedan ${fmtKm(prof.total - d)} | <b>${Math.round(ele)} m</b> | `
+                    + (stp ? `<b style="color:#ffb300">Parada ${fmtTime(stp.dur)}</b>` : `<b style="color:${BANDS[bandOf(slope)].color}">${fmtPct(slope, true)}</b>`);
                 cap.style.transform = 'none';
                 cap.style.left = clamp(x - cap.offsetWidth / 2, 4, Math.max(4, g.W - cap.offsetWidth - 4)) + 'px';
+                const mt = document.getElementById('ox-mini-txt');
+                if (mt) { mt.innerHTML = cap.innerHTML; mt.dataset.live = '1'; }
             }
 
             this._updateTrail(i, lng, lat, smooth);
@@ -1274,9 +1428,8 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 if (!this._markerOnMap) { this._scrubberMarker.addTo(map); this._markerOnMap = true; }
 
                 if (this._followCamera) {
-                    const topPad = this._topbar ? this._topbar.offsetHeight : 48;
-                    const botPad = this._panel ? this._panel.offsetHeight : Math.round(window.innerHeight * 0.5);
-                    const camOpts = { center: [lng, lat], offset: [0, (topPad - botPad) / 2], duration: this._playing && !smooth ? 0 : 250 };
+                    const pd = this._pad(0);
+                    const camOpts = { center: [lng, lat], offset: [(pd.left - pd.right) / 2, (pd.top - pd.bottom) / 2], duration: this._playing && !smooth ? 0 : 250 };
                     if (zoomIn && map.getZoom() < 14.5) camOpts.zoom = 14.5;
                     map.easeTo(camOpts);
                 }
@@ -1483,6 +1636,76 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             }).filter(Boolean);
         }
 
+        // ---- Reproducción a ritmo real (solo con horas válidas) ----
+        // Línea de tiempo "virtual": las horas del track con las paradas largas comprimidas (pausa simbólica).
+        _timeline() {
+            const prof = this._prof, times = this.planner.times;
+            if (!prof || !this._timeStats()) return null;
+            if (prof._tl !== undefined) return prof._tl;
+            const n = prof.n, T = new Float64Array(n);
+            const known = [];
+            for (let i = 0; i < n; i++) if (Number.isFinite(times[i])) known.push(i);
+            if (known.length < 2) return (prof._tl = null);
+            for (let i = 0; i < n; i++) {
+                if (Number.isFinite(times[i])) { T[i] = times[i]; continue; }
+                let a = -1, b = -1;
+                for (let k = 0; k < known.length; k++) { if (known[k] < i) a = known[k]; else { b = known[k]; break; } }
+                if (a < 0) T[i] = times[known[0]];
+                else if (b < 0) T[i] = times[known[known.length - 1]];
+                else T[i] = times[a] + (times[b] - times[a]) * ((i - a) / (b - a));
+            }
+            for (let i = 1; i < n; i++) if (T[i] < T[i - 1]) T[i] = T[i - 1];
+            const tx = this._timeExtras();
+            const scale = new Float64Array(n); scale.fill(1);
+            if (tx) tx.stops.forEach((st) => {
+                const raw = T[st.i1] - T[st.i0];
+                if (raw > PLAY_STOP_KEEP_MS) { const k = PLAY_STOP_KEEP_MS / raw; for (let i = st.i0; i < st.i1; i++) scale[i] = k; }
+            });
+            const vt = new Float64Array(n);
+            for (let i = 1; i < n; i++) vt[i] = vt[i - 1] + (T[i] - T[i - 1]) * scale[i - 1];
+            const total = vt[n - 1];
+            if (!(total > 0)) return (prof._tl = null);
+            const baseSec = Math.max(PLAY_MIN_SEC, Math.min(PLAY_MAX_SEC, total / 1000 / PLAY_REAL_X));
+            return (prof._tl = { T, vt, total, F: total / baseSec }); // F: ms de pista por segundo de reproducción a 1×
+        }
+
+        _vtOfDist(tl, d) {
+            const prof = this._prof;
+            const i = Math.min(prof.n - 2, floorIdx(prof.dist, d));
+            const seg = prof.dist[i + 1] - prof.dist[i];
+            const t = seg > 0 ? clamp((d - prof.dist[i]) / seg, 0, 1) : 0;
+            return tl.vt[i] + (tl.vt[i + 1] - tl.vt[i]) * t;
+        }
+
+        _distOfVt(tl, v) {
+            const prof = this._prof, vt = tl.vt;
+            let lo = 0, hi = prof.n - 1;
+            while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (vt[mid] <= v) lo = mid; else hi = mid; }
+            const span = vt[hi] - vt[lo];
+            const t = span > 0 ? clamp((v - vt[lo]) / span, 0, 1) : 0;
+            return prof.dist[lo] + (prof.dist[hi] - prof.dist[lo]) * t;
+        }
+
+        // Hora local del track (HH:MM) en la distancia d, o '' si no hay horas válidas.
+        _clockAt(d) {
+            const tl = this._timeline();
+            if (!tl) return '';
+            const prof = this._prof;
+            const i = Math.min(prof.n - 2, floorIdx(prof.dist, d));
+            const seg = prof.dist[i + 1] - prof.dist[i];
+            const t = seg > 0 ? clamp((d - prof.dist[i]) / seg, 0, 1) : 0;
+            const dt = new Date(tl.T[i] + (tl.T[i + 1] - tl.T[i]) * t);
+            return String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+        }
+
+        // Parada (de las listadas, ≥ 3 min) que contiene la distancia d.
+        _stopAt(d) {
+            const tx = this._timeExtras(), prof = this._prof;
+            if (!tx) return null;
+            const i = Math.min(prof.n - 2, floorIdx(prof.dist, d));
+            return tx.stops.find((st) => i >= st.i0 && i <= st.i1) || null;
+        }
+
         // Con horas reales en el GPX: velocidad/tiempo en movimiento por banda de pendiente y lista de paradas.
         _timeExtras() {
             const prof = this._prof, times = this.planner.times;
@@ -1495,10 +1718,10 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             for (let i = 0; i < n; i++) if (Number.isFinite(times[i])) { t0 = times[i]; break; }
             let cur = null, prevEnd = t0;
             const short = { n: 0, dur: 0 };
-            const close = () => {
+            const close = (iEnd) => {
                 if (cur && cur.dur < STOP_MIN_S) { short.n++; short.dur += cur.dur; }
                 if (cur && cur.dur >= STOP_MIN_S) {
-                    stops.push({ dist: prof.dist[cur.i], ele: prof.ele[cur.i], dur: cur.dur, lng: prof.coords[cur.i][0], lat: prof.coords[cur.i][1],
+                    stops.push({ dist: prof.dist[cur.i], ele: prof.ele[cur.i], dur: cur.dur, lng: prof.coords[cur.i][0], lat: prof.coords[cur.i][1], i0: cur.i, i1: iEnd,
                         sinceStart: (cur.t - t0) / 1000, sinceLast: (cur.t - prevEnd) / 1000 });
                     prevEnd = cur.t + cur.dur * 1000;
                 }
@@ -1509,13 +1732,13 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 const dt = (times[i + 1] - times[i]) / 1000, len = prof.dist[i + 1] - prof.dist[i];
                 if (!(dt > 0)) continue;
                 if (len / dt >= MOVING_MIN_MS) {
-                    close();
+                    close(i);
                     const b = bandOf((prof.slope[i] + prof.slope[i + 1]) / 2);
                     bandT[b] += dt; bandD[b] += len;
                 } else if (cur) cur.dur += dt;
                 else cur = { i, t: times[i], dur: dt };
             }
-            close();
+            close(n - 1);
             return (prof._tx = { bandT, bandD, stops, short, stopSum: stops.reduce((a, x) => a + x.dur, 0) });
         }
 
@@ -1805,7 +2028,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const bar = document.createElement('div');
             bar.id = 'ox-pdf-bar';
             bar.className = 'ox-pdf-bar';
-            bar.style.bottom = ((this._panel ? this._panel.offsetHeight : 0) + 10) + 'px';
+            bar.style.bottom = ((this._panel && !this._side() ? this._panel.offsetHeight : 0) + 10) + 'px';
             bar.innerHTML = `<span class="msg">${esc(msg)}</span>`;
             const addBtn = (label, fn) => {
                 const b = document.createElement('button');
@@ -2055,8 +2278,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 for (const c of coords) { if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1]; }
                 map.stop();
                 map.fitBounds([[minX, minY], [maxX, maxY]], {
-                    padding: { top: (this._topbar ? this._topbar.offsetHeight : 48) + 32,
-                        bottom: (this._panel ? this._panel.offsetHeight : Math.round(window.innerHeight * 0.5)) + 32, left: 32, right: 32 },
+                    padding: this._pad(32),
                     maxZoom: 17, duration: 0, bearing: 0, pitch: 0 });
                 await new Promise((res) => {
                     const to = setTimeout(res, 4000);
@@ -2103,7 +2325,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const rx = canvas.width / canvas.clientWidth, ry = canvas.height / canvas.clientHeight;
             const topH = this._topbar ? this._topbar.offsetHeight : 0;
             const bottomY = window.innerHeight - (this._panel ? this._panel.offsetHeight : 0);
-            const sy = Math.round(topH * ry), sw = canvas.width, sh = Math.round((bottomY - topH) * ry);
+            const sideW = this._side() && this._panel ? this._panel.offsetWidth : 0;
+            const sy = Math.round(topH * ry), sw = canvas.width - Math.round(sideW * rx), sh = Math.round(((this._side() ? window.innerHeight : bottomY) - topH) * ry);
             if (sh < 80) return null;
             const scale = Math.min(1, 1400 / sw);
             const w = Math.round(sw * scale), h = Math.round(sh * scale);
@@ -2612,7 +2835,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (this._slopeOn && this.isOpen !== false && this._panel) {
                 if (!lg) { lg = document.createElement('div'); lg.id = 'ox-slope-legend'; document.body.appendChild(lg); }
                 lg.innerHTML = BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('');
-                lg.style.bottom = (this._panel.offsetHeight + 10) + 'px';
+                lg.style.bottom = ((this._side() ? 0 : this._panel.offsetHeight) + 10) + 'px';
             } else if (lg) lg.remove();
         }
 
@@ -2779,6 +3002,12 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         const st = document.createElement('style');
         st.id = 'ox-boot-styles';
         st.textContent = 'body.ox-analysis-mode .maplibregl-marker:not(.ox-pulse-marker):not(.ox-keep-marker){display:none !important}'
+            + '@media (orientation: landscape) and (max-height: 560px){body.ox-analysis-mode #ox-map-btn,body.ox-analysis-mode #ox-map-sheet{right:calc(46vw + 12px)}body.ox-analysis-mode #ox-wpt-card{right:calc(46vw + 64px)}}'
+            // Píldora de atribuciones de OtroMundo: se mantiene (la atribución del mapa es obligatoria), pero con el estilo del análisis
+            // y colocada justo debajo de la cabecera.
+            + 'body.ox-analysis-mode #otromundo-map-attribution-pill{top:calc(var(--ox-top,56px) + 10px) !important;left:12px !important;z-index:9050 !important;border-color:' + ACCENT + ' !important}'
+            + 'body.ox-analysis-mode #otromundo-map-attribution-pill img{filter:brightness(0) invert(1) !important}'
+            + 'body.ox-analysis-mode #otromundo-attribution-more{color:' + ACCENT + ' !important}'
             + '.ox-wpt-pin{width:16px;height:16px;border-radius:50%;background:#ffb300;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer}'
             + '.ox-stop-pin{min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;border-radius:10px;background:#546e7a;color:#fff;border:2px solid #fff;font:700 11px/16px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer}'
             + '.ox-stop-pin.long{background:' + ACCENT + '}'

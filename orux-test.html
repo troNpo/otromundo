@@ -67,6 +67,28 @@
         .sw-badge.ready .sw-dot {
             background: #22c55e;
         }
+        .quick-box {
+            background: #19191d;
+            border: 1px solid #2e2e36;
+            border-radius: 12px;
+            padding: 14px;
+            margin: 16px 0 8px;
+        }
+        .quick-box-title {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: #e4e4e7;
+            margin-bottom: 4px;
+        }
+        .quick-box p {
+            font-size: 0.8rem;
+            margin: 0 0 10px;
+        }
+        .btn-row {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
         label { display: block; font-weight: 600; margin: 18px 0 8px; color: #e4e4e7; }
         input[type="file"], textarea {
             width: 100%;
@@ -97,7 +119,19 @@
             transition: opacity 0.15s ease;
         }
         button:active { opacity: 0.85; }
-        hr { border: none; border-top: 1px solid #26262e; margin: 26px 0; }
+        .btn-row button {
+            margin-top: 0;
+            flex: 1 1 180px;
+            font-size: 0.9rem;
+            padding: 11px 12px;
+        }
+        button.secondary {
+            background: #27272f;
+            color: #e4e4e7;
+            border: 1px solid #383842;
+            font-weight: 600;
+        }
+        hr { border: none; border-top: 1px solid #26262e; margin: 24px 0; }
     </style>
 </head>
 <body>
@@ -112,6 +146,15 @@
     <div id="swStatus" class="sw-badge">
         <span class="sw-dot"></span>
         <span id="swText">Activando receptor offline (Service Worker)…</span>
+    </div>
+
+    <div class="quick-box">
+        <div class="quick-box-title">Prueba rápida en local (Spck)</div>
+        <p>Genera un track GPX de ~18 km (con puerto de montaña, tiempos y waypoints) para probar la persiana, el modo apaisado y el PDF al instante.</p>
+        <div class="btn-row">
+            <button type="button" id="btnSampleDirect">Abrir directo (IndexedDB)</button>
+            <button type="button" id="btnSampleSw" class="secondary">Probar vía POST SW</button>
+        </div>
     </div>
 
     <form id="fileForm" action="./analyze" method="post" enctype="multipart/form-data">
@@ -129,6 +172,10 @@
     </form>
 
     <script>
+        const DB_NAME = 'otromundo-orux';
+        const STORE = 'inbox';
+        const KEY = 'last';
+
         (async () => {
             const badge = document.getElementById('swStatus');
             const text = document.getElementById('swText');
@@ -137,7 +184,8 @@
                 return;
             }
             try {
-                await navigator.serviceWorker.register('./sw.js', { scope: './' });
+                const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+                reg.update().catch(() => {});
                 await navigator.serviceWorker.ready;
                 badge.classList.add('ready');
                 text.textContent = 'Receptor listo · ya puedes enviar el track';
@@ -145,6 +193,92 @@
                 text.textContent = 'Error activando Service Worker: ' + (err.message || err);
             }
         })();
+
+        function writeInbox(gpx, filename) {
+            return new Promise((resolve, reject) => {
+                const rq = indexedDB.open(DB_NAME, 1);
+                rq.onupgradeneeded = () => {
+                    if (!rq.result.objectStoreNames.contains(STORE)) {
+                        rq.result.createObjectStore(STORE);
+                    }
+                };
+                rq.onsuccess = () => {
+                    const db = rq.result;
+                    const tx = db.transaction(STORE, 'readwrite');
+                    tx.objectStore(STORE).put({ gpx, filename: filename || 'Ruta_Prueba_Orux.gpx', ts: Date.now() }, KEY);
+                    tx.oncomplete = () => { db.close(); resolve(); };
+                    tx.onerror = () => { db.close(); reject(tx.error); };
+                };
+                rq.onerror = () => reject(rq.error);
+            });
+        }
+
+        function buildSampleGpx() {
+            const pts = [];
+            const total = 180;
+            const startLat = 37.3450;
+            const startLon = -5.9320;
+            const t0 = Date.now() - total * 15000;
+
+            for (let i = 0; i <= total; i++) {
+                const f = i / total;
+                const lat = startLat + f * 0.085 + Math.sin(f * Math.PI * 3) * 0.012;
+                const lon = startLon + f * 0.110 + Math.cos(f * Math.PI * 2) * 0.015;
+                const ele = Math.round(
+                    (35 + Math.sin(f * Math.PI) * 390 + Math.sin(f * Math.PI * 7) * 18) * 10
+                ) / 10;
+                const time = new Date(t0 + i * 15000).toISOString();
+                pts.push(`      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"><ele>${ele}</ele><time>${time}</time></trkpt>`);
+            }
+
+            const mid = pts[90].match(/lat="([^"]+)" lon="([^"]+)"/);
+            return `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="OruxMaps Test" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="${startLat.toFixed(6)}" lon="${startLon.toFixed(6)}"><ele>35</ele><name>Salida Prueba</name><desc>Punto de inicio de la ruta local</desc></wpt>
+  <wpt lat="${mid[1]}" lon="${mid[2]}"><ele>425</ele><name>Alto del Mirador</name><desc>Cota máxima del recorrido</desc></wpt>
+  <trk>
+    <name>Ruta Prueba Orux · Local</name>
+    <trkseg>
+${pts.join('\n')}
+    </trkseg>
+  </trk>
+</gpx>`;
+        }
+
+        function postGpxToAnalyze(gpxText, fileName) {
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = './analyze';
+            form.style.display = 'none';
+
+            const fGpx = document.createElement('input');
+            fGpx.type = 'hidden';
+            fGpx.name = 'gpx';
+            fGpx.value = gpxText;
+
+            const fName = document.createElement('input');
+            fName.type = 'hidden';
+            fName.name = 'name';
+            fName.value = fileName || 'track_prueba.gpx';
+
+            form.appendChild(fGpx);
+            form.appendChild(fName);
+            document.body.appendChild(form);
+            form.submit();
+        }
+
+        document.getElementById('btnSampleDirect').addEventListener('click', async () => {
+            try {
+                await writeInbox(buildSampleGpx(), 'Ruta_Prueba_Orux.gpx');
+                window.location.href = './index.html?orux=1';
+            } catch (err) {
+                alert('Error escribiendo en IndexedDB: ' + (err.message || err));
+            }
+        });
+
+        document.getElementById('btnSampleSw').addEventListener('click', () => {
+            postGpxToAnalyze(buildSampleGpx(), 'Ruta_Prueba_Orux.gpx');
+        });
 
         // En iOS Safari, un <input type="file"> dentro de multipart/form-data bloquea el cuerpo en el SW.
         // Leemos el archivo como texto y lo enviamos como POST urlencoded a ./analyze para que pase siempre por orux-sw.js.
@@ -156,25 +290,7 @@
             e.preventDefault();
             try {
                 const gpxText = await file.text();
-                const form = document.createElement('form');
-                form.method = 'POST';
-                form.action = './analyze';
-                form.style.display = 'none';
-
-                const fGpx = document.createElement('input');
-                fGpx.type = 'hidden';
-                fGpx.name = 'gpx';
-                fGpx.value = gpxText;
-
-                const fName = document.createElement('input');
-                fName.type = 'hidden';
-                fName.name = 'name';
-                fName.value = file.name;
-
-                form.appendChild(fGpx);
-                form.appendChild(fName);
-                document.body.appendChild(form);
-                form.submit();
+                postGpxToAnalyze(gpxText, file.name);
             } catch (err) {
                 alert('No se pudo leer el archivo: ' + (err.message || err));
             }
