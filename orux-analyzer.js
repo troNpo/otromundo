@@ -409,7 +409,7 @@
     const CLIMB_MAX_LIST = 8;
     const MOVING_MIN_MS = 0.25;  // m/s (~0,9 km/h): por debajo se considera parado (calibrado con un track real de Orux: 1h35 / 15,97 km/h)
     const STOP_MIN_S = 180;     // una parada se lista a partir de 3 min (las de >10 min se resaltan)
-    const VMAX_WINDOW_S = 10;   // la velocidad máxima se mide en ventanas de ≥10 s para no contar saltos del GPS
+    const VMAX_WINDOW_S = 20;   // la velocidad máxima se mide en ventanas de ≥20 s para no contar saltos del GPS (con 20 s coincide con la de Orux: 35,54 vs 35,51 km/h)
 
     const ALT_COLORS = ['#ff9800', '#ab47bc', '#4caf50']; // mismos que las alternativas del mapa
     const ACCENT = '#ff3b30';      // rojo OruxMaps
@@ -481,6 +481,12 @@
         while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] >= x) hi = mid; else lo = mid + 1; }
         return lo;
     }
+    function fmtPace(v) { // v en m/s -> "5:12 min/km"
+        let sec = Math.round(1000 / v);
+        if (!isFinite(sec) || sec > 5999) return '—';
+        return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + ' min/km';
+    }
+
     function niceStep(range) {
         if (!(range > 0)) return 1;
         const pow = Math.pow(10, Math.floor(Math.log10(range)));
@@ -496,6 +502,10 @@
             this._prev = null;
             this._tab = 'profile';
             this._paceKmh = PACES[0].kmh;
+            try { this._fillOn = localStorage.getItem('ox-fill') !== '0'; } catch (_) { this._fillOn = true; }
+            this._unitPref = 'auto';   // 'auto' | 'pace' (min/km) | 'speed' (km/h)
+            this._segMode = 'climbs';  // pestaña Subidas: 'climbs' | 'descents' | 'km'
+            this._kmStep = null;       // null = automático
             this._selectedSeg = null;
             this._scrubberMarker = null;
             this._markerOnMap = false;
@@ -1094,8 +1104,10 @@ body.ox-analysis-mode .maplibregl-ctrl {
             const sub = document.getElementById('ox-track-subtitle');
             if (!sub) return;
             const name = (this.planner && this.planner.trackName) ? String(this.planner.trackName).trim() : '';
+            const act = (this.planner && this.planner.activity) ? String(this.planner.activity).trim() : '';
             if (name) {
                 sub.textContent = name;
+                if (act) { const sp = document.createElement('span'); sp.style.cssText = 'color:#9a9a9a'; sp.textContent = ' · ' + act; sub.appendChild(sp); }
                 sub.style.display = 'block';
             } else {
                 sub.textContent = '';
@@ -1155,7 +1167,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
         _renderProfileTab(body) {
             if (!this._prof.hasEle) { body.innerHTML = this._noEleMessage(); return; }
             body.innerHTML = `<div class="ox-legend">${BANDS.map((b) =>
-                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}</div>
+                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}<button type="button" class="ox-chip${this._fillOn ? ' active' : ''}" id="ox-fill-btn" style="margin-left:auto;padding:2px 9px" title="Colorear el cuerpo de la gráfica según la pendiente">Relleno</button></div>
 <div class="ox-chart-wrap" id="ox-chart-wrap">
   <div class="ox-capsule" id="ox-capsule">${this._hintHtml()}</div>
   <svg id="ox-chart" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -1169,6 +1181,14 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
   <div class="ox-prog"><div id="ox-prog-fill"></div></div>
 </div>`;
             this._drawProfileChart();
+            const fb = body.querySelector('#ox-fill-btn');
+            if (fb) fb.addEventListener('click', () => {
+                this._fillOn = !this._fillOn;
+                try { localStorage.setItem('ox-fill', this._fillOn ? '1' : '0'); } catch (_) {}
+                fb.classList.toggle('active', this._fillOn);
+                this._drawProfileChart(); this._drawRange(true, true);
+                if (this._playDist > 0 && !this._measure) this._updateScrub(this._playDist);
+            });
             this._drawRange(true, true);
             if (this._playDist > 0 && !this._measure) this._updateScrub(this._playDist);
 
@@ -1321,6 +1341,18 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             return idx;
         }
 
+        // Pendiente suavizada para el relleno de color: ventana ≈ 1 % del track (mín. 80 m), así el barómetro no
+        // convierte el relleno en un código de barras. Devuelve la pendiente (%) de cada muestra de `s`.
+        _fillSlopes(prof, s) {
+            const w = Math.max(80, prof.total / 100) / 2;
+            return s.map((i) => {
+                const d = prof.dist[i];
+                const a = floorIdx(prof.dist, Math.max(0, d - w)), b = floorIdx(prof.dist, Math.min(prof.total, d + w));
+                const len = prof.dist[b] - prof.dist[a];
+                return len > 10 ? ((prof.ele[b] - prof.ele[a]) / len) * 100 : 0;
+            });
+        }
+
         _drawProfileChart() {
             const wrap = document.getElementById('ox-chart-wrap');
             const svg = document.getElementById('ox-chart');
@@ -1346,8 +1378,27 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 if (!cur || cur.band !== band) { cur = { band, idx: [a, b] }; runs.push(cur); }
                 else cur.idx.push(b);
             }
-            const curve = runs.map((r) =>
+            const fillOn = this._fillOn;
+            const curve = fillOn
+                ? `<path d="M${s.map(pt).join(' L')}" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>`
+                : runs.map((r) =>
                 `<path d="M${r.idx.map(pt).join(' L')}" fill="none" stroke="${BANDS[r.band].color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
+
+            // Relleno del cuerpo: degradado horizontal con el color de la pendiente de cada punto, y máscara vertical
+            // que lo desvanece desde la curva hacia la base.
+            let fillDefs = '', fillPath = `<path d="${area}" fill="url(#ox-grad)"/>`;
+            if (fillOn) {
+                const x0 = g.xOf(0), x1 = g.xOf(prof.total), span = Math.max(1, x1 - x0);
+                const fs = this._fillSlopes(prof, s);
+                const stops = s.map((i, k) => {
+                    const sl = fs[k];
+                    return `<stop offset="${clamp((g.xOf(prof.dist[i]) - x0) / span, 0, 1).toFixed(4)}" stop-color="${BANDS[bandOf(sl)].color}"/>`;
+                }).join('');
+                fillDefs = `<linearGradient id="ox-fillh" gradientUnits="userSpaceOnUse" x1="${x0.toFixed(1)}" y1="0" x2="${x1.toFixed(1)}" y2="0">${stops}</linearGradient>`
+                    + `<linearGradient id="ox-fillv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient>`
+                    + `<mask id="ox-fillm" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}"><path d="${area}" fill="url(#ox-fillv)"/></mask>`;
+                fillPath = `<rect x="0" y="0" width="${W}" height="${H}" fill="url(#ox-fillh)" mask="url(#ox-fillm)"/>`;
+            }
 
             // Hitos: puntos con nombre propio o POI vinculado.
             let marks = '';
@@ -1375,9 +1426,9 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             }
 
             svg.innerHTML = `<defs><linearGradient id="ox-grad" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="${ACCENT}" stop-opacity=".22"/><stop offset="1" stop-color="${ACCENT}" stop-opacity="0"/></linearGradient></defs>`
+<stop offset="0" stop-color="${ACCENT}" stop-opacity=".22"/><stop offset="1" stop-color="${ACCENT}" stop-opacity="0"/></linearGradient>${fillDefs}</defs>`
                 + this._gridSvg(g, prof.total)
-                + `<path d="${area}" fill="url(#ox-grad)"/>` + curve + marks
+                + fillPath + curve + marks
                 + `<rect id="ox-range-rect" y="${g.pt}" height="${g.ph}" fill="rgba(255,235,59,.14)" stroke="#ffeb3b" stroke-width="1" visibility="hidden"/>`
                 + `<line id="ox-scrub-line" y1="${g.pt}" y2="${H - g.pb}" stroke="#fff" stroke-width="1.2" stroke-dasharray="3 2" visibility="hidden"/>`
                 + `<circle id="ox-scrub-dot" r="4.5" fill="${ACCENT}" stroke="#fff" stroke-width="2" visibility="hidden"/>`;
@@ -1536,27 +1587,46 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             return prof._climbs;
         }
 
-        // Recorre la altitud con una máquina de estados: una subida se cierra cuando se baja CLIMB_DROP m desde la cima.
-        _findClimbs(prof) {
-            const { ele, dist, slope, n } = prof;
+        // Umbrales adaptados al propio track: con 200 m de desnivel total una subida "destacada" es de ~16 m, no de 40 m.
+        // Mínimo 10 m (por debajo es ruido del barómetro) y máximo 40 m (rutas de montaña).
+        _runParams(total) {
+            const minGain = Math.max(10, Math.min(CLIMB_MIN_GAIN, total * 0.08));
+            const t = (minGain - 10) / (CLIMB_MIN_GAIN - 10);       // 0 (track llano) … 1 (track de montaña)
+            return { minGain, minAvg: 1.5 + t * (CLIMB_MIN_AVG - 1.5), drop: Math.max(4, Math.min(CLIMB_DROP, minGain * 0.375)),
+                     trim: Math.max(1, Math.min(3, minGain * 0.075)) };
+        }
+
+        _getDescents(prof) {
+            if (!prof._descents) prof._descents = this._findClimbs(prof, -1);
+            return prof._descents;
+        }
+
+        // Recorre la altitud con una máquina de estados: una subida se cierra cuando se baja `drop` m desde la cima.
+        // dir = -1 aplica lo mismo a las bajadas (altitud y pendiente invertidas; gain/avg/max salen en positivo).
+        _findClimbs(prof, dir) {
+            dir = dir === -1 ? -1 : 1;
+            const { dist, n } = prof;
+            const ele = dir === 1 ? prof.ele : prof.ele.map((v) => -v);
+            const slope = dir === 1 ? prof.slope : prof.slope.map((v) => -v);
+            const P = this._runParams(dir === 1 ? prof.gain : prof.loss);
             const out = [];
             let start = 0, peak = 0;
             const finish = (a, b) => {
                 let a2 = a;
-                for (let k = a; k < b; k++) { if (ele[k] <= ele[a] + 3) a2 = k; else break; }
+                for (let k = a; k < b; k++) { if (ele[k] <= ele[a] + P.trim) a2 = k; else break; }
                 a = a2;
                 const len = dist[b] - dist[a], gain = ele[b] - ele[a];
                 if (b <= a || len <= 0) return;
                 const avg = (gain / len) * 100;
-                if (gain < CLIMB_MIN_GAIN || avg < CLIMB_MIN_AVG) return;
+                if (gain < P.minGain || avg < P.minAvg) return;
                 let mx = -Infinity;
                 for (let k = a; k <= b; k++) if (slope[k] > mx) mx = slope[k];
                 const acc = this._gainLoss(ele, a, b, 2).up;
-                out.push({ a, b, d0: dist[a], d1: dist[b], len, gain: Math.max(acc, gain), avg, max: mx, z0: ele[a], z1: ele[b] });
+                out.push({ a, b, d0: dist[a], d1: dist[b], len, gain: Math.max(acc, gain), avg, max: mx, z0: prof.ele[a], z1: prof.ele[b] });
             };
             for (let k = 1; k < n; k++) {
                 if (ele[k] > ele[peak]) peak = k;
-                else if (ele[peak] - ele[k] >= CLIMB_DROP) { finish(start, peak); start = peak = k; }
+                else if (ele[peak] - ele[k] >= P.drop) { finish(start, peak); start = peak = k; }
                 else if (ele[k] < ele[start]) { start = peak = k; }
             }
             finish(start, peak);
@@ -1742,6 +1812,35 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             return (prof._tx = { bandT, bandD, stops, short, stopSum: stops.reduce((a, x) => a + x.dur, 0) });
         }
 
+        // ---------------------------------------------------------------- ritmo (min/km) o velocidad (km/h)
+        // Automático según la velocidad media en movimiento: a pie (<8 km/h) ritmo; en bici (≥12 km/h) velocidad;
+        // entre medias (correr, bici lenta) se muestran ambos. El usuario puede forzar uno con los botones.
+        _activityKind() {
+            const a = String((this.planner && this.planner.activity) || '').toLowerCase();
+            if (!a) return null;
+            if (/bici|cicl|bike|cycl|mtb|btt|coche|moto|car\b|drive|kayak|canoa|vela|barco|esqu[ií]|ski|patin|skate/.test(a)) return 'speed';
+            if (/senderis|pie|camin|corr|run|trail|trek|hik|walk|excursi|monta[ñn]ismo|alpinis|paseo/.test(a)) return 'pace';
+            return null;
+        }
+
+        _unitMode(ts) {
+            if (this._unitPref === 'pace' || this._unitPref === 'speed') return this._unitPref;
+            const kind = this._activityKind();
+            if (kind) return kind;
+            const v = ts ? ts.avgMoving * 3.6 : 0;
+            return v < 8 ? 'pace' : v >= 12 ? 'speed' : 'both';
+        }
+
+        _speedFmt(ts) {
+            const mode = this._unitMode(ts);
+            return (v) => {
+                const sp = comma((v * 3.6).toFixed(1)) + ' km/h';
+                if (!(v > 0)) return mode === 'pace' ? '—' : sp;
+                const pc = fmtPace(v);
+                return mode === 'pace' ? pc : mode === 'both' ? pc + ' · ' + sp : sp;
+            };
+        }
+
         // ---------------------------------------------------------------- pestaña 2: desglose
         _summaryData() {
             const p = this.planner, prof = this._prof, r = this._activeRoute();
@@ -1755,7 +1854,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             const pace = PACES.find((x) => x.kmh === this._paceKmh) || PACES[0];
             const climbSec = e ? (gain / pace.climb) * 3600 : 0;
             const ts = isOriginal ? this._timeStats() : null; // con horas en el GPX: tiempos reales, sin estimar
-            const kmh = (v) => comma((v * 3.6).toFixed(1)) + ' km/h';
+            const kmh = this._speedFmt(ts);
             let time;
             if (ts) time = fmtTime(ts.elapsed);
             else if (isOriginal) time = fmtTime(prof.total / (pace.kmh * 1000 / 3600) + climbSec);
@@ -1790,8 +1889,12 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 `<div class="ox-card"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
 
             if (ts) {
-                const when = new Date(ts.start).toLocaleString('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-                html += `<div class="ox-note">Tiempos y velocidades medidos con las horas del GPX (inicio: ${when}). En movimiento se descartan las paradas (por debajo de 1 km/h aprox.).</div>`;
+                const validDate = new Date(ts.start).getFullYear() >= 2005 && ts.start <= Date.now() + 864e5; // fechas absurdas (reloj sin ajustar: 2000…) no se muestran
+                const when = validDate ? new Date(ts.start).toLocaleString('es-ES', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+                const um = this._unitPref;
+                html += `<div class="ox-chips">${[['auto', 'Auto'], ['pace', 'min/km'], ['speed', 'km/h']].map(([k, l]) =>
+                    `<button type="button" class="ox-chip${um === k ? ' active' : ''}" data-unit="${k}">${l}</button>`).join('')}</div>`;
+                html += `<div class="ox-note">Tiempos y velocidades medidos con las horas del GPX${when ? ` (inicio: ${when})` : ''}. En movimiento se descartan las paradas (por debajo de 1 km/h aprox.).</div>`;
             } else if (isOriginal) {
                 html += `<div class="ox-h">Ritmo para el tiempo estimado</div><div class="ox-chips">${PACES.map((pc) =>
                     `<button type="button" class="ox-chip${pc.kmh === this._paceKmh ? ' active' : ''}" data-kmh="${pc.kmh}">${pc.label} · ${pc.kmh} km/h</button>`).join('')}</div>`
@@ -1831,7 +1934,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             body.innerHTML = html;
 
             body.querySelectorAll('.ox-chip').forEach((c) => c.addEventListener('click', () => {
-                this._paceKmh = parseFloat(c.dataset.kmh);
+                if (c.dataset.unit) this._unitPref = c.dataset.unit; else this._paceKmh = parseFloat(c.dataset.kmh);
                 const st = body.scrollTop;
                 this._render();
                 this._body.scrollTop = st;
@@ -1900,35 +2003,87 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 + profs.map((pr, i) => (i === act ? '' : path(pr, i))).join('') + path(profs[act], act);
         }
 
-        // ---------------------------------------------------------------- pestaña 3: tramos = subidas destacadas
-        // Un track de Orux no trae segmentos, así que los tramos son las subidas destacadas del propio perfil
-        // (_getClimbs). Al pulsar uno se resalta en el mapa y se encuadra.
+        // ---------------------------------------------------------------- pestaña 3: subidas / bajadas / parciales por km
+        // Un track de Orux no trae segmentos: se usan las subidas y bajadas destacadas del propio perfil (umbral adaptado
+        // al desnivel del track) y los parciales por distancia. Al pulsar una fila se resalta en el mapa y se encuadra.
+        _kmStepAuto(total) { return total < 3000 ? 500 : total <= 40000 ? 1000 : total <= 100000 ? 5000 : 10000; }
+
+        _kmSplits(prof, step) {
+            const { dist, ele, n } = prof, times = this.planner.times, out = [];
+            const idxAt = (d) => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (dist[m] < d) lo = m + 1; else hi = m; } return lo; };
+            for (let d0 = 0; d0 < prof.total - 1; d0 += step) {
+                const d1 = Math.min(d0 + step, prof.total);
+                const a = idxAt(d0), b = idxAt(d1);
+                if (b <= a) continue;
+                const len = dist[b] - dist[a];
+                const gl = prof.hasEle ? this._gainLoss(ele, a, b, 2) : { up: 0, down: 0 };
+                const sec = Number.isFinite(times[a]) && Number.isFinite(times[b]) && times[b] > times[a] ? (times[b] - times[a]) / 1000 : 0;
+                out.push({ a, b, d0: dist[a], d1: dist[b], len, up: gl.up, down: gl.down, avg: prof.hasEle && len > 0 ? ((ele[b] - ele[a]) / len) * 100 : 0, sec,
+                    partial: d1 - d0 < step * 0.98 });
+            }
+            return out;
+        }
+
         _renderSegmentsTab(body) {
             const prof = this._prof;
-            if (!prof.hasEle) { body.innerHTML = this._noEleMessage(); return; }
-            const climbs = this._getClimbs(prof);
-            if (!climbs.length) {
-                body.innerHTML = `<div class="ox-note" style="margin:18px 4px;font-size:.82rem;color:#bbb">Este track no tiene subidas destacadas `
-                    + `(se buscan subidas de al menos ${CLIMB_MIN_GAIN} m de desnivel y ${comma(String(CLIMB_MIN_AVG))} % de pendiente media).</div>`;
-                return;
-            }
+            const ts = this._timeStats();
+            const mode = (this._segMode === 'km' || prof.hasEle) ? this._segMode : 'km';
             const times = this.planner.times;
-            const durOf = (c) => (this._timeStats() && Number.isFinite(times[c.a]) && Number.isFinite(times[c.b]) && times[c.b] > times[c.a]
+            const fmtSp = this._speedFmt(ts);
+            const tabs = [['climbs', 'Subidas'], ['descents', 'Bajadas'], ['km', 'Parciales km']];
+            let html = `<div class="ox-chips">${tabs.map(([k, l]) => `<button type="button" class="ox-chip${mode === k ? ' active' : ''}" data-seg="${k}">${l}</button>`).join('')}</div>`;
+            let items = [];
+            const durOf = (c) => (ts && Number.isFinite(times[c.a]) && Number.isFinite(times[c.b]) && times[c.b] > times[c.a]
                 ? '⏱ ' + fmtTime((times[c.b] - times[c.a]) / 1000) : '');
-            const sum = climbs.reduce((t, c) => t + c.gain, 0);
-            const share = prof.gain > 0 ? Math.min(100, Math.round((sum / prof.gain) * 100)) : 0;
-            body.innerHTML = `<div class="ox-legend" style="padding-top:0">${BANDS.map((b) =>
-                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}</div>`
-                + `<div class="ox-note" style="margin:0 0 8px">${climbs.length} ${climbs.length === 1 ? 'subida destacada' : 'subidas destacadas'}: `
-                + `<b style="color:#fff">+${fmtM(sum)}</b>${share ? ` (${share} % del desnivel positivo)` : ''}.</div>`
-                + climbs.map((c, i) => `<div class="ox-seg" data-climb="${i}">
-<span class="badge" style="background:${BANDS[bandOf(c.avg)].color}">${i + 1}</span>
-<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${fmtPct(c.avg, true)} · máx ${fmtPct(c.max, true)}</small>${durOf(c) ? `<small>${durOf(c)}</small>` : ''}</div>
-<div class="n"><span style="color:#81c784">+${Math.round(c.gain)} m</span><small>${Math.round(c.z0)} → ${Math.round(c.z1)} m</small></div></div>`).join('')
-                + `<div class="ox-note">Pulsa una subida para verla en el mapa; púlsala de nuevo para quitar el resalte. El color indica la pendiente media.</div>`;
 
-            body.querySelectorAll('[data-climb]').forEach((el) => el.addEventListener('click', () => {
-                const i = parseInt(el.dataset.climb, 10), c = climbs[i];
+            if (mode === 'km') {
+                const auto = this._kmStepAuto(prof.total);
+                const step = this._kmStep || auto;
+                const steps = [500, 1000, 5000, 10000].filter((x) => x < prof.total * 1.001 || x === auto);
+                html += `<div class="ox-chips">${steps.map((x) => `<button type="button" class="ox-chip${x === step ? ' active' : ''}" data-step="${x}">${x < 1000 ? x + ' m' : (x / 1000) + ' km'}</button>`).join('')}</div>`;
+                items = this._kmSplits(prof, step);
+                const rows = items.map((c, i) => {
+                    const sp = c.sec ? `<small>⏱ ${fmtTime(c.sec)} · ${fmtSp(c.len / c.sec)}</small>` : '';
+                    const col = prof.hasEle ? BANDS[bandOf(c.avg)].color : '#555';
+                    return `<div class="ox-seg" data-item="${i}"><span class="badge" style="background:${col}">${i + 1}</span>
+<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)}${prof.hasEle ? ' · media ' + fmtPct(c.avg, true) : ''}${c.partial ? ' (último tramo)' : ''}</small>${sp}</div>
+<div class="n">${prof.hasEle ? `<span style="color:#81c784">+${Math.round(c.up)} m</span><small style="color:#e57373">−${Math.round(c.down)} m</small>` : ''}</div></div>`;
+                }).join('');
+                html += rows + `<div class="ox-note">Parciales cada ${step < 1000 ? step + ' m' : (step / 1000) + ' km'}${ts ? ' con las horas del GPX' : ''}. Pulsa uno para verlo en el mapa.</div>`;
+            } else {
+                if (!prof.hasEle) { body.innerHTML = this._noEleMessage(); return; }
+                const down = mode === 'descents';
+                items = down ? this._getDescents(prof) : this._getClimbs(prof);
+                const P = this._runParams(down ? prof.loss : prof.gain);
+                if (!items.length) {
+                    html += `<div class="ox-note" style="margin:18px 4px;font-size:.82rem;color:#bbb">Este track no tiene ${down ? 'bajadas' : 'subidas'} destacadas `
+                        + `(se buscan de al menos ${Math.round(P.minGain)} m de desnivel y ${comma(P.minAvg.toFixed(1))} % de pendiente media, ajustado al desnivel del track).</div>`;
+                } else {
+                    const sum = items.reduce((t, c) => t + c.gain, 0), tot = down ? prof.loss : prof.gain;
+                    const share = tot > 0 ? Math.min(100, Math.round((sum / tot) * 100)) : 0;
+                    const sgn = down ? '−' : '+';
+                    html += `<div class="ox-legend" style="padding-top:0">${BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}</div>`
+                        + `<div class="ox-note" style="margin:0 0 8px">${items.length} ${down ? (items.length === 1 ? 'bajada destacada' : 'bajadas destacadas') : (items.length === 1 ? 'subida destacada' : 'subidas destacadas')}: `
+                        + `<b style="color:#fff">${sgn}${fmtM(sum)}</b>${share ? ` (${share} % del desnivel ${down ? 'negativo' : 'positivo'})` : ''}.</div>`
+                        + items.map((c, i) => `<div class="ox-seg" data-item="${i}">
+<span class="badge" style="background:${BANDS[bandOf(down ? -c.avg : c.avg)].color}">${i + 1}</span>
+<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${down ? '−' : ''}${fmtPct(c.avg, true).replace(/^\+/, '')} · máx ${down ? '−' : ''}${fmtPct(c.max, true).replace(/^\+/, '')}</small>${durOf(c) ? `<small>${durOf(c)}${ts && durOf(c) ? ' · ' + fmtSp(c.len / ((times[c.b] - times[c.a]) / 1000)) : ''}</small>` : ''}</div>
+<div class="n"><span style="color:${down ? '#e57373' : '#81c784'}">${sgn}${Math.round(c.gain)} m</span><small>${Math.round(c.z0)} → ${Math.round(c.z1)} m</small></div></div>`).join('')
+                        + `<div class="ox-note">Pulsa una fila para verla en el mapa; púlsala de nuevo para quitar el resalte. El color indica la pendiente media.</div>`;
+                }
+            }
+            body.innerHTML = html;
+
+            body.querySelectorAll('[data-seg]').forEach((el) => el.addEventListener('click', () => {
+                this._segMode = el.dataset.seg; this._selectedClimb = null; this._removeHighlight(); this.fitRoute();
+                this._renderSegmentsTab(body);
+            }));
+            body.querySelectorAll('[data-step]').forEach((el) => el.addEventListener('click', () => {
+                this._kmStep = parseInt(el.dataset.step, 10); this._selectedClimb = null; this._removeHighlight(); this.fitRoute();
+                this._renderSegmentsTab(body);
+            }));
+            body.querySelectorAll('[data-item]').forEach((el) => el.addEventListener('click', () => {
+                const i = parseInt(el.dataset.item, 10), c = items[i];
                 if (this._selectedClimb === i) {
                     this._selectedClimb = null; this._removeHighlight(); this.fitRoute();
                 } else {
@@ -1938,7 +2093,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     this._setHighlight(slice);
                     this._fitCoords(slice);
                 }
-                body.querySelectorAll('[data-climb]').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.climb, 10) === this._selectedClimb));
+                body.querySelectorAll('[data-item]').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.item, 10) === this._selectedClimb));
             }));
         }
 
@@ -2460,7 +2615,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             text(new Date().toLocaleDateString(L.locale, { day: 'numeric', month: 'long', year: 'numeric' }), M + CW, 11, { align: 'right' });
             y = 29;
             font(8.5, false); ink(GRAY);
-            text(fmtTpl(L.ptsTrack, { n: prof.n, dist: fmtKm(prof.total) }), M, y);
+            text(fmtTpl(L.ptsTrack, { n: prof.n, dist: fmtKm(prof.total) }) + (p.activity ? '  ·  ' + String(p.activity).slice(0, 40) : ''), M, y);
             y += 4;
 
             // ---------- mapa o croquis ----------
@@ -2508,17 +2663,26 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const cx = M + 9, cw = CW - 11;
                 const f = frame(cx, y, cw, H, prof.total, prof.min, prof.max);
                 const s = this._samples(prof);
-                const rel = [[0, f.yOf(prof.ele[s[0]]) - f.bottom]];
-                let px = cx, py = f.yOf(prof.ele[s[0]]);
-                s.forEach((i) => { const nx = f.xOf(prof.dist[i]), ny = f.yOf(prof.ele[i]); rel.push([nx - px, ny - py]); px = nx; py = ny; });
-                rel.push([0, f.bottom - py]);
-                fill([253, 232, 231]); doc.lines(rel, cx, f.bottom, [1, 1], 'F', true);
-                doc.setLineWidth(0.6);
+                // Relleno por pendiente: columnas con el color de la banda, más intensas junto a la curva y más suaves hacia la base.
+                const mix = (c, t) => c.map((v) => Math.round(255 - (255 - v) * t));
+                const colStep = Math.max(1, Math.floor(s.length / 260)), SL = 7, fs = this._fillSlopes(prof, s);
+                for (let k = 0; k < s.length - 1; k += colStep) {
+                    const a = s[k], b = s[Math.min(s.length - 1, k + colStep)];
+                    const x0 = f.xOf(prof.dist[a]), x1 = f.xOf(prof.dist[b]);
+                    const yTop = Math.min(f.yOf(prof.ele[a]), f.yOf(prof.ele[b]));
+                    const h = f.bottom - yTop;
+                    if (h <= 0.05 || x1 <= x0) continue;
+                    const base = rgb(BANDS[bandOf(fs[k])].color);
+                    for (let j = 0; j < SL; j++) {
+                        fill(mix(base, 0.62 - 0.52 * (j / (SL - 1))));
+                        doc.rect(x0, yTop + (h * j) / SL, x1 - x0 + 0.15, h / SL + 0.12, 'F');
+                    }
+                }
+                doc.setLineWidth(0.55);
                 try { doc.setLineCap('round'); } catch (_) {}
+                stroke([40, 40, 44]);
                 for (let k = 0; k < s.length - 1; k++) {
-                    const a = s[k], b = s[k + 1];
-                    stroke(rgb(BANDS[bandOf((prof.slope[a] + prof.slope[b]) / 2)].color));
-                    doc.line(f.xOf(prof.dist[a]), f.yOf(prof.ele[a]), f.xOf(prof.dist[b]), f.yOf(prof.ele[b]));
+                    doc.line(f.xOf(prof.dist[s[k]]), f.yOf(prof.ele[s[k]]), f.xOf(prof.dist[s[k + 1]]), f.yOf(prof.ele[s[k + 1]]));
                 }
                 const dot = (i, c, label, dy) => {
                     const x = f.xOf(prof.dist[i]), yy = f.yOf(prof.ele[i]);
@@ -2954,7 +3118,15 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (w.type === 'Subida' || w.type === 'Informe' || /^(Subida \d+ ·|Inicio · Informe)/.test(w.name)) return;
             wpts.push(w);
         });
-        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times, wpts };
+        // Tipo de actividad: <type> del trk, o "Tipo: ..." en la descripción (Orux lo escribe ahí).
+        let activity = '';
+        const typeNode = tagged(doc, 'trk').map((t) => tagged(t, 'type')[0]).find(Boolean);
+        if (typeNode) activity = typeNode.textContent.trim();
+        if (!activity) {
+            const descs = tagged(doc, 'trk').concat(tagged(doc, 'metadata')).map((t) => tagged(t, 'desc')[0]).filter(Boolean);
+            for (const d of descs) { const m = /Tipo:\s*([^<\n\r]+)/i.exec(d.textContent); if (m) { activity = m[1].trim(); break; } }
+        }
+        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times, wpts, activity: activity.slice(0, 60) };
     }
 
     // ---- "Planificador virtual": la única interfaz que el motor necesita ------------------------
@@ -2962,6 +3134,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         const coords = track.coords;
         return {
             trackName: track.name,
+            activity: track.activity || '',
             waypoints: track.wpts || [],
             times: track.times || null, // horas de los puntos (ms) para tiempos y velocidades reales
             currentRouteData: { coordinates: coords, voiceHints: [] },
