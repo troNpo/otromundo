@@ -49,6 +49,26 @@
         it: 'Italiano'
     };
 
+    // Sección "Segmentos" del PDF (solo con 2 o más <trkseg>).
+    const PDF_SEG_I18N = {
+        es: { sec: 'Segmentos del track', cols: ['#', 'Segmento', 'Distancia', 'Desnivel +/-', 'T. movimiento', 'Pausa posterior'], total: 'Total' },
+        en: { sec: 'Track segments', cols: ['#', 'Segment', 'Distance', 'Ascent/Descent', 'Moving time', 'Pause after'], total: 'Total' },
+        fr: { sec: 'Segments du tracé', cols: ['#', 'Segment', 'Distance', 'Dénivelé +/-', 'Temps en mouv.', 'Pause après'], total: 'Total' },
+        de: { sec: 'Track-Segmente', cols: ['#', 'Segment', 'Strecke', 'Hm +/-', 'Bewegungszeit', 'Pause danach'], total: 'Gesamt' },
+        pt: { sec: 'Segmentos do track', cols: ['#', 'Segmento', 'Distância', 'Desnível +/-', 'T. em movimento', 'Pausa depois'], total: 'Total' },
+        it: { sec: 'Segmenti della traccia', cols: ['#', 'Segmento', 'Distanza', 'Dislivello +/-', 'T. in movimento', 'Pausa dopo'], total: 'Totale' }
+    };
+
+    // Secciones de potencia y cadencia del PDF.
+    const PDF_SENS_I18N = {
+        es: { pow: 'Potencia', cad: 'Cadencia', avg: 'Media', avgNz: 'Pedaleando', max: 'Máx.', np: 'Normalizada', work: 'Trabajo', zero: 'A 0 W', noPedal: 'Sin pedalear', time: 'Distribución del tiempo', legPow: 'Línea naranja: potencia (media de ≈15 s). Línea gris: altitud (sin escala).', legCad: 'Línea azul: cadencia (media de ≈15 s). Línea gris: altitud (sin escala).', npNote: 'Potencia normalizada: media móvil de 30 s elevada a la cuarta.' },
+        en: { pow: 'Power', cad: 'Cadence', avg: 'Average', avgNz: 'Pedalling', max: 'Max', np: 'Normalized', work: 'Work', zero: 'At 0 W', noPedal: 'Not pedalling', time: 'Time distribution', legPow: 'Orange line: power (≈15 s average). Grey line: elevation (no scale).', legCad: 'Blue line: cadence (≈15 s average). Grey line: elevation (no scale).', npNote: 'Normalized power: 30 s rolling average raised to the fourth power.' },
+        fr: { pow: 'Puissance', cad: 'Cadence', avg: 'Moyenne', avgNz: 'En pédalant', max: 'Max', np: 'Normalisée', work: 'Travail', zero: 'À 0 W', noPedal: 'Sans pédaler', time: 'Répartition du temps', legPow: 'Ligne orange : puissance (moyenne ≈15 s). Ligne grise : altitude (sans échelle).', legCad: 'Ligne bleue : cadence (moyenne ≈15 s). Ligne grise : altitude (sans échelle).', npNote: 'Puissance normalisée : moyenne glissante de 30 s élevée à la puissance 4.' },
+        de: { pow: 'Leistung', cad: 'Trittfrequenz', avg: 'Mittel', avgNz: 'Beim Treten', max: 'Max', np: 'Normalisiert', work: 'Arbeit', zero: 'Bei 0 W', noPedal: 'Ohne Treten', time: 'Zeitverteilung', legPow: 'Orange Linie: Leistung (Mittel ≈15 s). Graue Linie: Höhe (ohne Skala).', legCad: 'Blaue Linie: Trittfrequenz (Mittel ≈15 s). Graue Linie: Höhe (ohne Skala).', npNote: 'Normalisierte Leistung: gleitender 30-s-Mittelwert hoch vier.' },
+        pt: { pow: 'Potência', cad: 'Cadência', avg: 'Média', avgNz: 'A pedalar', max: 'Máx.', np: 'Normalizada', work: 'Trabalho', zero: 'A 0 W', noPedal: 'Sem pedalar', time: 'Distribuição do tempo', legPow: 'Linha laranja: potência (média de ≈15 s). Linha cinzenta: altitude (sem escala).', legCad: 'Linha azul: cadência (média de ≈15 s). Linha cinzenta: altitude (sem escala).', npNote: 'Potência normalizada: média móvel de 30 s elevada à quarta.' },
+        it: { pow: 'Potenza', cad: 'Cadenza', avg: 'Media', avgNz: 'Pedalando', max: 'Max', np: 'Normalizzata', work: 'Lavoro', zero: 'A 0 W', noPedal: 'Senza pedalare', time: 'Distribuzione del tempo', legPow: 'Linea arancione: potenza (media ≈15 s). Linea grigia: altitudine (senza scala).', legCad: 'Linea blu: cadenza (media ≈15 s). Linea grigia: altitudine (senza scala).', npNote: 'Potenza normalizzata: media mobile di 30 s elevata alla quarta.' }
+    };
+
     const PDF_I18N = {
         es: {
             locale: 'es-ES',
@@ -492,7 +512,7 @@
     const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
     // Las fuentes estándar de jsPDF (Helvetica) solo cubren Latin-1: se sustituyen los símbolos que no incluye.
     const pdfText = (s) => String(s == null ? '' : s)
-        .replace(/[\u2212\u2013\u2014]/g, '-').replace(/\u2192/g, '>').replace(/[\u25b2\u25bc\u25cf]/g, '')
+        .replace(/[\u2212\u2013\u2014]/g, '-').replace(/\u2248/g, '~').replace(/\u2192/g, '>').replace(/[\u25b2\u25bc\u25cf]/g, '')
         .replace(/[\u00a0\u202f\u2009]/g, ' ');
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1040,8 +1060,15 @@ body.ox-analysis-mode .maplibregl-ctrl {
   #ox-stats-panel.ox-collapsed #ox-body{display:flex}
   .ox-pdf-bar{right:calc(46vw + 10px) !important;bottom:10px !important}
 }
-#ox-stats-panel .ox-tabs{display:flex;gap:6px;padding:8px 10px 6px;flex-shrink:0}
-#ox-stats-panel .ox-tab{flex:1;background:rgba(255,255,255,.05);color:#aaa;border:none;border-radius:8px;padding:8px 4px;
+#ox-stats-panel .ox-tabs{display:flex;gap:6px;padding:8px 10px 6px;flex-shrink:0;align-items:stretch}
+#ox-stats-panel .ox-tabs-wrap{position:relative;flex:1 1 auto;min-width:0;display:flex}
+#ox-stats-panel .ox-tabs-scroll{display:flex;gap:6px;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+#ox-stats-panel .ox-tabs-scroll::-webkit-scrollbar{display:none}
+#ox-stats-panel .ox-tabs-wrap::before,#ox-stats-panel .ox-tabs-wrap::after{content:'';position:absolute;top:0;bottom:0;width:26px;pointer-events:none;opacity:0;transition:opacity .15s;z-index:1}
+#ox-stats-panel .ox-tabs-wrap::before{left:0;background:linear-gradient(90deg,#121214 15%,rgba(18,18,20,0))}
+#ox-stats-panel .ox-tabs-wrap::after{right:0;background:linear-gradient(270deg,#121214 15%,rgba(18,18,20,0))}
+#ox-stats-panel .ox-tabs-wrap.fade-l::before,#ox-stats-panel .ox-tabs-wrap.fade-r::after{opacity:1}
+#ox-stats-panel .ox-tab{flex:1 0 auto;background:rgba(255,255,255,.05);color:#aaa;border:none;border-radius:8px;padding:8px 14px;white-space:nowrap;
   font-size:.8rem;font-weight:bold;cursor:pointer}
 #ox-stats-panel .ox-tab.active{background:${ACCENT};color:#fff}
 #ox-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 10px 10px;box-sizing:border-box}
@@ -1159,7 +1186,10 @@ body.ox-analysis-mode .maplibregl-ctrl {
                     if (!b || b.dataset.tab === this._tab) return;
                     this._tab = b.dataset.tab;
                     this._render();
+                    this._centerActiveTab(false);
                 });
+                // El scroll no burbujea: se escucha en captura para actualizar los degradados de los bordes.
+                this._panel.querySelector('#ox-tabs').addEventListener('scroll', () => this._updateTabFades(), true);
                 this._panel.dataset.ready = '1';
             }
             this._body = this._panel.querySelector('#ox-body');
@@ -1180,14 +1210,228 @@ body.ox-analysis-mode .maplibregl-ctrl {
             }
         }
 
+        // ---------------------------------------------------------------- barra de pestañas deslizable
+        _updateTabFades() {
+            const wrap = this._panel && this._panel.querySelector('.ox-tabs-wrap'), sc = wrap && wrap.querySelector('.ox-tabs-scroll');
+            if (!sc) return;
+            wrap.classList.toggle('fade-l', sc.scrollLeft > 2);
+            wrap.classList.toggle('fade-r', sc.scrollLeft + sc.clientWidth < sc.scrollWidth - 2);
+        }
+
+        // Centra la pestaña activa en la barra (si hay desbordamiento) y actualiza los degradados.
+        _centerActiveTab(instant) {
+            const sc = this._panel && this._panel.querySelector('.ox-tabs-scroll');
+            if (!sc) return;
+            const act = sc.querySelector('.ox-tab.active');
+            if (act && sc.scrollWidth > sc.clientWidth + 2) {
+                const left = clamp(act.offsetLeft - (sc.clientWidth - act.offsetWidth) / 2, 0, sc.scrollWidth - sc.clientWidth);
+                try { sc.scrollTo({ left, behavior: instant ? 'auto' : 'smooth' }); } catch (_) { sc.scrollLeft = left; }
+            }
+            this._updateTabFades();
+        }
+
+        // ---------------------------------------------------------------- sensores: cadencia (rpm) y potencia (W)
+        // Devuelve null si el GPX no trae el dato en al menos la mitad de los puntos. Los huecos (sin etiqueta) no cuentan;
+        // los ceros sí (sin pedalear). Las medias se ponderan por tiempo (pausas largas limitadas a 10 s).
+        _sensorStats(key) {
+            const prof = this._prof, arr = this.planner && this.planner[key];
+            if (!prof || !arr || arr.length !== prof.n) return null;
+            const ck = '_sens_' + key;
+            if (prof[ck] !== undefined) return prof[ck];
+            const n = prof.n, times = this.planner.times, ts = this._timeStats();
+            let cnt = 0, mx = 0;
+            for (let i = 0; i < n; i++) if (Number.isFinite(arr[i])) { cnt++; if (arr[i] > mx) mx = arr[i]; }
+            if (cnt < 10 || cnt < n * 0.5 || !(mx > 0)) return (prof[ck] = null);
+            const wOf = (i) => {
+                if (i >= n - 1) return 0;
+                if (ts) { const dt = (times[i + 1] - times[i]) / 1000; return Number.isFinite(dt) && dt > 0 ? Math.min(dt, 10) : 0; }
+                return prof.dist[i + 1] - prof.dist[i];
+            };
+            const bins = key === 'cad'
+                ? [{ n: 'Sin pedalear', lo: 0, hi: 0 }, { n: '1–59', lo: 1, hi: 59 }, { n: '60–79', lo: 60, hi: 79 }, { n: '80–99', lo: 80, hi: 99 }, { n: '100+', lo: 100, hi: 1e9 }]
+                : [{ n: '0 W', lo: 0, hi: 0 }, { n: '1–99', lo: 1, hi: 99 }, { n: '100–149', lo: 100, hi: 149 }, { n: '150–199', lo: 150, hi: 199 }, { n: '200–249', lo: 200, hi: 249 }, { n: '250–299', lo: 250, hi: 299 }, { n: '300+', lo: 300, hi: 1e9 }];
+            const bt = new Float64Array(bins.length);
+            let wSum = 0, acc = 0, wNz = 0, accNz = 0, work = 0;
+            for (let i = 0; i < n - 1; i++) {
+                const v = arr[i], w = wOf(i);
+                if (!Number.isFinite(v) || !(w > 0)) continue;
+                wSum += w; acc += v * w; work += v * w;
+                if (v > 0) { wNz += w; accNz += v * w; }
+                for (let k = 0; k < bins.length; k++) if (v >= bins[k].lo && v <= bins[k].hi) { bt[k] += w; break; }
+            }
+            if (!(wSum > 0)) return (prof[ck] = null);
+            // Potencia normalizada (NP): media móvil de 30 s sobre una malla de 1 s, media de la 4ª potencia y raíz cuarta.
+            let np = null;
+            if (key === 'pow' && ts) {
+                const t0 = times[0], total = Math.floor((times[n - 1] - t0) / 1000);
+                if (total >= 60 && total < 86400) {
+                    const g = new Float64Array(total + 1).fill(NaN);
+                    for (let i = 0; i < n - 1; i++) {
+                        const v = arr[i]; if (!Number.isFinite(v) || !Number.isFinite(times[i]) || !Number.isFinite(times[i + 1])) continue;
+                        const s0 = Math.round((times[i] - t0) / 1000), s1 = Math.min(Math.round((times[i + 1] - t0) / 1000), s0 + 10);
+                        for (let t = s0; t < s1 && t <= total; t++) g[t] = v;
+                    }
+                    let run = 0, rc = 0, sum4 = 0, c4 = 0;
+                    const win = [];
+                    for (let t = 0; t <= total; t++) {
+                        if (Number.isNaN(g[t])) continue;
+                        win.push(g[t]); run += g[t];
+                        if (win.length > 30) run -= win.shift();
+                        if (win.length === 30) { const m = run / 30; sum4 += m * m * m * m; c4++; }
+                    }
+                    if (c4 > 0) np = Math.pow(sum4 / c4, 0.25);
+                }
+            }
+            // Serie suavizada (≈ ±7 s) para la gráfica, rellenando huecos con el valor anterior.
+            const dtAvg = ts && n > 1 ? ts.elapsed / (n - 1) : 0;
+            const half = dtAvg > 0 ? Math.max(1, Math.min(15, Math.round(7.5 / dtAvg))) : 2;
+            const fill = new Float64Array(n); let last = 0;
+            for (let i = 0; i < n; i++) { if (Number.isFinite(arr[i])) last = arr[i]; fill[i] = last; }
+            const pre = new Float64Array(n + 1);
+            for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + fill[i];
+            const sm = new Float64Array(n); let smMax = 0;
+            for (let i = 0; i < n; i++) { const a = Math.max(0, i - half), b = Math.min(n - 1, i + half); sm[i] = (pre[b + 1] - pre[a]) / (b - a + 1); if (sm[i] > smMax) smMax = sm[i]; }
+            return (prof[ck] = { avg: acc / wSum, avgNz: wNz > 0 ? accNz / wNz : 0, max: mx, pctZero: ((wSum - wNz) / wSum) * 100,
+                np, kj: ts ? work / 1000 : null, bins, bt, wSum, sm, smMax, byTime: !!ts });
+        }
+
+        // Media y máximo de un sensor entre los puntos a..b (solo valores medidos); null si no hay datos.
+        _sensRange(key, a, b) {
+            const arr = this.planner && this.planner[key];
+            if (!arr || !this._sensorStats(key)) return null;
+            let s = 0, c = 0, mx = -Infinity;
+            for (let i = Math.max(0, a); i <= Math.min(this._prof.n - 1, b); i++) { const v = arr[i]; if (!Number.isFinite(v)) continue; s += v; c++; if (v > mx) mx = v; }
+            return c ? { avg: s / c, max: mx } : null;
+        }
+
+        _renderSensorTab(body, tab) {
+            const key = tab, st = this._sensorStats(key), prof = this._prof;
+            if (!st) { body.innerHTML = `<div class="ox-note" style="margin:18px 4px">Este track no trae ese dato.</div>`; return; }
+            const isPow = key === 'pow', unit = isPow ? 'W' : 'rpm', color = isPow ? '#ffb300' : '#4dd0e1';
+            const r0 = (v) => Math.round(v) + ' ' + unit;
+            const cards = isPow
+                ? [['Potencia media', r0(st.avg)], ['Media pedaleando', r0(st.avgNz)], ['Potencia máxima', r0(st.max)],
+                   ...(st.np ? [['Potencia normalizada', r0(st.np)]] : []), ...(st.kj != null ? [['Trabajo', Math.round(st.kj) + ' kJ']] : []), ['Tiempo a 0 W', comma(st.pctZero.toFixed(0)) + ' %']]
+                : [['Cadencia media', r0(st.avg)], ['Media pedaleando', r0(st.avgNz)], ['Cadencia máxima', r0(st.max)], ['Sin pedalear', comma(st.pctZero.toFixed(0)) + ' %']];
+            let html = `<div class="ox-cards">${cards.map(([l, v]) => `<div class="ox-card"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
+            // Gráfica sobre la distancia (altitud de fondo, sin escala).
+            const W = Math.max(240, body.clientWidth - 20 || 320), H = 120, pl = 30, pr = 6, pt = 8, pb = 16;
+            const pw = W - pl - pr, ph = H - pt - pb, yMax = Math.max(10, Math.ceil(st.smMax / 10) * 10);
+            const xOf = (d) => pl + (d / prof.total) * pw, yOf = (v) => pt + ph - (v / yMax) * ph;
+            const step = Math.max(1, Math.floor(prof.n / 400));
+            let line = '', ele = '';
+            for (let i = 0; i < prof.n; i += step) line += (line ? ' L' : 'M') + xOf(prof.dist[i]).toFixed(1) + ',' + yOf(st.sm[i]).toFixed(1);
+            if (prof.hasEle && prof.max > prof.min) {
+                for (let i = 0; i < prof.n; i += step) ele += (ele ? ' L' : 'M') + xOf(prof.dist[i]).toFixed(1) + ',' + (pt + ph - ((prof.ele[i] - prof.min) / (prof.max - prof.min)) * ph * 0.6).toFixed(1);
+                ele += ` L${xOf(prof.total).toFixed(1)},${pt + ph} L${pl},${pt + ph} Z`;
+            }
+            const yt = [0, 0.5, 1].map((f) => `<text x="${pl - 4}" y="${(yOf(yMax * f) + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#888">${Math.round(yMax * f)}</text><line x1="${pl}" x2="${W - pr}" y1="${yOf(yMax * f).toFixed(1)}" y2="${yOf(yMax * f).toFixed(1)}" stroke="rgba(255,255,255,.08)"/>`).join('');
+            const kmStep = niceStep(prof.total / 1000 / 5);
+            let xt = '';
+            for (let k = 0; k * kmStep * 1000 <= prof.total; k++) xt += `<text x="${xOf(k * kmStep * 1000).toFixed(1)}" y="${H - 3}" text-anchor="middle" font-size="9" fill="#888">${comma(String(k * kmStep))}</text>`;
+            html += `<div class="ox-h">${isPow ? 'Potencia' : 'Cadencia'} a lo largo del recorrido <small style="color:#888">(${unit}, media de ≈15 s; km en el eje)</small></div>`
+                + `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+            // Distribución del tiempo por rangos.
+            const mxT = Math.max(...st.bt) || 1;
+            html += `<div class="ox-h">Distribución del ${st.byTime ? 'tiempo' : 'recorrido'}</div>` + st.bins.map((b, i) => {
+                const pct = (st.bt[i] / st.wSum) * 100;
+                return `<div class="ox-band"><div><span style="color:${color};font-weight:bold">${b.n}</span></div><div class="ox-bar"><div style="width:${(st.bt[i] / mxT * 100).toFixed(1)}%;background:${color}"></div></div><div class="r">${Math.round(pct)} %${st.byTime ? `<small>${fmtTime(st.bt[i])}</small>` : ''}</div></div>`;
+            }).join('');
+            if (isPow) html += `<div class="ox-note">Potencia normalizada: media móvil de 30 s elevada a la cuarta. Las zonas por FTP y la relación W/kg necesitan tu FTP y tu peso (aún no se piden).</div>`;
+            body.innerHTML = html;
+        }
+
+        // ---------------------------------------------------------------- pestaña: segmentos del GPX (<trkseg>)
+        _trkSegs() {
+            const sg = (this.planner && this.planner.trackSegs) || [], n = this._prof ? this._prof.n : 0;
+            return n ? sg.filter((x) => x.a >= 0 && x.b < n && x.b > x.a) : [];
+        }
+
+        // Tiempo en movimiento entre los puntos a..b (mismo criterio que _timeStats).
+        _movingBetween(a, b) {
+            const prof = this._prof, times = this.planner.times;
+            if (!times) return 0;
+            let mv = 0;
+            for (let i = a; i < b; i++) {
+                if (!Number.isFinite(times[i]) || !Number.isFinite(times[i + 1])) continue;
+                const dt = (times[i + 1] - times[i]) / 1000;
+                if (dt > 0 && (prof.dist[i + 1] - prof.dist[i]) / dt >= MOVING_MIN_MS) mv += dt;
+            }
+            return mv;
+        }
+
+        // Datos de cada segmento del GPX (compartido por la pestaña y el PDF). gapBefore = pausa (s) respecto al anterior.
+        _segItems() {
+            const prof = this._prof, segs = this._trkSegs(), times = this.planner.times || [];
+            const ts = this._timeStats(), hs = this._hrStats();
+            const items = segs.map((sg) => {
+                const len = prof.dist[sg.b] - prof.dist[sg.a];
+                const sec = ts && Number.isFinite(times[sg.a]) && Number.isFinite(times[sg.b]) && times[sg.b] > times[sg.a] ? (times[sg.b] - times[sg.a]) / 1000 : 0;
+                const gl = prof.hasEle ? this._gainLoss(prof.ele, sg.a, sg.b, 2) : null;
+                return { ...sg, len, sec, mv: sec ? this._movingBetween(sg.a, sg.b) : 0, gl, hr: hs ? this._hrRange(sg.a, sg.b) : null,
+                    cad: this._sensRange('cad', sg.a, sg.b), pow: this._sensRange('pow', sg.a, sg.b), d0: prof.dist[sg.a], d1: prof.dist[sg.b], gapBefore: 0 };
+            });
+            if (ts) items.forEach((c, i) => {
+                if (!i) return;
+                const g = (times[c.a] - times[items[i - 1].b]) / 1000;
+                c.gapBefore = Number.isFinite(g) && g >= 60 ? g : 0;
+            });
+            return items;
+        }
+
+        _renderTrackSegsTab(body) {
+            const prof = this._prof, times = this.planner.times || [];
+            const ts = this._timeStats(), fmtSp = this._speedFmt(ts);
+            const items = this._segItems();
+            if (items.length < 2) { body.innerHTML = `<div class="ox-note" style="margin:18px 4px">Este track no está dividido en segmentos.</div>`; return; }
+            const gapOf = (i) => items[i].gapBefore;
+            const inSeg = items.reduce((t, x) => t + x.sec, 0), pauses = items.reduce((t, x, i) => t + gapOf(i), 0);
+            let html = `<div class="ox-note" style="margin:0 0 8px"><b style="color:#fff">${items.length} segmentos</b> · ${fmtKm(items.reduce((t, x) => t + x.len, 0))}`
+                + (inSeg ? ` · ⏱ ${fmtTime(inSeg)}` : '') + (pauses ? ` · pausas entre segmentos ${fmtTime(pauses)}` : '') + `.</div>`;
+            items.forEach((c, i) => {
+                const g = gapOf(i);
+                if (g) html += `<div class="ox-note" style="margin:2px 4px;text-align:center;font-size:.7rem">⏸ Pausa de ${fmtTime(g)} antes del segmento ${i + 1}</div>`;
+                const col = prof.hasEle ? BANDS[bandOf(c.len > 0 ? ((prof.ele[c.b] - prof.ele[c.a]) / c.len) * 100 : 0)].color : '#555';
+                html += `<div class="ox-seg" data-item="${i}"><span class="badge" style="background:${col}">${i + 1}</span>
+<div class="m"><b>${esc(c.name)}</b><small>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))} · ${fmtKm(c.len)}</small>`
+                    + (c.sec ? `<small>⏱ ${fmtTime(c.sec)}${c.mv ? ' (mov. ' + fmtTime(c.mv) + ')' : ''} · ${fmtSp(c.len / (c.mv || c.sec))}</small>` : '')
+                    + (c.hr ? `<small>♥ ${Math.round(c.hr.avg)} ppm · máx ${Math.round(c.hr.max)}</small>` : '')
+                    + (c.pow || c.cad ? `<small>${c.pow ? '⚡ ' + Math.round(c.pow.avg) + ' W' : ''}${c.pow && c.cad ? ' · ' : ''}${c.cad ? '⟳ ' + Math.round(c.cad.avg) + ' rpm' : ''}</small>` : '') + `</div>`
+                    + `<div class="n">${c.gl ? `<span style="color:#81c784">+${Math.round(c.gl.up)} m</span><small style="color:#e57373">−${Math.round(c.gl.down)} m</small>` : ''}</div></div>`;
+            });
+            html += `<div class="ox-note">Segmentos tal como vienen en el GPX. Pulsa uno para verlo en el mapa; púlsalo de nuevo para quitar el resalte.</div>`;
+            body.innerHTML = html;
+            body.querySelectorAll('[data-item]').forEach((el) => el.addEventListener('click', () => {
+                const i = parseInt(el.dataset.item, 10), c = items[i];
+                if (this._selectedClimb === i) {
+                    this._selectedClimb = null; this._removeHighlight(); this.fitRoute();
+                } else {
+                    const slice = prof.coords.slice(c.a, c.b + 1);
+                    if (slice.length < 2) return;
+                    this._selectedClimb = i; this._setHighlight(slice); this._fitCoords(slice);
+                }
+                body.querySelectorAll('[data-item]').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.item, 10) === this._selectedClimb));
+            }));
+        }
+
         // ---------------------------------------------------------------- render general
         _render() {
             if (!this.isOpen) return;
             const multi = this.planner.routesList.length > 1;
+            // Pestañas deslizables: Perfil, Desglose y Subidas siempre; las demás solo si el GPX trae esos datos.
             const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['segments', multi ? 'Comparar' : 'Subidas']];
-            this._panel.querySelector('#ox-tabs').innerHTML = tabs.map(([k, l]) =>
-                `<button type="button" class="ox-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')
+            if (this._trkSegs().length > 1) tabs.push(['trksegs', 'Segmentos']);
+            if (this._sensorStats('cad')) tabs.push(['cad', 'Cadencia']);
+            if (this._sensorStats('pow')) tabs.push(['pow', 'Potencia']);
+            if (!tabs.some(([k]) => k === this._tab)) this._tab = 'profile';
+            const tabsEl = this._panel.querySelector('#ox-tabs');
+            const prevScroll = tabsEl.querySelector('.ox-tabs-scroll');
+            const prevLeft = prevScroll ? prevScroll.scrollLeft : 0;
+            tabsEl.innerHTML = `<div class="ox-tabs-wrap"><div class="ox-tabs-scroll">${tabs.map(([k, l]) =>
+                `<button type="button" class="ox-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')}</div></div>`
                 + `<button type="button" class="ox-pdf" id="ox-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`;
+            const sc = tabsEl.querySelector('.ox-tabs-scroll');
+            if (sc) { sc.scrollLeft = prevLeft; this._centerActiveTab(true); }
 
             this._hideAuxMarkers();
             this._hideCursorHelper();
@@ -1201,6 +1445,8 @@ body.ox-analysis-mode .maplibregl-ctrl {
             body.className = this._tab === 'profile' ? '' : 'ox-scroll';
             if (this._tab === 'profile') this._renderProfileTab(body);
             else if (this._tab === 'summary') this._renderSummaryTab(body);
+            else if (this._tab === 'trksegs') this._renderTrackSegsTab(body);
+            else if (this._tab === 'cad' || this._tab === 'pow') this._renderSensorTab(body, this._tab);
             else if (multi) this._renderCompareTab(body);
             else this._renderSegmentsTab(body);
 
@@ -1211,7 +1457,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
                         const sz = `${this._body.clientWidth}x${this._body.clientHeight}`;
                         if (sz === this._lastSize) return;
                         this._lastSize = sz;
-                        if (this.isOpen && (this._tab === 'profile' || (this._tab === 'segments' && this.planner.routesList.length > 1))) {
+                        if (this.isOpen && (this._tab === 'profile' || this._tab === 'cad' || this._tab === 'pow' || (this._tab === 'segments' && this.planner.routesList.length > 1))) {
                             const st = this._body.scrollTop;
                             this._render();
                             this._body.scrollTop = st;
@@ -2483,10 +2729,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const sel = document.createElement('select');
                 sel.id = 'ox-pdf-extra';
                 sel.setAttribute('aria-label', 'Adjuntar la ruta');
-                [['', 'Solo el PDF'], ['gpx', 'PDF + ruta GPX'], ['kml', 'PDF + ruta KML'], ['kmz', 'PDF + ruta KMZ']].forEach(([v, l]) => {
+                [['', 'Solo el PDF'], ['gpx', 'PDF + GPX (con subidas)']].forEach(([v, l]) => {
                     const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o);
                 });
-                try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv && TRACK_MIME[sv]) sel.value = sv; } catch (_) {}
+                try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv === 'gpx') sel.value = sv; } catch (_) {}
                 if (canTrack) {
                     const ex = document.createElement('label');
                     ex.className = 'ex';
@@ -2496,7 +2742,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 // Waypoints con las subidas destacadas (inicio de cada subida, con sus datos en la descripción).
                 const wpChk = document.createElement('input');
                 wpChk.type = 'checkbox';
-                try { wpChk.checked = localStorage.getItem('otromundo_orux_climb_wps') !== '0'; } catch (_) { wpChk.checked = true; }
+                wpChk.checked = true;   // el GPX siempre lleva las subidas destacadas como waypoints
                 const wpLbl = document.createElement('label');
                 wpLbl.className = 'ex';
                 wpLbl.append(wpChk, ' Subidas como waypoints');
@@ -2507,7 +2753,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const pdfLbl = document.createElement('label');
                 pdfLbl.className = 'ex';
                 pdfLbl.append(pdfChk, ' PDF dentro del KMZ');
-                if (canTrack && curBlob) bar.appendChild(pdfLbl);
                 const syncPdfLbl = () => { pdfLbl.style.display = sel.value === 'kmz' ? '' : 'none'; };
                 syncPdfLbl();
                 const OX_TOKEN = '@@OXPDFLINK@@';
@@ -2522,7 +2767,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 };
                 const climbWps = () => this._climbWaypoints();
                 const hasClimbs = canTrack && !!climbWps().length;
-                if (hasClimbs) bar.appendChild(wpLbl);
                 const buildTrack = async (fmt, fname) => {
                     EX._turnSel = null;
                     // El módulo Orux es independiente: solo exporta sus propios waypoints (no los POIs guardados del planificador).
@@ -3018,6 +3262,45 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 font(6.5, false); ink(GRAY); text(fmtTpl(L.hrNote, { max: zn.max }), M, y); y += 4;
             }
 
+            // ---------- potencia y cadencia ----------
+            [['pow', [230, 140, 0], 'W'], ['cad', [0, 150, 170], 'rpm']].forEach(([key, lineCol, unit]) => {
+                const st = this._sensorStats(key);
+                if (!st) return;
+                const SS = PDF_SENS_I18N[lang] || PDF_SENS_I18N.es, H = 40;
+                ensure(H + 40);
+                section(SS[key]);
+                const stats = [`${SS.avg} ${Math.round(st.avg)} ${unit}`, `${SS.avgNz} ${Math.round(st.avgNz)} ${unit}`, `${SS.max} ${Math.round(st.max)} ${unit}`];
+                if (key === 'pow' && st.np) stats.push(`${SS.np} ${Math.round(st.np)} ${unit}`);
+                if (key === 'pow' && st.kj != null) stats.push(`${SS.work} ${Math.round(st.kj)} kJ`);
+                stats.push(`${key === 'pow' ? SS.zero : SS.noPedal}: ${Math.round(st.pctZero)} %`);
+                font(8.5, false); ink(GRAY); text(stats.join('  ·  '), M, y); y += 3.5;
+                const yMax = Math.max(10, Math.ceil(st.smMax / 10) * 10);
+                const cx = M + 9, cw = CW - 11;
+                const f = frame(cx, y, cw, H, prof.total, 0, yMax);
+                const s = this._samples(prof);
+                if (prof.hasEle && prof.max > prof.min) {
+                    stroke([170, 176, 180]); doc.setLineWidth(0.3);
+                    for (let k = 0; k < s.length - 1; k++) {
+                        const ya = f.bottom - ((prof.ele[s[k]] - prof.min) / (prof.max - prof.min)) * H * 0.5, yb = f.bottom - ((prof.ele[s[k + 1]] - prof.min) / (prof.max - prof.min)) * H * 0.5;
+                        doc.line(f.xOf(prof.dist[s[k]]), ya, f.xOf(prof.dist[s[k + 1]]), yb);
+                    }
+                }
+                stroke(lineCol); doc.setLineWidth(0.4);
+                try { doc.setLineCap('round'); } catch (_) {}
+                for (let k = 0; k < s.length - 1; k++) {
+                    doc.line(f.xOf(prof.dist[s[k]]), f.yOf(st.sm[s[k]]), f.xOf(prof.dist[s[k + 1]]), f.yOf(st.sm[s[k + 1]]));
+                }
+                y = f.bottom + 7;
+                font(6.5, false); ink(GRAY); text(key === 'pow' ? SS.legPow : SS.legCad, cx, y); y += 3;
+                bars(st.bins.map((b, i) => {
+                    const pct = (st.bt[i] / st.wSum) * 100;
+                    const nm = i === 0 ? (key === 'pow' ? '0 W' : SS.noPedal) : b.n.replace(/\u2013/g, '-');
+                    const amount = st.byTime ? fmtTime(st.bt[i]) : fmtKm(st.bt[i]);
+                    return { name: nm, color: lineCol, pct, right: `${amount}  ·  ${Math.round(pct)} %` };
+                }));
+                if (key === 'pow') { font(6.5, false); ink(GRAY); text(SS.npNote, M, y); y += 4; }
+            });
+
             // ---------- reparto por perfil ----------
             const mixed = this._profileBreakdown();
             if (mixed) {
@@ -3048,6 +3331,22 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         fmtTpl(L.rangeTo, { a: Math.round(c.z0), b: Math.round(c.z1) })
                     ].concat(hs ? [(() => { const r = this._hrRange(c.a, c.b); return r ? Math.round(r.avg) + ' / ' + Math.round(r.max) : '-'; })()] : []))
                 );
+            }
+
+            // ---------- segmentos del GPX (solo con 2 o más <trkseg>) ----------
+            if (this._trkSegs().length > 1) {
+                const SL = PDF_SEG_I18N[lang] || PDF_SEG_I18N.es;
+                const sit = this._segItems(), hasT = sit.some((x) => x.sec > 0);
+                section(SL.sec);
+                const cols = hasT
+                    ? [{ h: SL.cols[0], w: 9 }, { h: SL.cols[1], w: CW - 9 - 22 - 36 - 28 - 28 }, { h: SL.cols[2], w: 22, a: 'right' }, { h: SL.cols[3], w: 36, a: 'right' }, { h: SL.cols[4], w: 28, a: 'right' }, { h: SL.cols[5], w: 28, a: 'right' }]
+                    : [{ h: SL.cols[0], w: 9 }, { h: SL.cols[1], w: CW - 9 - 26 - 40 }, { h: SL.cols[2], w: 26, a: 'right' }, { h: SL.cols[3], w: 40, a: 'right' }];
+                table(cols, sit.map((c, i) => {
+                    const next = sit[i + 1];
+                    const row = [String(i + 1), String(c.name), fmtKm(c.len), c.gl ? '+' + Math.round(c.gl.up) + ' / -' + Math.round(c.gl.down) + ' m' : '-'];
+                    if (hasT) row.push(c.sec ? fmtTime(c.mv || c.sec) : '-', next && next.gapBefore ? fmtTime(next.gapBefore) : '-');
+                    return row;
+                }));
             }
 
             // ---------- comparativa de rutas o tramos ----------
@@ -3419,10 +3718,17 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         if (doc.getElementsByTagName('parsererror').length) throw new Error('El archivo no es un GPX válido');
         const tagged = (root, tag) => Array.from(root.getElementsByTagNameNS('*', tag));
         let nodes = [];
-        tagged(doc, 'trk').forEach((trk) => tagged(trk, 'trkpt').forEach((n) => nodes.push(n)));
-        if (nodes.length < 2) nodes = tagged(doc, 'rtept');
-        const coords = [], times = [], hr = [];
-        nodes.forEach((n) => {
+        const segOf = [];   // por trkseg: { node, count } para reconstruir los segmentos del GPX
+        tagged(doc, 'trk').forEach((trk) => {
+            const ss = tagged(trk, 'trkseg');
+            if (!ss.length) { const pts = tagged(trk, 'trkpt'); pts.forEach((n) => nodes.push(n)); segOf.push({ node: trk, from: nodes.length - pts.length, to: nodes.length }); return; }
+            ss.forEach((sg) => { const pts = tagged(sg, 'trkpt'); const from = nodes.length; pts.forEach((n) => nodes.push(n)); segOf.push({ node: sg, from, to: nodes.length }); });
+        });
+        if (nodes.length < 2) { nodes = tagged(doc, 'rtept'); segOf.length = 0; }
+        const coords = [], times = [], hr = [], cad = [], pow = [];
+        const keptBefore = new Array(nodes.length + 1).fill(0);   // nº de puntos válidos antes de cada nodo
+        nodes.forEach((n, ni) => {
+            keptBefore[ni] = coords.length;
             const lat = parseFloat(n.getAttribute('lat')), lng = parseFloat(n.getAttribute('lon'));
             if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
             const eleNode = tagged(n, 'ele')[0];
@@ -3435,6 +3741,22 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const hNode = tagged(n, 'hr')[0] || tagged(n, 'heartrate')[0];
             const h = hNode ? parseFloat(hNode.textContent) : NaN;
             hr.push(Number.isFinite(h) && h >= HR_MIN_VALID && h <= HR_MAX_VALID ? Math.round(h) : null);
+            // Cadencia (<gpxtpx:cad>) y potencia (<power>, fuera del TrackPointExtension en Orux/Strava). El 0 es un valor real
+            // (sin pedalear); la ausencia de la etiqueta (null) es "sin dato" (sensor desconectado), y no se mezclan.
+            const cNode = tagged(n, 'cad')[0], pNode = tagged(n, 'power')[0] || tagged(n, 'watts')[0];
+            const cv = cNode ? parseFloat(cNode.textContent) : NaN, pv = pNode ? parseFloat(pNode.textContent) : NaN;
+            cad.push(Number.isFinite(cv) && cv >= 0 && cv <= 250 ? Math.round(cv) : null);
+            pow.push(Number.isFinite(pv) && pv >= 0 && pv <= 3000 ? Math.round(pv) : null);
+        });
+        keptBefore[nodes.length] = coords.length;
+        // Segmentos: nombre de Orux (<om:ext type="NAME">) o "Segmento N"; índices sobre `coords`.
+        const trackSegs = [];
+        segOf.forEach((sg) => {
+            const a = keptBefore[sg.from], b = keptBefore[sg.to] - 1;
+            if (b <= a) return;
+            let nm = '';
+            tagged(sg.node, 'ext').forEach((e) => { if (!nm && e.getAttribute('type') === 'NAME') nm = e.textContent.trim(); });
+            trackSegs.push({ name: nm || ('Segmento ' + (trackSegs.length + 1)), a, b });
         });
         if (coords.length < 2) throw new Error('El GPX no contiene un track con al menos 2 puntos');
         const nameNode = tagged(doc, 'trk').map((t) => tagged(t, 'name')[0]).find(Boolean)
@@ -3453,12 +3775,15 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         // Tipo de actividad: <type> del trk, o "Tipo: ..." en la descripción (Orux lo escribe ahí).
         let activity = '';
         const typeNode = tagged(doc, 'trk').map((t) => tagged(t, 'type')[0]).find(Boolean);
+        const junk = /^(indefinido|undefined|unknown|desconocido|oruxmaps track|track|other|otro|waypoint)$/i;   // valores que no dicen nada
         if (typeNode) activity = typeNode.textContent.trim();
+        if (junk.test(activity)) activity = '';
         if (!activity) {
             const descs = tagged(doc, 'trk').concat(tagged(doc, 'metadata')).map((t) => tagged(t, 'desc')[0]).filter(Boolean);
-            for (const d of descs) { const m = /Tipo:\s*([^<\n\r]+)/i.exec(d.textContent); if (m) { activity = m[1].trim(); break; } }
+            for (const d of descs) { const m = /Tipo:\s*([^<\n\r]+)/i.exec(d.textContent); if (m && !junk.test(m[1].trim())) { activity = m[1].trim(); break; } }
         }
-        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times, hr: hr.some((v) => v !== null) ? hr : null, wpts, activity: activity.slice(0, 60) };
+        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times, hr: hr.some((v) => v !== null) ? hr : null, wpts, activity: activity.slice(0, 60), trackSegs,
+            cad: cad.some((v) => v !== null) ? cad : null, pow: pow.some((v) => v !== null) ? pow : null };
     }
 
     // ---- "Planificador virtual": la única interfaz que el motor necesita ------------------------
@@ -3467,7 +3792,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         return {
             trackName: track.name,
             activity: track.activity || '',
+            trackSegs: track.trackSegs || [],   // segmentos (<trkseg>) del GPX: [{name, a, b}] sobre los puntos
             waypoints: track.wpts || [],
+            cad: track.cad || null,     // cadencia (rpm) de cada punto, o null
+            pow: track.pow || null,     // potencia (W) de cada punto, o null
             hr: track.hr || null,       // pulso (ppm) de cada punto, o null si el GPX no lo trae
             times: track.times || null, // horas de los puntos (ms) para tiempos y velocidades reales
             currentRouteData: { coordinates: coords, voiceHints: [] },

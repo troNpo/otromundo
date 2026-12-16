@@ -88,17 +88,21 @@
             display: flex;
             align-items: center;
             gap: 8px;
-            margin-bottom: 12px;
+            margin-bottom: 9px;
             font-size: 0.84rem;
             color: #e4e4e7;
             cursor: pointer;
             user-select: none;
+        }
+        .toggle-row:last-of-type {
+            margin-bottom: 12px;
         }
         .toggle-row input {
             accent-color: #ff3b30;
             width: 16px;
             height: 16px;
             margin: 0;
+            flex-shrink: 0;
         }
         .btn-row {
             display: flex;
@@ -166,10 +170,22 @@
 
     <div class="quick-box">
         <div class="quick-box-title">Prueba rápida en local (Spck / Live Server)</div>
-        <p>Genera un track GPX de ~18 km con puerto de montaña, tiempos, waypoints y frecuencia cardíaca realista en las 5 zonas.</p>
+        <p>Genera un track GPX sintético de ~18 km con puerto, tiempos, waypoints Orux y todas las pestañas.</p>
         <label class="toggle-row">
             <input type="checkbox" id="chkIncludeHr" checked>
-            <span>Incluir datos de pulso (<code>gpxtpx:hr</code> · 115–184 ppm)</span>
+            <span>Pulso (<code>gpxtpx:hr</code> · 115–184 ppm)</span>
+        </label>
+        <label class="toggle-row">
+            <input type="checkbox" id="chkIncludeCad" checked>
+            <span>Cadencia (<code>gpxtpx:cad</code> · 0–96 rpm con bajadas sin pedalear)</span>
+        </label>
+        <label class="toggle-row">
+            <input type="checkbox" id="chkIncludePower" checked>
+            <span>Potencia (<code>&lt;power&gt;</code> · 0–345 W con picos en subida)</span>
+        </label>
+        <label class="toggle-row">
+            <input type="checkbox" id="chkMultiSeg" checked>
+            <span>Dividir en 3 <code>&lt;trkseg&gt;</code> con pausas y nombres Orux (tabla PDF)</span>
         </label>
         <div class="btn-row">
             <button type="button" id="btnSampleDirect">Abrir directo (IndexedDB)</button>
@@ -233,13 +249,20 @@
             });
         }
 
-        function buildSampleGpx(includeHr = true) {
-            const pts = [];
+        function buildSampleGpx({ includeHr = true, includeCad = true, includePower = true, multiSeg = true } = {}) {
             const total = 180;
             const startLat = 37.3450;
             const startLon = -5.9320;
-            const t0 = Date.now() - total * 15000;
+            const pause1Ms = 18 * 60 * 1000; // 18 min tras segmento 1
+            const pause2Ms = 12 * 60 * 1000; // 12 min tras segmento 2
+            const totalPause = multiSeg ? (pause1Ms + pause2Ms) : 0;
+            const t0 = Date.now() - total * 15000 - totalPause;
             let prevEle = 35;
+
+            const seg1Pts = [];
+            const seg2Pts = [];
+            const seg3Pts = [];
+            let midCoord = null;
 
             for (let i = 0; i <= total; i++) {
                 const f = i / total;
@@ -248,38 +271,148 @@
                 const ele = Math.round(
                     (35 + Math.sin(f * Math.PI) * 390 + Math.sin(f * Math.PI * 7) * 18) * 10
                 ) / 10;
-                const time = new Date(t0 + i * 15000).toISOString();
+
+                if (i === 90) {
+                    midCoord = { lat: lat.toFixed(6), lon: lon.toFixed(6), ele };
+                }
+
+                let extraPause = 0;
+                if (multiSeg) {
+                    if (i > 120) extraPause = pause1Ms + pause2Ms;
+                    else if (i > 65) extraPause = pause1Ms;
+                }
+                const time = new Date(t0 + i * 15000 + extraPause).toISOString();
+
+                const dEle = ele - prevEle;
+                const climbFactor = Math.sin(f * Math.PI);
+                // Tramos en bajada pronunciada o descanso donde se deja de pedalear (0 rpm / 0 W)
+                const isCoasting = (dEle < -3.8) || (i > 132 && i < 156 && i % 4 !== 0);
 
                 let ext = '';
-                if (includeHr) {
-                    const dEle = ele - prevEle;
-                    // Base aeróbica que sube en el puerto y reacciona a los repechos
-                    const climbFactor = Math.sin(f * Math.PI);
-                    const slopePulse = Math.max(-14, Math.min(24, dEle * 2.4));
-                    const hr = Math.round(
-                        Math.max(108, Math.min(186, 118 + climbFactor * 42 + slopePulse + Math.sin(i * 0.4) * 3))
-                    );
-                    ext = `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${hr}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>`;
+                const hasTpx = includeHr || includeCad;
+                if (hasTpx || includePower) {
+                    let powerTag = '';
+                    if (includePower) {
+                        let watts = 0;
+                        if (!isCoasting) {
+                            const slopeWatts = Math.max(-45, Math.min(135, dEle * 14));
+                            watts = Math.round(
+                                Math.max(65, Math.min(345, 145 + climbFactor * 75 + slopeWatts + Math.sin(i * 0.55) * 24))
+                            );
+                        }
+                        powerTag = `<power>${watts}</power>`;
+                    }
+
+                    let tpxTag = '';
+                    if (hasTpx) {
+                        let hrTag = '';
+                        if (includeHr) {
+                            const slopePulse = Math.max(-14, Math.min(24, dEle * 2.4));
+                            const hr = Math.round(
+                                Math.max(108, Math.min(186, 118 + climbFactor * 42 + slopePulse + Math.sin(i * 0.4) * 3))
+                            );
+                            hrTag = `<gpxtpx:hr>${hr}</gpxtpx:hr>`;
+                        }
+
+                        let cadTag = '';
+                        if (includeCad) {
+                            let cad = 0;
+                            if (!isCoasting) {
+                                // En subidas duras baja ligeramente la cadencia; en llano sube hacia 85-92 rpm
+                                const gradeCadOffset = dEle > 3 ? -8 : (dEle < -1 ? 6 : 0);
+                                cad = Math.round(
+                                    Math.max(58, Math.min(98, 82 + gradeCadOffset + Math.sin(i * 0.45) * 6))
+                                );
+                            }
+                            cadTag = `<gpxtpx:cad>${cad}</gpxtpx:cad>`;
+                        }
+
+                        tpxTag = `<gpxtpx:TrackPointExtension>${hrTag}${cadTag}</gpxtpx:TrackPointExtension>`;
+                    }
+
+                    ext = `<extensions>${powerTag}${tpxTag}</extensions>`;
                 }
                 prevEle = ele;
 
-                pts.push(`      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"><ele>${ele}</ele><time>${time}</time>${ext}</trkpt>`);
+                const ptXml = `      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"><ele>${ele}</ele><time>${time}</time>${ext}</trkpt>`;
+
+                if (!multiSeg) {
+                    seg1Pts.push(ptXml);
+                } else if (i <= 65) {
+                    seg1Pts.push(ptXml);
+                } else if (i <= 120) {
+                    seg2Pts.push(ptXml);
+                } else {
+                    seg3Pts.push(ptXml);
+                }
             }
 
-            const mid = pts[90].match(/lat="([^"]+)" lon="([^"]+)"/);
-            const title = includeHr ? 'Ruta Prueba Orux · Pulso Z1-Z5' : 'Ruta Prueba Orux · Sin Pulso';
-
-            return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="OruxMaps Test"
-  xmlns="http://www.topografix.com/GPX/1/1"
-  xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
-  <wpt lat="${startLat.toFixed(6)}" lon="${startLon.toFixed(6)}"><ele>35</ele><name>Salida Prueba</name><desc>Punto de inicio de la ruta local</desc></wpt>
-  <wpt lat="${mid[1]}" lon="${mid[2]}"><ele>425</ele><name>Alto del Mirador</name><desc>Cota máxima del recorrido</desc></wpt>
-  <trk>
-    <name>${title}</name>
-    <trkseg>
-${pts.join('\n')}
+            let trksegsXml = '';
+            if (!multiSeg) {
+                trksegsXml = `    <trkseg>
+${seg1Pts.join('\n')}
+    </trkseg>`;
+            } else {
+                trksegsXml = `    <trkseg>
+${seg1Pts.join('\n')}
+      <extensions>
+        <om:oruxmapsextensions>
+          <om:ext type="NAME" subtype="0"><![CDATA[Subida al Puerto]]></om:ext>
+        </om:oruxmapsextensions>
+      </extensions>
     </trkseg>
+    <trkseg>
+${seg2Pts.join('\n')}
+      <extensions>
+        <om:oruxmapsextensions>
+          <om:ext type="NAME" subtype="0"><![CDATA[Cresta y Mirador]]></om:ext>
+        </om:oruxmapsextensions>
+      </extensions>
+    </trkseg>
+    <trkseg>
+${seg3Pts.join('\n')}
+      <extensions>
+        <om:oruxmapsextensions>
+        </om:oruxmapsextensions>
+      </extensions>
+    </trkseg>`;
+            }
+
+            const tags = [
+                multiSeg ? '3 seg' : null,
+                includeHr ? 'FC' : null,
+                includeCad ? 'Cad' : null,
+                includePower ? 'Pot' : null
+            ].filter(Boolean);
+            const title = `Ruta Prueba Orux${tags.length ? ' (' + tags.join(' · ') + ')' : ''}`;
+
+            return `<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<gpx version="1.1" creator="OruxMaps v.14.0.0 NG"
+  xmlns="http://www.topografix.com/GPX/1/1"
+  xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v2"
+  xmlns:om="http://www.oruxmaps.com/oruxmapsextensions/1/0">
+  <metadata>
+    <name><![CDATA[${title}]]></name>
+    <time>${new Date(t0).toISOString()}</time>
+  </metadata>
+  <wpt lat="${startLat.toFixed(6)}" lon="${startLon.toFixed(6)}">
+    <ele>35.0</ele>
+    <name><![CDATA[Inicio · Ruta de prueba]]></name>
+    <desc><![CDATA[Salida de prueba local<br/><br/><table border="1"><tr><td>type: </td><td>Informe</td></tr></table>]]></desc>
+    <sym>Waypoint</sym>
+    <type>Waypoint</type>
+  </wpt>
+  <wpt lat="${midCoord.lat}" lon="${midCoord.lon}">
+    <ele>${midCoord.ele}</ele>
+    <name><![CDATA[Subida 1 · +390 m · 8 %]]></name>
+    <desc><![CDATA[Subida principal de prueba<br/><br/><table border="1"><tr><td>type: </td><td>Subida</td></tr></table>]]></desc>
+    <sym>Waypoint</sym>
+    <type>Waypoint</type>
+  </wpt>
+  <trk>
+    <name><![CDATA[${title}]]></name>
+    <type>Ciclismo</type>
+${trksegsXml}
   </trk>
 </gpx>`;
         }
@@ -306,11 +439,22 @@ ${pts.join('\n')}
             form.submit();
         }
 
+        function getSamplePayload() {
+            const includeHr = document.getElementById('chkIncludeHr').checked;
+            const includeCad = document.getElementById('chkIncludeCad').checked;
+            const includePower = document.getElementById('chkIncludePower').checked;
+            const multiSeg = document.getElementById('chkMultiSeg').checked;
+            const fname = `Ruta_Prueba${multiSeg ? '_3Seg' : ''}${includeHr ? '_FC' : ''}${includeCad ? '_Cad' : ''}${includePower ? '_Pot' : ''}.gpx`;
+            return {
+                gpx: buildSampleGpx({ includeHr, includeCad, includePower, multiSeg }),
+                fname
+            };
+        }
+
         document.getElementById('btnSampleDirect').addEventListener('click', async () => {
-            const withHr = document.getElementById('chkIncludeHr').checked;
-            const fname = withHr ? 'Ruta_Prueba_Pulso.gpx' : 'Ruta_Prueba_Sin_Pulso.gpx';
+            const { gpx, fname } = getSamplePayload();
             try {
-                await writeInbox(buildSampleGpx(withHr), fname);
+                await writeInbox(gpx, fname);
                 window.location.href = './index.html?orux=1';
             } catch (err) {
                 alert('Error escribiendo en IndexedDB: ' + (err.message || err));
@@ -318,9 +462,8 @@ ${pts.join('\n')}
         });
 
         document.getElementById('btnSampleSw').addEventListener('click', () => {
-            const withHr = document.getElementById('chkIncludeHr').checked;
-            const fname = withHr ? 'Ruta_Prueba_Pulso.gpx' : 'Ruta_Prueba_Sin_Pulso.gpx';
-            postGpxToAnalyze(buildSampleGpx(withHr), fname);
+            const { gpx, fname } = getSamplePayload();
+            postGpxToAnalyze(gpx, fname);
         });
 
         document.getElementById('fileForm').addEventListener('submit', async (e) => {
