@@ -84,12 +84,28 @@
             font-size: 0.8rem;
             margin: 0 0 10px;
         }
+        .toggle-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+            font-size: 0.84rem;
+            color: #e4e4e7;
+            cursor: pointer;
+            user-select: none;
+        }
+        .toggle-row input {
+            accent-color: #ff3b30;
+            width: 16px;
+            height: 16px;
+            margin: 0;
+        }
         .btn-row {
             display: flex;
             gap: 8px;
             flex-wrap: wrap;
         }
-        label { display: block; font-weight: 600; margin: 18px 0 8px; color: #e4e4e7; }
+        label.field-label { display: block; font-weight: 600; margin: 18px 0 8px; color: #e4e4e7; }
         input[type="file"], textarea {
             width: 100%;
             box-sizing: border-box;
@@ -149,8 +165,12 @@
     </div>
 
     <div class="quick-box">
-        <div class="quick-box-title">Prueba rápida en local (Spck)</div>
-        <p>Genera un track GPX de ~18 km (con puerto de montaña, tiempos y waypoints) para probar la persiana, el modo apaisado y el PDF al instante.</p>
+        <div class="quick-box-title">Prueba rápida en local (Spck / Live Server)</div>
+        <p>Genera un track GPX de ~18 km con puerto de montaña, tiempos, waypoints y frecuencia cardíaca realista en las 5 zonas.</p>
+        <label class="toggle-row">
+            <input type="checkbox" id="chkIncludeHr" checked>
+            <span>Incluir datos de pulso (<code>gpxtpx:hr</code> · 115–184 ppm)</span>
+        </label>
         <div class="btn-row">
             <button type="button" id="btnSampleDirect">Abrir directo (IndexedDB)</button>
             <button type="button" id="btnSampleSw" class="secondary">Probar vía POST SW</button>
@@ -158,7 +178,7 @@
     </div>
 
     <form id="fileForm" action="./analyze" method="post" enctype="multipart/form-data">
-        <label for="gpxFile">Archivo GPX</label>
+        <label class="field-label" for="gpxFile">Archivo GPX</label>
         <input id="gpxFile" type="file" name="gpx" required>
         <button type="submit">Analizar archivo en OtroMundo</button>
     </form>
@@ -166,7 +186,7 @@
     <hr>
 
     <form action="./analyze" method="post" enctype="multipart/form-data">
-        <label for="gpxText">O pega el texto del GPX (en lugar de un archivo):</label>
+        <label class="field-label" for="gpxText">O pega el texto del GPX (en lugar de un archivo):</label>
         <textarea id="gpxText" name="gpx" placeholder='<?xml version="1.0"?><gpx ...'></textarea>
         <button type="submit">Analizar texto</button>
     </form>
@@ -213,12 +233,13 @@
             });
         }
 
-        function buildSampleGpx() {
+        function buildSampleGpx(includeHr = true) {
             const pts = [];
             const total = 180;
             const startLat = 37.3450;
             const startLon = -5.9320;
             const t0 = Date.now() - total * 15000;
+            let prevEle = 35;
 
             for (let i = 0; i <= total; i++) {
                 const f = i / total;
@@ -228,16 +249,34 @@
                     (35 + Math.sin(f * Math.PI) * 390 + Math.sin(f * Math.PI * 7) * 18) * 10
                 ) / 10;
                 const time = new Date(t0 + i * 15000).toISOString();
-                pts.push(`      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"><ele>${ele}</ele><time>${time}</time></trkpt>`);
+
+                let ext = '';
+                if (includeHr) {
+                    const dEle = ele - prevEle;
+                    // Base aeróbica que sube en el puerto y reacciona a los repechos
+                    const climbFactor = Math.sin(f * Math.PI);
+                    const slopePulse = Math.max(-14, Math.min(24, dEle * 2.4));
+                    const hr = Math.round(
+                        Math.max(108, Math.min(186, 118 + climbFactor * 42 + slopePulse + Math.sin(i * 0.4) * 3))
+                    );
+                    ext = `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${hr}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>`;
+                }
+                prevEle = ele;
+
+                pts.push(`      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"><ele>${ele}</ele><time>${time}</time>${ext}</trkpt>`);
             }
 
             const mid = pts[90].match(/lat="([^"]+)" lon="([^"]+)"/);
+            const title = includeHr ? 'Ruta Prueba Orux · Pulso Z1-Z5' : 'Ruta Prueba Orux · Sin Pulso';
+
             return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="OruxMaps Test" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="OruxMaps Test"
+  xmlns="http://www.topografix.com/GPX/1/1"
+  xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
   <wpt lat="${startLat.toFixed(6)}" lon="${startLon.toFixed(6)}"><ele>35</ele><name>Salida Prueba</name><desc>Punto de inicio de la ruta local</desc></wpt>
   <wpt lat="${mid[1]}" lon="${mid[2]}"><ele>425</ele><name>Alto del Mirador</name><desc>Cota máxima del recorrido</desc></wpt>
   <trk>
-    <name>Ruta Prueba Orux · Local</name>
+    <name>${title}</name>
     <trkseg>
 ${pts.join('\n')}
     </trkseg>
@@ -268,8 +307,10 @@ ${pts.join('\n')}
         }
 
         document.getElementById('btnSampleDirect').addEventListener('click', async () => {
+            const withHr = document.getElementById('chkIncludeHr').checked;
+            const fname = withHr ? 'Ruta_Prueba_Pulso.gpx' : 'Ruta_Prueba_Sin_Pulso.gpx';
             try {
-                await writeInbox(buildSampleGpx(), 'Ruta_Prueba_Orux.gpx');
+                await writeInbox(buildSampleGpx(withHr), fname);
                 window.location.href = './index.html?orux=1';
             } catch (err) {
                 alert('Error escribiendo en IndexedDB: ' + (err.message || err));
@@ -277,11 +318,11 @@ ${pts.join('\n')}
         });
 
         document.getElementById('btnSampleSw').addEventListener('click', () => {
-            postGpxToAnalyze(buildSampleGpx(), 'Ruta_Prueba_Orux.gpx');
+            const withHr = document.getElementById('chkIncludeHr').checked;
+            const fname = withHr ? 'Ruta_Prueba_Pulso.gpx' : 'Ruta_Prueba_Sin_Pulso.gpx';
+            postGpxToAnalyze(buildSampleGpx(withHr), fname);
         });
 
-        // En iOS Safari, un <input type="file"> dentro de multipart/form-data bloquea el cuerpo en el SW.
-        // Leemos el archivo como texto y lo enviamos como POST urlencoded a ./analyze para que pase siempre por orux-sw.js.
         document.getElementById('fileForm').addEventListener('submit', async (e) => {
             const input = document.getElementById('gpxFile');
             const file = input.files && input.files[0];

@@ -64,6 +64,9 @@
                 'Velocidad media': 'Velocidad media',
                 'Velocidad en movimiento': 'Velocidad en movimiento',
                 'Velocidad máxima': 'Velocidad máxima',
+                'FC media': 'FC media',
+                'FC máxima': 'FC máxima',
+                'FC mínima': 'FC mínima',
                 'Tiempo estimado': 'Tiempo estimado',
                 'Desnivel +': 'Desnivel +',
                 'Desnivel −': 'Desnivel -',
@@ -79,6 +82,12 @@
             bands: ['Bajada', 'Llano', 'Subida suave', 'Subida exigente', 'Rampa dura'],
             bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
             gpxTimeNote: 'Tiempos y velocidades medidos con las horas del GPX. En movimiento: se descartan las paradas (< 1 km/h aprox.).',
+            secHr: 'Frecuencia cardiaca',
+            hrZones: ['Z1 Recuperación', 'Z2 Resistencia', 'Z3 Tempo', 'Z4 Umbral', 'Z5 Máximo'],
+            hrUnit: 'ppm',
+            hrLegend: 'Línea roja: pulso. Línea gris: altitud (sin escala).',
+            hrNote: 'Zonas calculadas con una FC máxima de {max} ppm.',
+            climbHrHead: 'FC med./máx.',
             estTimeNote: 'Tiempo estimado a {kmh} km/h{climb}. Estimación orientativa.',
             estClimbPart: ', incluidos {time} por desnivel (+1 h cada {climb} m de subida)',
             secElevation: 'Perfil de elevación',
@@ -116,6 +125,9 @@
                 'Velocidad media': 'Average speed',
                 'Velocidad en movimiento': 'Moving speed',
                 'Velocidad máxima': 'Max speed',
+                'FC media': 'Avg. heart rate',
+                'FC máxima': 'Max. heart rate',
+                'FC mínima': 'Min. heart rate',
                 'Tiempo estimado': 'Estimated time',
                 'Desnivel +': 'Elevation gain',
                 'Desnivel −': 'Elevation loss',
@@ -131,6 +143,12 @@
             bands: ['Downhill', 'Flat', 'Gentle climb', 'Steep climb', 'Hard ramp'],
             bandRange: ['-3 % to +3 %', '+3 % to +7 %', '+7 % to +12 %'],
             gpxTimeNote: 'Times and speeds measured from GPX timestamps. Moving: stops (< ~1 km/h) excluded.',
+            secHr: 'Heart rate',
+            hrZones: ['Z1 Recovery', 'Z2 Endurance', 'Z3 Tempo', 'Z4 Threshold', 'Z5 Maximum'],
+            hrUnit: 'bpm',
+            hrLegend: 'Red line: heart rate. Grey line: elevation (unscaled).',
+            hrNote: 'Zones based on a max. heart rate of {max} bpm.',
+            climbHrHead: 'HR avg/max',
             estTimeNote: 'Estimated time at {kmh} km/h{climb}. Approximate estimate.',
             estClimbPart: ', including {time} for climb (+1 h per {climb} m ascent)',
             secElevation: 'Elevation profile',
@@ -168,6 +186,9 @@
                 'Velocidad media': 'Vitesse moyenne',
                 'Velocidad en movimiento': 'Vitesse en mouvement',
                 'Velocidad máxima': 'Vitesse maximale',
+                'FC media': 'FC moyenne',
+                'FC máxima': 'FC maximale',
+                'FC mínima': 'FC minimale',
                 'Tiempo estimado': 'Temps estimé',
                 'Desnivel +': 'Dénivelé +',
                 'Desnivel −': 'Dénivelé -',
@@ -183,6 +204,12 @@
             bands: ['Descente', 'Plat', 'Montée douce', 'Montée exigeante', 'Rampe raide'],
             bandRange: ['-3 % à +3 %', '+3 % à +7 %', '+7 % à +12 %'],
             gpxTimeNote: 'Temps et vitesses mesurés via les horodatages GPX. En mouvement : arrêts (< ~1 km/h) exclus.',
+            secHr: 'Fréquence cardiaque',
+            hrZones: ['Z1 Récupération', 'Z2 Endurance', 'Z3 Tempo', 'Z4 Seuil', 'Z5 Maximum'],
+            hrUnit: 'bpm',
+            hrLegend: 'Ligne rouge : pouls. Ligne grise : altitude (sans échelle).',
+            hrNote: 'Zones calculées avec une FC maximale de {max} bpm.',
+            climbHrHead: 'FC moy./max',
             estTimeNote: 'Temps estimé à {kmh} km/h{climb}. Estimation indicative.',
             estClimbPart: ', dont {time} pour le dénivelé (+1 h par {climb} m de montée)',
             secElevation: 'Profil altimétrique',
@@ -220,6 +247,9 @@
                 'Velocidad media': 'Durchschnittsgeschw.',
                 'Velocidad en movimiento': 'Geschw. in Bewegung',
                 'Velocidad máxima': 'Höchstgeschw.',
+                'FC media': 'Mittl. Herzfrequenz',
+                'FC máxima': 'Max. Herzfrequenz',
+                'FC mínima': 'Min. Herzfrequenz',
                 'Tiempo estimado': 'Geschätzte Zeit',
                 'Desnivel +': 'Anstieg',
                 'Desnivel −': 'Abstieg',
@@ -235,6 +265,12 @@
             bands: ['Gefälle', 'Flach', 'Leichter Anstieg', 'Steiler Anstieg', 'Harte Rampe'],
             bandRange: ['-3 % bis +3 %', '+3 % bis +7 %', '+7 % bis +12 %'],
             gpxTimeNote: 'Zeiten und Geschwindigkeiten aus GPX-Zeitstempeln. In Bewegung: Pausen (< ~1 km/h) ausgeschlossen.',
+            secHr: 'Herzfrequenz',
+            hrZones: ['Z1 Erholung', 'Z2 Grundlage', 'Z3 Tempo', 'Z4 Schwelle', 'Z5 Maximal'],
+            hrUnit: 'bpm',
+            hrLegend: 'Rote Linie: Puls. Graue Linie: Höhe (ohne Skala).',
+            hrNote: 'Zonen berechnet mit einer max. Herzfrequenz von {max} bpm.',
+            climbHrHead: 'HF mittl./max',
             estTimeNote: 'Geschätzte Zeit bei {kmh} km/h{climb}. Richtwert.',
             estClimbPart: ', inkl. {time} für Höhenmeter (+1 Std. pro {climb} m Anstieg)',
             secElevation: 'Höhenprofil',
@@ -272,6 +308,9 @@
                 'Velocidad media': 'Velocidade média',
                 'Velocidad en movimiento': 'Velocidade em movimento',
                 'Velocidad máxima': 'Velocidade máxima',
+                'FC media': 'FC média',
+                'FC máxima': 'FC máxima',
+                'FC mínima': 'FC mínima',
                 'Tiempo estimado': 'Tempo estimado',
                 'Desnivel +': 'Desnível +',
                 'Desnivel −': 'Desnível -',
@@ -287,6 +326,12 @@
             bands: ['Descida', 'Plano', 'Subida suave', 'Subida exigente', 'Rampa dura'],
             bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
             gpxTimeNote: 'Tempos e velocidades medidos com as horas do GPX. Em movimento: paragens (< ~1 km/h) excluídas.',
+            secHr: 'Frequência cardíaca',
+            hrZones: ['Z1 Recuperação', 'Z2 Resistência', 'Z3 Tempo', 'Z4 Limiar', 'Z5 Máximo'],
+            hrUnit: 'bpm',
+            hrLegend: 'Linha vermelha: pulsação. Linha cinzenta: altitude (sem escala).',
+            hrNote: 'Zonas calculadas com uma FC máxima de {max} bpm.',
+            climbHrHead: 'FC méd./máx.',
             estTimeNote: 'Tempo estimado a {kmh} km/h{climb}. Estimativa orientativa.',
             estClimbPart: ', incluindo {time} pelo desnível (+1 h por cada {climb} m de subida)',
             secElevation: 'Perfil de elevação',
@@ -324,6 +369,9 @@
                 'Velocidad media': 'Velocità media',
                 'Velocidad en movimiento': 'Velocità in movimento',
                 'Velocidad máxima': 'Velocità massima',
+                'FC media': 'FC media',
+                'FC máxima': 'FC massima',
+                'FC mínima': 'FC minima',
                 'Tiempo estimado': 'Tempo stimato',
                 'Desnivel +': 'Dislivello +',
                 'Desnivel −': 'Dislivello -',
@@ -339,6 +387,12 @@
             bands: ['Discesa', 'Pianura', 'Salita dolce', 'Salita impegnativa', 'Rampa dura'],
             bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
             gpxTimeNote: 'Tempi e velocità misurati dagli orari GPX. In movimento: soste (< ~1 km/h) escluse.',
+            secHr: 'Frequenza cardiaca',
+            hrZones: ['Z1 Recupero', 'Z2 Resistenza', 'Z3 Tempo', 'Z4 Soglia', 'Z5 Massimo'],
+            hrUnit: 'bpm',
+            hrLegend: 'Linea rossa: battito. Linea grigia: quota (senza scala).',
+            hrNote: 'Zone calcolate con una FC massima di {max} bpm.',
+            climbHrHead: 'FC med./max',
             estTimeNote: 'Tempo stimato a {kmh} km/h{climb}. Stima indicativa.',
             estClimbPart: ', inclusi {time} per il dislivello (+1 h ogni {climb} m di salita)',
             secElevation: 'Profilo altimetrico',
@@ -409,6 +463,12 @@
     const CLIMB_MAX_LIST = 8;
     const MOVING_MIN_MS = 0.25;  // m/s (~0,9 km/h): por debajo se considera parado (calibrado con un track real de Orux: 1h35 / 15,97 km/h)
     const STOP_MIN_S = 180;     // una parada se lista a partir de 3 min (las de >10 min se resaltan)
+    // Frecuencia cardiaca (ppm). Valores fuera de 30–250 se descartan; zonas por % de la FC máxima.
+    const HR_MIN_VALID = 30, HR_MAX_VALID = 250, HR_DEFAULT_MAX = 190;
+    const HR_ZONE_COLORS = ['#64b5f6', '#66bb6a', '#ffee58', '#ffa726', '#ef5350'];
+    const HR_COLOR = '#ff4081';                 // curva de pulso sobre el perfil
+    const HR_KEY = 'otromundo_orux_hrmax';      // FC máxima elegida por el usuario
+    const hrZoneOf = (v, M) => { const f = v / M; return f < 0.6 ? 0 : f < 0.7 ? 1 : f < 0.8 ? 2 : f < 0.9 ? 3 : 4; };
     const VMAX_WINDOW_S = 20;   // la velocidad máxima se mide en ventanas de ≥20 s para no contar saltos del GPS (con 20 s coincide con la de Orux: 35,54 vs 35,51 km/h)
 
     const ALT_COLORS = ['#ff9800', '#ab47bc', '#4caf50']; // mismos que las alternativas del mapa
@@ -503,6 +563,8 @@
             this._tab = 'profile';
             this._paceKmh = PACES[0].kmh;
             try { this._fillOn = localStorage.getItem('ox-fill') !== '0'; } catch (_) { this._fillOn = true; }
+            this._colorMode = '';      // color del track en el mapa: '' | 'slope' | 'hr'
+            try { this._hrChart = localStorage.getItem('otromundo_orux_hrchart') !== '0'; } catch (_) { this._hrChart = true; }
             this._unitPref = 'auto';   // 'auto' | 'pace' (min/km) | 'speed' (km/h)
             this._segMode = 'climbs';  // pestaña Subidas: 'climbs' | 'descents' | 'km'
             this._kmStep = null;       // null = automático
@@ -1040,6 +1102,9 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-seg .m{flex:1;min-width:0}.ox-seg .m small{display:block;color:#999;font-size:.66rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ox-seg .n{text-align:right;white-space:nowrap}.ox-seg .n small{display:block;color:#aaa;font-size:.68rem}
 .ox-note{font-size:.7rem;color:#888;margin:6px 0}
+.ox-hrmax{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:.74rem;color:#ccc;margin:0 0 8px}
+.ox-hrmax input{width:64px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:5px 7px;font-size:16px;text-align:center}
+.ox-hrmax small{color:#999;font-size:.66rem}
 .ox-pulse-marker{width:16px;height:16px;border-radius:50%;background:${ACCENT};border:2.5px solid #fff;box-shadow:0 0 0 0 rgba(${ACCENT_RGB},.7);
   animation:ox-pulse 1.4s infinite;pointer-events:none}
 @keyframes ox-pulse{0%{box-shadow:0 0 0 0 rgba(${ACCENT_RGB},.7)}70%{box-shadow:0 0 0 14px rgba(${ACCENT_RGB},0)}100%{box-shadow:0 0 0 0 rgba(${ACCENT_RGB},0)}}
@@ -1166,8 +1231,10 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
         // ---------------------------------------------------------------- pestaña 1: perfil + reproducción
         _renderProfileTab(body) {
             if (!this._prof.hasEle) { body.innerHTML = this._noEleMessage(); return; }
+            const hsP = this._hrStats();
+            const chipSt = hsP ? 'padding:2px 7px;font-size:.66rem' : 'padding:2px 9px';
             body.innerHTML = `<div class="ox-legend">${BANDS.map((b) =>
-                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}<button type="button" class="ox-chip${this._fillOn ? ' active' : ''}" id="ox-fill-btn" style="margin-left:auto;padding:2px 9px" title="Colorear el cuerpo de la gráfica según la pendiente">Relleno</button></div>
+                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}${hsP ? `<button type="button" class="ox-chip${this._hrChart ? ' active' : ''}" id="ox-hr-btn" style="margin-left:auto;${chipSt}" title="Mostrar la curva de pulso sobre el perfil">♥ Pulso</button>` : ''}<button type="button" class="ox-chip${this._fillOn ? ' active' : ''}" id="ox-fill-btn" style="margin-left:${hsP ? '4px' : 'auto'};${chipSt}" title="Colorear el cuerpo de la gráfica según la pendiente">Relleno</button></div>
 <div class="ox-chart-wrap" id="ox-chart-wrap">
   <div class="ox-capsule" id="ox-capsule">${this._hintHtml()}</div>
   <svg id="ox-chart" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -1181,6 +1248,14 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
   <div class="ox-prog"><div id="ox-prog-fill"></div></div>
 </div>`;
             this._drawProfileChart();
+            const hb = body.querySelector('#ox-hr-btn');
+            if (hb) hb.addEventListener('click', () => {
+                this._hrChart = !this._hrChart;
+                try { localStorage.setItem('otromundo_orux_hrchart', this._hrChart ? '1' : '0'); } catch (_) { /* sin almacenamiento */ }
+                hb.classList.toggle('active', this._hrChart);
+                this._drawProfileChart(); this._drawRange(true, true);
+                if (this._playDist > 0 && !this._measure) this._updateScrub(this._playDist);
+            });
             const fb = body.querySelector('#ox-fill-btn');
             if (fb) fb.addEventListener('click', () => {
                 this._fillOn = !this._fillOn;
@@ -1321,8 +1396,8 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             return s;
         }
 
-        _makeGeo(W, H, yMin, yMax, totalM, pt) {
-            const pl = 40, pr = 12, pb = 22;
+        _makeGeo(W, H, yMin, yMax, totalM, pt, prRight) {
+            const pl = 40, pr = prRight || 12, pb = 22;
             const pw = W - pl - pr, ph = H - pt - pb;
             if (yMax - yMin < 20) { const m = (yMax + yMin) / 2; yMin = m - 10; yMax = m + 10; }
             else { const pad = Math.max(5, (yMax - yMin) * 0.08); yMin -= pad; yMax += pad; }
@@ -1359,7 +1434,9 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             if (!wrap || !svg) return;
             const prof = this._prof;
             const W = Math.max(200, wrap.clientWidth), H = Math.max(110, wrap.clientHeight);
-            const g = this._geo = this._makeGeo(W, H, prof.min, prof.max, prof.total, 30);
+            const hsC = this._hrChart ? this._hrStats() : null;
+            const g = this._geo = this._makeGeo(W, H, prof.min, prof.max, prof.total, 30, hsC ? 32 : 12);
+            this._hrGeo = null;
             svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
 
             const s = this._samples(prof);
@@ -1425,12 +1502,28 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 });
             }
 
+            // Curva de pulso (eje propio a la derecha).
+            let hrSvg = '';
+            if (hsC) {
+                let loY = hsC.lo - 4, hiY = hsC.hi + 4;
+                if (hiY - loY < 20) { const m = (hiY + loY) / 2; loY = m - 10; hiY = m + 10; }
+                const yH = (v) => g.pt + ((hiY - v) / (hiY - loY)) * g.ph;
+                this._hrGeo = { yH };
+                hrSvg = `<path d="M${s.map((i) => `${g.xOf(prof.dist[i]).toFixed(1)},${yH(hsC.sm[i]).toFixed(1)}`).join(' L')}" fill="none" stroke="${HR_COLOR}" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" opacity=".95"/>`;
+                const hs2 = niceStep((hiY - loY) / 3);
+                for (let v = Math.ceil(loY / hs2) * hs2; v <= hiY; v += hs2) {
+                    hrSvg += `<text x="${(g.W - g.pr + 4).toFixed(1)}" y="${(yH(v) + 3).toFixed(1)}" text-anchor="start" font-size="9" fill="${HR_COLOR}">${Math.round(v)}</text>`;
+                }
+                hrSvg += `<text x="${(g.W - 2).toFixed(1)}" y="${(g.pt - 4).toFixed(1)}" text-anchor="end" font-size="8.5" font-weight="bold" fill="${HR_COLOR}">♥ ppm</text>`;
+            }
+
             svg.innerHTML = `<defs><linearGradient id="ox-grad" x1="0" y1="0" x2="0" y2="1">
 <stop offset="0" stop-color="${ACCENT}" stop-opacity=".22"/><stop offset="1" stop-color="${ACCENT}" stop-opacity="0"/></linearGradient>${fillDefs}</defs>`
                 + this._gridSvg(g, prof.total)
-                + fillPath + curve + marks
+                + fillPath + curve + hrSvg + marks
                 + `<rect id="ox-range-rect" y="${g.pt}" height="${g.ph}" fill="rgba(255,235,59,.14)" stroke="#ffeb3b" stroke-width="1" visibility="hidden"/>`
                 + `<line id="ox-scrub-line" y1="${g.pt}" y2="${H - g.pb}" stroke="#fff" stroke-width="1.2" stroke-dasharray="3 2" visibility="hidden"/>`
+                + `<circle id="ox-scrub-hr" r="3.6" fill="${HR_COLOR}" stroke="#fff" stroke-width="1.5" visibility="hidden"/>`
                 + `<circle id="ox-scrub-dot" r="4.5" fill="${ACCENT}" stroke="#fff" stroke-width="2" visibility="hidden"/>`;
         }
 
@@ -1452,11 +1545,20 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             if (line) { line.setAttribute('x1', x.toFixed(1)); line.setAttribute('x2', x.toFixed(1)); line.setAttribute('visibility', 'visible'); }
             if (dot) { dot.setAttribute('cx', x.toFixed(1)); dot.setAttribute('cy', y.toFixed(1)); dot.setAttribute('visibility', 'visible'); }
 
+            const hrV = this._hrAt(d);
+            const hrDot = document.getElementById('ox-scrub-hr');
+            if (hrDot) {
+                if (hrV != null && this._hrGeo) { hrDot.setAttribute('cx', x.toFixed(1)); hrDot.setAttribute('cy', this._hrGeo.yH(hrV).toFixed(1)); hrDot.setAttribute('visibility', 'visible'); }
+                else hrDot.setAttribute('visibility', 'hidden');
+            }
+
             const cap = document.getElementById('ox-capsule');
             if (cap) {
                 const clock = this._clockAt(d), stp = this._stopAt(d);
-                cap.innerHTML = `<b>${fmtKm(d)}</b>${clock ? ' <span style="color:#9aa">' + clock + '</span>' : ''} · quedan ${fmtKm(prof.total - d)} | <b>${Math.round(ele)} m</b> | `
-                    + (stp ? `<b style="color:#ffb300">Parada ${fmtTime(stp.dur)}</b>` : `<b style="color:${BANDS[bandOf(slope)].color}">${fmtPct(slope, true)}</b>`);
+                const showLeft = !(hrV != null && g.W < 460);   // en pantallas estrechas, con pulso se omite "quedan"
+                cap.innerHTML = `<b>${fmtKm(d)}</b>${clock ? ' <span style="color:#9aa">' + clock + '</span>' : ''}${showLeft ? ' · quedan ' + fmtKm(prof.total - d) : ''} | <b>${Math.round(ele)} m</b> | `
+                    + (stp ? `<b style="color:#ffb300">Parada ${fmtTime(stp.dur)}</b>` : `<b style="color:${BANDS[bandOf(slope)].color}">${fmtPct(slope, true)}</b>`)
+                    + (hrV != null ? ` | <b style="color:${HR_COLOR}">♥ ${Math.round(hrV)}</b>` : '');
                 cap.style.transform = 'none';
                 cap.style.left = clamp(x - cap.offsetWidth / 2, 4, Math.max(4, g.W - cap.offsetWidth - 4)) + 'px';
                 const mt = document.getElementById('ox-mini-txt');
@@ -1567,9 +1669,11 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             let mx = -Infinity, mn = Infinity;
             for (let k = ia; k <= ib; k++) { if (prof.slope[k] > mx) mx = prof.slope[k]; if (prof.slope[k] < mn) mn = prof.slope[k]; }
             const km = (m) => comma((m / 1000).toFixed(1));
+            const hrR = this._hrRange(ia, ib);
             info.innerHTML = `<b>km ${km(lo)} → ${km(hi)}</b> · ${fmtKm(hi - lo)} | `
                 + `<span style="color:#81c784">+${Math.round(gl.up)} m</span> <span style="color:#ff8a65">−${Math.round(gl.down)} m</span><br>`
-                + `pend. media <b style="color:${BANDS[bandOf(avg)].color}">${fmtPct(avg, true)}</b> · máx ${fmtPct(mx, true)} · mín ${fmtPct(mn, false)}`;
+                + `pend. media <b style="color:${BANDS[bandOf(avg)].color}">${fmtPct(avg, true)}</b> · máx ${fmtPct(mx, true)} · mín ${fmtPct(mn, false)}`
+                + (hrR ? `<br><span style="color:${HR_COLOR}">♥</span> pulso medio <b>${Math.round(hrR.avg)}</b> · máx ${Math.round(hrR.max)} ppm` : '');
             info.style.display = 'block';
 
             if (withMap) {
@@ -1682,6 +1786,103 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 avg: dist / elapsed, avgMoving: moving > 0 ? dist / moving : 0, max: vmax });
         }
 
+        // ---------------------------------------------------------------- frecuencia cardiaca
+        // Null si el track no trae pulso en al menos la mitad de los puntos. Rellena huecos, suaviza (≈15 s) y pondera por
+        // tiempo (o por distancia si no hay horas) para medias y zonas.
+        _hrStats() {
+            const prof = this._prof, hr = this.planner.hr;
+            if (!prof || !hr || hr.length !== prof.n) return null;
+            if (prof._hr !== undefined) return prof._hr;
+            const n = prof.n, raw = new Float64Array(n);
+            let cnt = 0, mx = -Infinity, mn = Infinity;
+            for (let i = 0; i < n; i++) {
+                const v = hr[i];
+                if (Number.isFinite(v)) { raw[i] = v; cnt++; if (v > mx) mx = v; if (v < mn) mn = v; } else raw[i] = NaN;
+            }
+            if (cnt < 10 || cnt < n * 0.5) return (prof._hr = null);
+            const fill = new Float64Array(n);
+            let last = -1;
+            for (let i = 0; i < n; i++) {
+                if (Number.isNaN(raw[i])) continue;
+                if (last === -1) { for (let k = 0; k < i; k++) fill[k] = raw[i]; }
+                else if (i - last > 1) { for (let k = last + 1; k < i; k++) fill[k] = raw[last] + (raw[i] - raw[last]) * ((k - last) / (i - last)); }
+                fill[i] = raw[i]; last = i;
+            }
+            for (let k = last + 1; k < n; k++) fill[k] = raw[last];
+            const times = this.planner.times, ts = this._timeStats();
+            const dtAvg = ts && n > 1 ? ts.elapsed / (n - 1) : 0;
+            const half = dtAvg > 0 ? Math.max(1, Math.min(15, Math.round(7.5 / dtAvg))) : 2;
+            const pre = new Float64Array(n + 1);
+            for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + fill[i];
+            const sm = new Float64Array(n);
+            let lo = Infinity, hi = -Infinity;
+            for (let i = 0; i < n; i++) {
+                const a = Math.max(0, i - half), b = Math.min(n - 1, i + half);
+                sm[i] = (pre[b + 1] - pre[a]) / (b - a + 1);
+                if (sm[i] < lo) lo = sm[i]; if (sm[i] > hi) hi = sm[i];
+            }
+            const w = new Float64Array(n - 1);
+            let wSum = 0;
+            const byTime = !!ts;
+            for (let i = 0; i < n - 1; i++) {
+                if (byTime) {
+                    const dt = (times[i + 1] - times[i]) / 1000;
+                    w[i] = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 30) : 0;   // las pausas largas no pesan más de 30 s
+                } else w[i] = prof.dist[i + 1] - prof.dist[i];
+                wSum += w[i];
+            }
+            if (!(wSum > 0)) return (prof._hr = null);
+            let acc = 0;
+            for (let i = 0; i < n - 1; i++) acc += w[i] * (sm[i] + sm[i + 1]) / 2;
+            return (prof._hr = { raw, fill, sm, w, wSum, byTime, avg: acc / wSum, max: mx, min: mn, lo, hi });
+        }
+
+        _hrMaxSetting() {
+            let v = HR_DEFAULT_MAX;
+            try { const s = parseInt(localStorage.getItem(HR_KEY), 10); if (s >= 100 && s <= 230) v = s; } catch (_) { /* sin almacenamiento */ }
+            return v;
+        }
+        // La FC máxima efectiva nunca es menor que la máxima registrada en el track (no puede haber un 105 % de la máxima).
+        _hrMaxEff(hs) { return Math.max(this._hrMaxSetting(), Math.round(hs.max)); }
+
+        _hrZones(hs) {
+            const prof = this._prof, M = this._hrMaxEff(hs), z = [0, 0, 0, 0, 0];
+            for (let i = 0; i < prof.n - 1; i++) z[hrZoneOf((hs.sm[i] + hs.sm[i + 1]) / 2, M)] += hs.w[i];
+            return { max: M, w: z, total: hs.wSum, byTime: hs.byTime, bounds: [0.6, 0.7, 0.8, 0.9].map((f) => Math.round(f * M)) };
+        }
+
+        // Pulso medio en cada banda de pendiente (0 si apenas hay datos).
+        _hrBands(hs) {
+            const prof = this._prof, sw = [0, 0, 0, 0, 0], sv = [0, 0, 0, 0, 0];
+            for (let i = 0; i < prof.n - 1; i++) {
+                const b = bandOf((prof.slope[i] + prof.slope[i + 1]) / 2);
+                sw[b] += hs.w[i]; sv[b] += hs.w[i] * (hs.sm[i] + hs.sm[i + 1]) / 2;
+            }
+            return sw.map((x, b) => (x > 0 && prof.bandM[b] >= 50 ? sv[b] / x : 0));
+        }
+
+        // Media y máximo del pulso medido (sin suavizar) entre los puntos a..b; null si no hay datos.
+        _hrRange(a, b) {
+            const hs = this._hrStats();
+            if (!hs) return null;
+            let s = 0, c = 0, mx = -Infinity;
+            for (let i = Math.max(0, a); i <= Math.min(this._prof.n - 1, b); i++) {
+                const v = hs.raw[i];
+                if (Number.isNaN(v)) continue;
+                s += v; c++; if (v > mx) mx = v;
+            }
+            return c ? { avg: s / c, max: mx } : null;
+        }
+
+        _hrAt(d) {
+            const hs = this._hrStats(), prof = this._prof;
+            if (!hs) return null;
+            const i = Math.min(prof.n - 2, floorIdx(prof.dist, d));
+            const seg = prof.dist[i + 1] - prof.dist[i];
+            const t = seg > 0 ? clamp((d - prof.dist[i]) / seg, 0, 1) : 0;
+            return hs.sm[i] + (hs.sm[i + 1] - hs.sm[i]) * t;
+        }
+
         // Subidas destacadas como waypoints para exportar (GPX/KML/KMZ): nombre corto y datos en la descripción.
         _climbWaypoints() {
             const prof = this._prof;
@@ -1701,6 +1902,8 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                     const sec = (times[c.b] - times[c.a]) / 1000;
                     lines.push(`Tiempo ${fmtTime(sec)} · ${comma((c.len / sec * 3.6).toFixed(1))} km/h`);
                 }
+                const hrr = this._hrRange(c.a, c.b);
+                if (hrr) lines.push(`Pulso medio ${Math.round(hrr.avg)} · máximo ${Math.round(hrr.max)} ppm`);
                 return { name: `Subida ${i + 1} · +${Math.round(c.gain)} m · ${Math.round(c.avg)} %`, description: lines.join('\n'),
                     lat: pt[1], lon: pt[0], ele: c.z0, type: 'Subida' };
             }).filter(Boolean);
@@ -1855,6 +2058,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             const climbSec = e ? (gain / pace.climb) * 3600 : 0;
             const ts = isOriginal ? this._timeStats() : null; // con horas en el GPX: tiempos reales, sin estimar
             const kmh = this._speedFmt(ts);
+            const hs = this._hrStats();
             let time;
             if (ts) time = fmtTime(ts.elapsed);
             else if (isOriginal) time = fmtTime(prof.total / (pace.kmh * 1000 / 3600) + climbSec);
@@ -1868,6 +2072,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                     ['Velocidad en movimiento', kmh(ts.avgMoving)],
                     ['Velocidad máxima', kmh(ts.max)]
                 ] : [['Tiempo estimado', time]]),
+                ...(hs ? [['FC media', Math.round(hs.avg) + ' ppm'], ['FC máxima', Math.round(hs.max) + ' ppm'], ['FC mínima', Math.round(hs.min) + ' ppm']] : []),
                 ['Desnivel +', e ? '+' + fmtM(gain) : '—'],
                 ['Desnivel −', e ? '−' + fmtM(loss) : '—'],
                 ['Desnivel + por km', e && prof.total > 0 ? Math.round(gain / (prof.total / 1000)) + ' m/km' : '—'],
@@ -1901,6 +2106,23 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                     + (climbSec > 0 ? `<div class="ox-note">Incluye ${fmtTime(climbSec)} por el desnivel (+1 h cada ${pace.climb} m de subida${pace.climb === 600 ? ', regla de Naismith' : ''}). Estimación orientativa.</div>` : '');
             }
 
+            const hsum = this._hrStats();
+            if (hsum) {
+                const z = this._hrZones(hsum), names = PDF_I18N.es.hrZones, setMax = this._hrMaxSetting();
+                html += `<div class="ox-h">Frecuencia cardiaca por zonas</div>
+<div class="ox-hrmax"><label>FC máxima <input type="number" id="ox-hrmax" inputmode="numeric" min="100" max="230" step="1" value="${setMax}"> ppm</label>${z.max > setMax ? `<small>Se usan ${z.max} ppm (la máxima registrada)</small>` : ''}</div>`
+                    + names.map((nm, i) => {
+                        const pct = z.total > 0 ? (z.w[i] / z.total) * 100 : 0;
+                        const lo = i === 0 ? 0 : z.bounds[i - 1], hi = i === 4 ? 0 : z.bounds[i];
+                        const rng = i === 0 ? `< ${hi} ppm` : i === 4 ? `> ${lo} ppm` : `${lo}–${hi} ppm`;
+                        const amount = z.w[i] < (z.byTime ? 30 : 50) ? '—' : (z.byTime ? fmtTime(z.w[i]) : fmtKm(z.w[i]));
+                        return `<div class="ox-band"><div><span style="color:${HR_ZONE_COLORS[i]};font-weight:bold">${nm}</span><small>${rng}</small></div>
+<div class="ox-bar"><div style="width:${pct.toFixed(1)}%;background:${HR_ZONE_COLORS[i]}"></div></div>
+<div class="r">${amount} · ${Math.round(pct)} %</div></div>`;
+                    }).join('')
+                    + `<div class="ox-note">Zonas según el % de la FC máxima: Z1 por debajo del 60 %, Z2 60–70 %, Z3 70–80 %, Z4 80–90 %, Z5 más del 90 %.</div>`;
+            }
+
             const mixed = this._profileBreakdown();
             if (mixed) {
                 const tot = mixed.reduce((a, x) => a + x.len, 0) || 1;
@@ -1912,9 +2134,13 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
 
             if (e) {
                 const tx = this._timeExtras();
+                const hb = hsum ? this._hrBands(hsum) : null;
                 html += `<div class="ox-h">Reparto de pendientes</div>` + BANDS.map((b, i) => {
                     const pct = prof.total > 0 ? (prof.bandM[i] / prof.total) * 100 : 0;
-                    const sp = tx && tx.bandT[i] > 0 ? `<small>${comma((tx.bandD[i] / tx.bandT[i] * 3.6).toFixed(1))} km/h · ${fmtTime(tx.bandT[i])}</small>` : '';
+                    const parts = [];
+                    if (tx && tx.bandT[i] > 0) parts.push(`${comma((tx.bandD[i] / tx.bandT[i] * 3.6).toFixed(1))} km/h · ${fmtTime(tx.bandT[i])}`);
+                    if (hb && hb[i] > 0) parts.push(`♥ ${Math.round(hb[i])} ppm`);
+                    const sp = parts.map((x) => `<small>${x}</small>`).join('');
                     return `<div class="ox-band"><div><span style="color:${b.color};font-weight:bold">${b.name}</span><small>${b.range}</small></div>
 <div class="ox-bar"><div style="width:${pct.toFixed(1)}%;background:${b.color}"></div></div>
 <div class="r">${fmtKm(prof.bandM[i])} · ${Math.round(pct)} %${sp}</div></div>`;
@@ -1933,6 +2159,17 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
 
             body.innerHTML = html;
 
+            const hrIn = body.querySelector('#ox-hrmax');
+            if (hrIn) hrIn.addEventListener('change', () => {
+                const v = parseInt(hrIn.value, 10);
+                if (!(v >= 100 && v <= 230)) { hrIn.value = this._hrMaxSetting(); return; }
+                try { localStorage.setItem(HR_KEY, String(v)); } catch (_) { /* sin almacenamiento */ }
+                this._hrFC = null;
+                if (this._colorMode === 'hr') this.refreshSlopeLayer();
+                const st = body.scrollTop;
+                this._render();
+                this._body.scrollTop = st;
+            });
             body.querySelectorAll('.ox-chip').forEach((c) => c.addEventListener('click', () => {
                 if (c.dataset.unit) this._unitPref = c.dataset.unit; else this._paceKmh = parseFloat(c.dataset.kmh);
                 const st = body.scrollTop;
@@ -2033,6 +2270,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const tabs = [['climbs', 'Subidas'], ['descents', 'Bajadas'], ['km', 'Parciales km']];
             let html = `<div class="ox-chips">${tabs.map(([k, l]) => `<button type="button" class="ox-chip${mode === k ? ' active' : ''}" data-seg="${k}">${l}</button>`).join('')}</div>`;
             let items = [];
+            const hs = this._hrStats();
+            const hrOf = (c) => { const r = hs ? this._hrRange(c.a, c.b) : null; return r ? `<small>♥ ${Math.round(r.avg)} ppm · máx ${Math.round(r.max)}</small>` : ''; };
             const durOf = (c) => (ts && Number.isFinite(times[c.a]) && Number.isFinite(times[c.b]) && times[c.b] > times[c.a]
                 ? '⏱ ' + fmtTime((times[c.b] - times[c.a]) / 1000) : '');
 
@@ -2046,7 +2285,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     const sp = c.sec ? `<small>⏱ ${fmtTime(c.sec)} · ${fmtSp(c.len / c.sec)}</small>` : '';
                     const col = prof.hasEle ? BANDS[bandOf(c.avg)].color : '#555';
                     return `<div class="ox-seg" data-item="${i}"><span class="badge" style="background:${col}">${i + 1}</span>
-<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)}${prof.hasEle ? ' · media ' + fmtPct(c.avg, true) : ''}${c.partial ? ' (último tramo)' : ''}</small>${sp}</div>
+<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)}${prof.hasEle ? ' · media ' + fmtPct(c.avg, true) : ''}${c.partial ? ' (último tramo)' : ''}</small>${sp}${hrOf(c)}</div>
 <div class="n">${prof.hasEle ? `<span style="color:#81c784">+${Math.round(c.up)} m</span><small style="color:#e57373">−${Math.round(c.down)} m</small>` : ''}</div></div>`;
                 }).join('');
                 html += rows + `<div class="ox-note">Parciales cada ${step < 1000 ? step + ' m' : (step / 1000) + ' km'}${ts ? ' con las horas del GPX' : ''}. Pulsa uno para verlo en el mapa.</div>`;
@@ -2067,7 +2306,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         + `<b style="color:#fff">${sgn}${fmtM(sum)}</b>${share ? ` (${share} % del desnivel ${down ? 'negativo' : 'positivo'})` : ''}.</div>`
                         + items.map((c, i) => `<div class="ox-seg" data-item="${i}">
 <span class="badge" style="background:${BANDS[bandOf(down ? -c.avg : c.avg)].color}">${i + 1}</span>
-<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${down ? '−' : ''}${fmtPct(c.avg, true).replace(/^\+/, '')} · máx ${down ? '−' : ''}${fmtPct(c.max, true).replace(/^\+/, '')}</small>${durOf(c) ? `<small>${durOf(c)}${ts && durOf(c) ? ' · ' + fmtSp(c.len / ((times[c.b] - times[c.a]) / 1000)) : ''}</small>` : ''}</div>
+<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${down ? '−' : ''}${fmtPct(c.avg, true).replace(/^\+/, '')} · máx ${down ? '−' : ''}${fmtPct(c.max, true).replace(/^\+/, '')}</small>${durOf(c) ? `<small>${durOf(c)}${ts && durOf(c) ? ' · ' + fmtSp(c.len / ((times[c.b] - times[c.a]) / 1000)) : ''}</small>` : ''}${hrOf(c)}</div>
 <div class="n"><span style="color:${down ? '#e57373' : '#81c784'}">${sgn}${Math.round(c.gain)} m</span><small>${Math.round(c.z0)} → ${Math.round(c.z1)} m</small></div></div>`).join('')
                         + `<div class="ox-note">Pulsa una fila para verla en el mapa; púlsala de nuevo para quitar el resalte. El color indica la pendiente media.</div>`;
                 }
@@ -2546,11 +2785,12 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 y += 9;
             };
 
-            const frame = (x, yy, w, h, totalM, yMin, yMax) => {
+            const frame = (x, yy, w, h, totalM, yMin, yMax, pre) => {
                 if (yMax - yMin < 20) { const m = (yMax + yMin) / 2; yMin = m - 10; yMax = m + 10; }
                 else { const pad = Math.max(5, (yMax - yMin) * 0.08); yMin -= pad; yMax += pad; }
                 const xOf = (d) => x + (totalM > 0 ? d / totalM : 0) * w;
                 const yOf = (e) => yy + ((yMax - e) / (yMax - yMin)) * h;
+                if (pre) pre(xOf, yOf);
                 doc.setLineWidth(0.15); font(6.5, false); ink(GRAY);
                 const yStep = niceStep((yMax - yMin) / 4);
                 for (let v = Math.ceil(yMin / yStep) * yStep; v <= yMax; v += yStep) {
@@ -2641,7 +2881,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const cx = M + (i % 5) * (cw5 + 2), cy = y + Math.floor(i / 5) * (ch + 2);
                 fill([244, 247, 248]); stroke(LINE); doc.setLineWidth(0.2); doc.roundedRect(cx, cy, cw5, ch, 1.5, 1.5, 'FD');
                 font(6.3, false); ink(GRAY); text(fit(L.cards[label] || label, cw5 - 4), cx + 2, cy + 4.6);
-                font(10, true); ink(DARK); text(fit(value, cw5 - 4), cx + 2, cy + 11);
+                font(10, true); ink(DARK); text(fit(String(value).replace(/ ppm$/, ' ' + L.hrUnit), cw5 - 4), cx + 2, cy + 11);
             });
             y += cardRows * (ch + 2) + 2;
             if (sd.ts) {
@@ -2708,11 +2948,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 y += 3;
 
                 const tx = this._timeExtras();
+                const hsPdf = this._hrStats(), hbPdf = hsPdf ? this._hrBands(hsPdf) : null;
                 ensure(52);
                 section(L.secSlopes);
                 bars(BANDS.map((b, i) => {
                     const pct = prof.total > 0 ? (prof.bandM[i] / prof.total) * 100 : 0;
-                    const sp = tx && tx.bandT[i] > 0 ? `  ·  ${comma((tx.bandD[i] / tx.bandT[i] * 3.6).toFixed(1))} km/h  ·  ${fmtTime(tx.bandT[i])}` : '';
+                    const sp = (tx && tx.bandT[i] > 0 ? `  ·  ${comma((tx.bandD[i] / tx.bandT[i] * 3.6).toFixed(1))} km/h  ·  ${fmtTime(tx.bandT[i])}` : '')
+                        + (hbPdf && hbPdf[i] > 0 ? `  ·  ${Math.round(hbPdf[i])} ${L.hrUnit}` : '');
                     return { name: L.bands[i], sub: bandRangeOf(i), color: rgb(b.color), pct, right: `${fmtKm(prof.bandM[i])}  ·  ${Math.round(pct)} %${sp}` };
                 }));
                 if (tx && tx.stops.length) {
@@ -2735,6 +2977,47 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 y += 8;
             }
 
+            // ---------- frecuencia cardiaca ----------
+            const hs = this._hrStats();
+            if (hs) {
+                const zn = this._hrZones(hs), H = 46;
+                ensure(H + 34);
+                section(L.secHr);
+                const cx = M + 9, cw = CW - 11, top = y;
+                const tint = (hex, t) => rgb(hex).map((v) => Math.round(255 - (255 - v) * t));
+                const f = frame(cx, y, cw, H, prof.total, hs.lo, hs.hi, (xOf, yOf) => {
+                    const edges = [-1e6].concat(zn.bounds, [1e6]);
+                    for (let z = 0; z < 5; z++) {
+                        const yA = Math.max(top, Math.min(top + H, yOf(edges[z + 1]))), yB = Math.max(top, Math.min(top + H, yOf(edges[z])));
+                        if (yB - yA > 0.1) { fill(tint(HR_ZONE_COLORS[z], 0.28)); doc.rect(cx, yA, cw, yB - yA, 'F'); }
+                    }
+                });
+                const s = this._samples(prof);
+                if (prof.hasEle) {   // altitud como referencia (sin escala), en gris claro
+                    const span = Math.max(1, prof.max - prof.min);
+                    stroke([160, 166, 170]); doc.setLineWidth(0.3);
+                    for (let k = 0; k < s.length - 1; k++) {
+                        const ya = f.bottom - ((prof.ele[s[k]] - prof.min) / span) * H * 0.5, yb = f.bottom - ((prof.ele[s[k + 1]] - prof.min) / span) * H * 0.5;
+                        doc.line(f.xOf(prof.dist[s[k]]), ya, f.xOf(prof.dist[s[k + 1]]), yb);
+                    }
+                }
+                stroke([214, 40, 90]); doc.setLineWidth(0.5);
+                try { doc.setLineCap('round'); } catch (_) {}
+                for (let k = 0; k < s.length - 1; k++) {
+                    doc.line(f.xOf(prof.dist[s[k]]), f.yOf(hs.sm[s[k]]), f.xOf(prof.dist[s[k + 1]]), f.yOf(hs.sm[s[k + 1]]));
+                }
+                y = f.bottom + 7;
+                font(6.5, false); ink(GRAY); text(L.hrLegend, cx, y); y += 3;
+                bars(L.hrZones.map((nm, i) => {
+                    const pct = zn.total > 0 ? (zn.w[i] / zn.total) * 100 : 0;
+                    const lo = i === 0 ? 0 : zn.bounds[i - 1], hi = i === 4 ? 0 : zn.bounds[i];
+                    const rng = i === 0 ? `< ${hi} ${L.hrUnit}` : i === 4 ? `> ${lo} ${L.hrUnit}` : `${lo}-${hi} ${L.hrUnit}`;
+                    const amount = zn.w[i] < (zn.byTime ? 30 : 50) ? '-' : (zn.byTime ? fmtTime(zn.w[i]) : fmtKm(zn.w[i]));
+                    return { name: nm, sub: rng, color: rgb(HR_ZONE_COLORS[i]), pct, right: `${amount}  ·  ${Math.round(pct)} %` };
+                }));
+                font(6.5, false); ink(GRAY); text(fmtTpl(L.hrNote, { max: zn.max }), M, y); y += 4;
+            }
+
             // ---------- reparto por perfil ----------
             const mixed = this._profileBreakdown();
             if (mixed) {
@@ -2750,9 +3033,11 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const climbs = prof.hasEle ? this._getClimbs(prof) : [];
             if (climbs.length) {
                 section(L.secClimbs);
+                const wd = hs ? [9, 30, 22, 24, 24, 24, 27] : [9, 36, 24, 26, 28, 28, CW - 151];
+                const ccols = L.climbCols.map((h, i) => ({ h, w: wd[i], a: i > 1 ? 'right' : undefined }));
+                if (hs) ccols.push({ h: L.climbHrHead, w: CW - 160, a: 'right' });
                 table(
-                    [{ h: L.climbCols[0], w: 9 }, { h: L.climbCols[1], w: 36 }, { h: L.climbCols[2], w: 24, a: 'right' }, { h: L.climbCols[3], w: 26, a: 'right' },
-                     { h: L.climbCols[4], w: 28, a: 'right' }, { h: L.climbCols[5], w: 28, a: 'right' }, { h: L.climbCols[6], w: CW - 151, a: 'right' }],
+                    ccols,
                     climbs.map((c, i) => [
                         String(i + 1),
                         fmtTpl(L.rangeTo, { a: comma((c.d0 / 1000).toFixed(1)), b: comma((c.d1 / 1000).toFixed(1)) }),
@@ -2761,7 +3046,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         fmtPct(c.avg, true),
                         fmtPct(c.max, true),
                         fmtTpl(L.rangeTo, { a: Math.round(c.z0), b: Math.round(c.z1) })
-                    ])
+                    ].concat(hs ? [(() => { const r = this._hrRange(c.a, c.b); return r ? Math.round(r.avg) + ' / ' + Math.round(r.max) : '-'; })()] : []))
                 );
             }
 
@@ -2885,9 +3170,15 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             });
             this._onMapClickX = (e) => this._mapClick(e);
             map.on('click', this._onMapClickX);
-            let on = false;
-            try { on = localStorage.getItem('otromundo_orux_slope') === '1'; } catch (_) { /* sin almacenamiento */ }
-            this._slopeOn = on && prof.hasEle;
+            let mode = '';
+            try {
+                if (localStorage.getItem('otromundo_orux_slope') === '1') mode = 'slope';
+                else if (localStorage.getItem('otromundo_orux_hrcolor') === '1') mode = 'hr';
+            } catch (_) { /* sin almacenamiento */ }
+            if (mode === 'slope' && !prof.hasEle) mode = '';
+            if (mode === 'hr' && !this._hrStats()) mode = '';
+            this._colorMode = mode;
+            this._slopeOn = mode === 'slope';
             this.refreshSlopeLayer();
             if (this._tab === 'profile') this._drawProfileChart();
         }
@@ -2898,6 +3189,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             this._hideCard();
             if (map && this._onMapClickX) { map.off('click', this._onMapClickX); this._onMapClickX = null; }
             this._slopeOn = false;
+            this._colorMode = '';
             this.refreshSlopeLayer();
         }
 
@@ -2972,17 +3264,50 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             return this._slopeFC;
         }
 
-        setSlopeColor(on) {
-            this._slopeOn = !!on && !!(this._prof && this._prof.hasEle);
-            try { localStorage.setItem('otromundo_orux_slope', this._slopeOn ? '1' : '0'); } catch (_) { /* sin almacenamiento */ }
+        _hrData() {
+            const prof = this._prof, hs = this._hrStats();
+            if (!prof || !hs) return null;
+            const M = this._hrMaxEff(hs);
+            if (this._hrFC && this._hrFCmax === M) return this._hrFC;
+            const runs = [];
+            let cur = null;
+            for (let i = 0; i < prof.n - 1; i++) {
+                const z = hrZoneOf((hs.sm[i] + hs.sm[i + 1]) / 2, M), len = prof.dist[i + 1] - prof.dist[i];
+                if (!cur || cur.z !== z) { cur = { z, idx: [i, i + 1], len }; runs.push(cur); }
+                else { cur.idx.push(i + 1); cur.len += len; }
+            }
+            const merged = [];
+            runs.forEach((r) => {
+                const last = merged[merged.length - 1];
+                if (last && r.len < 50) { last.idx.push(...r.idx.slice(1)); last.len += r.len; }
+                else merged.push(r);
+            });
+            this._hrFCmax = M;
+            return (this._hrFC = { type: 'FeatureCollection', features: merged.map((r) => ({
+                type: 'Feature', properties: { color: HR_ZONE_COLORS[r.z] },
+                geometry: { type: 'LineString', coordinates: r.idx.map((i) => [prof.coords[i][0], prof.coords[i][1]]) } })) });
+        }
+
+        // mode: '' (color normal) | 'slope' | 'hr'. Son excluyentes; se recuerda la última elección.
+        setTrackColor(mode) {
+            if (mode === 'slope' && !(this._prof && this._prof.hasEle)) mode = '';
+            if (mode === 'hr' && !this._hrStats()) mode = '';
+            this._colorMode = mode;
+            this._slopeOn = mode === 'slope';
+            try {
+                localStorage.setItem('otromundo_orux_slope', mode === 'slope' ? '1' : '0');
+                localStorage.setItem('otromundo_orux_hrcolor', mode === 'hr' ? '1' : '0');
+            } catch (_) { /* sin almacenamiento */ }
             this.refreshSlopeLayer();
         }
+
+        setSlopeColor(on) { this.setTrackColor(on ? 'slope' : ''); }
 
         refreshSlopeLayer() {
             const map = window.map;
             try {
-                if (map && this._slopeOn && this.isOpen !== false) {
-                    const data = this._slopeData();
+                if (map && this._colorMode && this.isOpen !== false) {
+                    const data = this._colorMode === 'hr' ? this._hrData() : this._slopeData();
                     if (data) {
                         const src = map.getSource('ox-slope-src');
                         if (src) src.setData(data); else map.addSource('ox-slope-src', { type: 'geojson', data });
@@ -2996,9 +3321,11 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             } catch (e) { /* el estilo puede estar recargándose: se reintenta en el siguiente styledata */ }
             // Leyenda
             let lg = document.getElementById('ox-slope-legend');
-            if (this._slopeOn && this.isOpen !== false && this._panel) {
+            if (this._colorMode && this.isOpen !== false && this._panel) {
                 if (!lg) { lg = document.createElement('div'); lg.id = 'ox-slope-legend'; document.body.appendChild(lg); }
-                lg.innerHTML = BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('');
+                lg.innerHTML = this._colorMode === 'hr'
+                    ? HR_ZONE_COLORS.map((c, i) => `<span><i style="background:${c}"></i>Z${i + 1}</span>`).join('')
+                    : BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('');
                 lg.style.bottom = ((this._side() ? 0 : this._panel.offsetHeight) + 10) + 'px';
             } else if (lg) lg.remove();
         }
@@ -3035,6 +3362,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     const DB_NAME = 'otromundo-orux', STORE = 'inbox', KEY = 'last';
     const ACCENT = '#ff3b30'; // mismo rojo OruxMaps que la PARTE 1 (cada parte es un bloque aparte)
     const ACCENT_RGB = '255,59,48';
+    const HR_MIN_VALID = 30, HR_MAX_VALID = 250; // pulso plausible (ppm); igual que en la PARTE 1
     const LOGO_URL = './ui-icons/logo_rojo.png';
     const TRACK_SRC = 'ox-track-src', TRACK_CASING = 'ox-track-casing', TRACK_LINE = 'ox-track-line';
     const TRACK_COLOR = '#ff3b30'; // rojo OruxMaps
@@ -3093,7 +3421,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         let nodes = [];
         tagged(doc, 'trk').forEach((trk) => tagged(trk, 'trkpt').forEach((n) => nodes.push(n)));
         if (nodes.length < 2) nodes = tagged(doc, 'rtept');
-        const coords = [], times = [];
+        const coords = [], times = [], hr = [];
         nodes.forEach((n) => {
             const lat = parseFloat(n.getAttribute('lat')), lng = parseFloat(n.getAttribute('lon'));
             if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
@@ -3103,6 +3431,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const tNode = tagged(n, 'time')[0];   // hora (UTC) de cada punto, alineada con coords; null si falta
             const t = tNode ? Date.parse(tNode.textContent.trim()) : NaN;
             times.push(Number.isFinite(t) ? t : null);
+            // Pulso: <gpxtpx:hr> (Garmin/Orux), también <hr> o <heartrate> de otras apps.
+            const hNode = tagged(n, 'hr')[0] || tagged(n, 'heartrate')[0];
+            const h = hNode ? parseFloat(hNode.textContent) : NaN;
+            hr.push(Number.isFinite(h) && h >= HR_MIN_VALID && h <= HR_MAX_VALID ? Math.round(h) : null);
         });
         if (coords.length < 2) throw new Error('El GPX no contiene un track con al menos 2 puntos');
         const nameNode = tagged(doc, 'trk').map((t) => tagged(t, 'name')[0]).find(Boolean)
@@ -3126,7 +3458,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const descs = tagged(doc, 'trk').concat(tagged(doc, 'metadata')).map((t) => tagged(t, 'desc')[0]).filter(Boolean);
             for (const d of descs) { const m = /Tipo:\s*([^<\n\r]+)/i.exec(d.textContent); if (m) { activity = m[1].trim(); break; } }
         }
-        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times, wpts, activity: activity.slice(0, 60) };
+        return { name: nameNode ? nameNode.textContent.trim() : '', coords, times, hr: hr.some((v) => v !== null) ? hr : null, wpts, activity: activity.slice(0, 60) };
     }
 
     // ---- "Planificador virtual": la única interfaz que el motor necesita ------------------------
@@ -3136,6 +3468,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             trackName: track.name,
             activity: track.activity || '',
             waypoints: track.wpts || [],
+            hr: track.hr || null,       // pulso (ppm) de cada punto, o null si el GPX no lo trae
             times: track.times || null, // horas de los puntos (ms) para tiempos y velocidades reales
             currentRouteData: { coordinates: coords, voiceHints: [] },
             routesList: [{ coordinates: coords, name: track.name || 'Track de OruxMaps' }],
@@ -3308,16 +3641,23 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             sheet.id = 'ox-map-sheet';
             sheet.style.top = (btn.offsetTop + btn.offsetHeight + 8) + 'px';
             const cur = getStyle();
-            let slopeOn = false;
-            try { slopeOn = localStorage.getItem('otromundo_orux_slope') === '1'; } catch (_) { /* sin almacenamiento */ }
+            const cm = engine ? engine._colorMode : '';
             const canSlope = !!(engine && engine._prof && engine._prof.hasEle);
+            const canHr = !!(engine && engine._hrStats && engine._hrStats());
             sheet.innerHTML = '<h4>Mapa base</h4>' + BASEMAPS.map(([v, n]) =>
                 `<label><input type="radio" name="ox-basemap" value="${v}"${v === cur ? ' checked' : ''}> ${n}</label>`).join('')
-                + (canSlope ? `<h4 style="margin-top:10px">Track</h4><label><input type="checkbox" id="ox-slope-chk"${slopeOn ? ' checked' : ''}> Colorear por pendiente</label>` : '');
+                + (canSlope || canHr ? '<h4 style="margin-top:10px">Track</h4>' : '')
+                + (canSlope ? `<label><input type="checkbox" id="ox-slope-chk"${cm === 'slope' ? ' checked' : ''}> Colorear por pendiente</label>` : '')
+                + (canHr ? `<label><input type="checkbox" id="ox-hr-chk"${cm === 'hr' ? ' checked' : ''}> Colorear por pulso</label>` : '');
             sheet.addEventListener('change', (e) => {
                 if (!e.target) return;
                 if (e.target.name === 'ox-basemap') { apply(e.target.value); closeSheet(); }
-                else if (e.target.id === 'ox-slope-chk' && engine) engine.setSlopeColor(e.target.checked);
+                else if ((e.target.id === 'ox-slope-chk' || e.target.id === 'ox-hr-chk') && engine) {
+                    const slope = e.target.id === 'ox-slope-chk';
+                    engine.setTrackColor(e.target.checked ? (slope ? 'slope' : 'hr') : '');
+                    const other = sheet.querySelector(slope ? '#ox-hr-chk' : '#ox-slope-chk');
+                    if (other && e.target.checked) other.checked = false;   // son excluyentes
+                }
             });
             document.body.appendChild(sheet);
             document.addEventListener('pointerdown', outside, true);
