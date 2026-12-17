@@ -3092,14 +3092,22 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (this._pdfUrl) { URL.revokeObjectURL(this._pdfUrl); this._pdfUrl = null; }
         }
 
-        _mapAttribution(L) {
+                _mapAttribution(L) {
             const t = L || PDF_I18N.es;
             try {
                 const srcs = window.map.getStyle().sources || {};
                 const list = [];
+                const decode = (s) => {
+                    const el = document.createElement('textarea');
+                    el.innerHTML = s;
+                    return el.value;
+                };
                 Object.keys(srcs).forEach((k) => {
                     const a = srcs[k] && srcs[k].attribution;
-                    if (a) { const txt = String(a).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); if (txt && !list.includes(txt)) list.push(txt); }
+                    if (a) {
+                        const txt = decode(String(a).replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+                        if (txt && !list.includes(txt)) list.push(txt);
+                    }
                 });
                 if (list.length) return t.mapAttrPrefix + list.join(' · ');
             } catch (_) {}
