@@ -1489,7 +1489,20 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 return `<Placemark>\n<name>${cd(w.name)}</name>\n<description>${cd(desc)}</description>\n${style}\n<ExtendedData>\n${ext}\n<om:minZoomLevel>0</om:minZoomLevel>\n<om:maxZoomLevel>25</om:maxZoomLevel>\n</ExtendedData>\n<Point>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>${w.lon.toFixed(7)},${w.lat.toFixed(7)},${alt}</coordinates>\n</Point>\n</Placemark>`;
             }).join('\n');
             const segs = this._trkSegs().length > 1 ? this._trkSegs() : [{ name, a: 0, b: prof.n - 1 }];
+            const tms = this.planner.times;
             const lines = segs.map((sg) => {
+                // Con horas válidas en todo el segmento, el track va como gx:Track (Orux lee las horas y calcula tiempos y velocidades);
+                // si no, como línea simple. Los sensores no se escriben: Orux no los lee en KMZ (van en el GPX).
+                let okT = !!(ts && tms && sg.b > sg.a);
+                for (let i = sg.a; okT && i <= sg.b; i++) if (!Number.isFinite(tms[i]) || (i > sg.a && tms[i] < tms[i - 1])) okT = false;
+                if (okT) {
+                    let wh = '', gc = '';
+                    for (let i = sg.a; i <= sg.b; i++) {
+                        wh += `<when>${new Date(tms[i]).toISOString().replace(/\.\d{3}Z$/, 'Z')}</when>\n`;
+                        gc += `<gx:coord>${prof.coords[i][0].toFixed(7)} ${prof.coords[i][1].toFixed(7)} ${prof.hasEle ? prof.ele[i].toFixed(2) : '0'}</gx:coord>\n`;
+                    }
+                    return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>ffff0000</color><width>4.00</width></LineStyle></Style>\n<gx:Track>\n<altitudeMode>absolute</altitudeMode>\n${wh}${gc}</gx:Track>\n</Placemark>`;
+                }
                 let co = '';
                 for (let i = sg.a; i <= sg.b; i++) co += `${prof.coords[i][0].toFixed(7)},${prof.coords[i][1].toFixed(7)},${prof.hasEle ? prof.ele[i].toFixed(2) : '0'}\n`;
                 return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>ffff0000</color><width>4.00</width></LineStyle><PolyStyle><color>0</color><fill>0</fill><outline>1</outline></PolyStyle></Style>\n<LineString>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>\n${co}</coordinates>\n<tessellate>1</tessellate>\n</LineString>\n</Placemark>`;
@@ -2867,7 +2880,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const sel = document.createElement('select');
                 sel.id = 'ox-pdf-extra';
                 sel.setAttribute('aria-label', 'Adjuntar la ruta');
-                [['', 'Solo el PDF'], ['gpx', 'PDF + GPX (con subidas)'], ['kmz', 'PDF + KMZ (subidas y PDF dentro)']].filter(([v]) => v !== 'kmz' || canKmz).forEach(([v, l]) => {
+                [['', 'Solo el PDF'], ['gpx', 'PDF + GPX (con subidas)'], ['kmz', (this.planner.hr || this.planner.cad || this.planner.pow) ? 'PDF + KMZ (sin sensores: usa GPX)' : 'PDF + KMZ (subidas y PDF dentro)']].filter(([v]) => v !== 'kmz' || canKmz).forEach(([v, l]) => {
                     const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o);
                 });
                 try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv === 'gpx' || (sv === 'kmz' && canKmz)) sel.value = sv; } catch (_) {}
