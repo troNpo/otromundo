@@ -500,6 +500,8 @@
     const STOP_MIN_S = 180;     // una parada se lista a partir de 3 min (las de >10 min se resaltan)
     // Frecuencia cardiaca (ppm). Valores fuera de 30–250 se descartan; zonas por % de la FC máxima.
     const HR_MIN_VALID = 30, HR_MAX_VALID = 250, HR_DEFAULT_MAX = 190;
+    // Sensores que se escriben en el KMZ (nombres acordados con José): [nombre, clave del planner, tipo]
+    const SENSOR_KMZ = [['heartrate', 'hr', 'int'], ['cadence', 'cad', 'int'], ['power', 'pow', 'int'], ['temperature', 'temp', 'float']];
     const HR_ZONE_COLORS = ['#64b5f6', '#66bb6a', '#ffee58', '#ffa726', '#ef5350'];
     const HR_COLOR = '#ff4081';                 // curva de pulso sobre el perfil
     const HR_KEY = 'otromundo_orux_hrmax';      // FC máxima elegida por el usuario
@@ -1509,6 +1511,193 @@ body.ox-analysis-mode .maplibregl-ctrl {
             return new Blob([xml], { type: 'application/gpx+xml' });
         }
 
+        // ---- Láminas por subida (carrusel de fotos del waypoint en OruxMaps) ----
+        // Lámina 1: mapa con la subida resaltada y el resto de la ruta atenuado.
+        async _climbMapJpg(c, idx, total) {
+            const F = { w: 1080, h: 1350, top: 0.16, bottom: 0.20 }, prof = this._prof;
+            try { await this._logoImage(); } catch (_) { /* sin logo */ }
+            let mapRes = null;
+            try { mapRes = await this._captureCardMap('4:5', false, { F, range: { i0: c.a, i1: c.b }, all: true, maxZoom: 16 }); } catch (_) { mapRes = null; }
+            const W = F.w, H = F.h, L = PDF_I18N.es;
+            const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+            const g = cv.getContext('2d');
+            let pts, all = null, A, B;
+            if (mapRes && mapRes.cv) { g.drawImage(mapRes.cv, 0, 0); pts = mapRes.pts; all = mapRes.all; A = mapRes.a; B = mapRes.b; }
+            else {
+                g.fillStyle = '#1d2126'; g.fillRect(0, 0, W, H);
+                g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 2;
+                for (let x = 0; x <= W; x += 90) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+                for (let y = 0; y <= H; y += 90) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+                const ii = this._cardSampleIdx(c.a, c.b);
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                ii.forEach((i) => { const q = prof.coords[i]; minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]); minY = Math.min(minY, q[1]); maxY = Math.max(maxY, q[1]); });
+                const kx = Math.cos(((minY + maxY) / 2) * Math.PI / 180), sx = Math.max(1e-9, (maxX - minX) * kx), sy = Math.max(1e-9, maxY - minY);
+                const by0 = H * F.top, by1 = H * (1 - F.bottom), bx = W * 0.1, sc = Math.min((W - 2 * bx) / sx, (by1 - by0) / sy);
+                const ox = (W - sx * sc) / 2, oy = by0 + ((by1 - by0) - sy * sc) / 2;
+                const pj = (i) => [ox + (prof.coords[i][0] - minX) * kx * sc, oy + (maxY - prof.coords[i][1]) * sc];
+                pts = ii.map(pj); A = pj(c.a); B = pj(c.b);
+            }
+            const line = (arr, w, col) => { g.beginPath(); arr.forEach((q, k) => (k ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.lineWidth = w; g.strokeStyle = col; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); };
+            if (all) line(all, 7, 'rgba(255,255,255,.55)');
+            line(pts, 17, '#fff'); line(pts, 10, ACCENT);
+            const dot = (q, col) => { g.beginPath(); g.arc(q[0], q[1], 17, 0, 6.2832); g.fillStyle = '#fff'; g.fill(); g.beginPath(); g.arc(q[0], q[1], 11, 0, 6.2832); g.fillStyle = col; g.fill(); };
+            dot(A, '#2e9b4e'); dot(B, '#111');
+            // cabecera y pie sobre degradados oscuros para que se lea sobre cualquier mapa
+            const gt = g.createLinearGradient(0, 0, 0, 250); gt.addColorStop(0, 'rgba(10,12,15,.9)'); gt.addColorStop(1, 'rgba(10,12,15,0)');
+            g.fillStyle = gt; g.fillRect(0, 0, W, 250);
+            const gb = g.createLinearGradient(0, H - 330, 0, H); gb.addColorStop(0, 'rgba(10,12,15,0)'); gb.addColorStop(0.45, 'rgba(10,12,15,.88)'); gb.addColorStop(1, 'rgba(10,12,15,.95)');
+            g.fillStyle = gb; g.fillRect(0, H - 330, W, 330);
+            g.fillStyle = ACCENT; g.fillRect(60, 52, 9, 108);
+            g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = `bold 70px ${CARD_FONT}`;
+            g.fillText(`Subida ${idx + 1}${total > 1 ? ' de ' + total : ''}`, 88, 108);
+            g.font = `500 34px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.85)';
+            g.fillText(`Km ${comma((c.d0 / 1000).toFixed(1))} – ${comma((c.d1 / 1000).toFixed(1))}`, 88, 154);
+            const fig = [[`+${Math.round(c.gain)} m`, 'Desnivel'], [fmtKm(c.len), 'Distancia'], [fmtPct(c.avg, true), 'Pend. media']];
+            fig.forEach(([v, l], k) => {
+                const x = 60 + k * 330;
+                g.fillStyle = '#fff'; g.font = `bold 64px ${CARD_FONT}`; g.fillText(v, x, H - 124);
+                g.fillStyle = 'rgba(255,255,255,.65)'; g.font = `500 26px ${CARD_FONT}`; g.fillText(l, x, H - 86);
+            });
+            const wm = this._wmImg || null;
+            let wmW = 0;
+            if (wm) { wmW = Math.min(340, 64 * wm.naturalWidth / wm.naturalHeight); const wH = wmW * wm.naturalHeight / wm.naturalWidth; g.drawImage(wm, W - 60 - wmW, H - 28 - wH, wmW, wH); }
+            if (mapRes && mapRes.cv) {
+                g.font = `400 17px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.72)';
+                const t = this._mapAttribution(L), maxW = W - 120 - (wmW ? wmW + 24 : 0);
+                let ln = t; while (ln.length > 4 && g.measureText(ln).width > maxW) ln = ln.slice(0, -2);
+                g.fillText(ln === t ? t : ln.trimEnd() + '…', 60, H - 34);
+            }
+            return new Promise((res) => cv.toBlob((b) => res(b), 'image/jpeg', 0.88));
+        }
+
+        // Lámina 3: pulso, potencia y cadencia a lo largo de la subida (solo los que traen datos).
+        async _climbSensorsPng(c, idx, total) {
+            const prof = this._prof, W = 1080, H = 1350, hs = this._hrStats();
+            const defs = [];
+            const hr = this._hrRange(c.a, c.b);
+            if (hr && hs) defs.push({ t: 'Pulso', u: 'ppm', col: '#ff5252', r: hr, v: (i) => hs.raw[i] });
+            const pw = this._sensRange('pow', c.a, c.b);
+            if (pw) defs.push({ t: 'Potencia', u: 'W', col: '#ffb300', r: pw, v: (i) => this.planner.pow[i] });
+            const cd = this._sensRange('cad', c.a, c.b);
+            if (cd) defs.push({ t: 'Cadencia', u: 'rpm', col: '#4dd0e1', r: cd, v: (i) => this.planner.cad[i] });
+            if (!defs.length) return null;
+            try { await this._logoImage(); } catch (_) { /* sin logo */ }
+            const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+            const g = cv.getContext('2d');
+            g.fillStyle = '#15181c'; g.fillRect(0, 0, W, H);
+            g.fillStyle = ACCENT; g.fillRect(60, 56, 9, 108);
+            g.fillStyle = '#fff'; g.font = `bold 70px ${CARD_FONT}`; g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+            g.fillText(`Subida ${idx + 1}${total > 1 ? ' de ' + total : ''}`, 88, 112);
+            g.font = `500 34px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.82)';
+            g.fillText('Sensores durante la subida', 88, 158);
+            const top = 220, bottom = H - 150, gap = 36, ph = (bottom - top - gap * (defs.length - 1)) / defs.length;
+            const px = 60, pwid = W - 120, span = Math.max(1, prof.dist[c.b] - prof.dist[c.a]);
+            const step = Math.max(1, Math.floor((c.b - c.a) / 300));
+            defs.forEach((d, k) => {
+                const y0 = top + k * (ph + gap);
+                g.fillStyle = 'rgba(255,255,255,.05)'; g.fillRect(px, y0, pwid, ph);
+                g.fillStyle = d.col; g.font = `bold 34px ${CARD_FONT}`; g.textAlign = 'left'; g.fillText(d.t, px + 24, y0 + 50);
+                g.fillStyle = '#fff'; g.font = `bold 44px ${CARD_FONT}`; g.textAlign = 'right';
+                g.fillText(`${Math.round(d.r.avg)} ${d.u}`, px + pwid - 24, y0 + 52);
+                g.fillStyle = 'rgba(255,255,255,.62)'; g.font = `500 24px ${CARD_FONT}`;
+                g.fillText(`media · máx ${Math.round(d.r.max)}`, px + pwid - 24, y0 + 86);
+                const cx0 = px + 24, cw = pwid - 48, cy0 = y0 + 110, ch = ph - 110 - 24;
+                const pts = [];
+                for (let i = c.a; i <= c.b; i += step) { const v = d.v(i); if (Number.isFinite(v)) pts.push([i, v]); }
+                if (pts.length < 2) return;
+                let lo = Math.min(...pts.map((q) => q[1])), hi = Math.max(...pts.map((q) => q[1]));
+                if (hi - lo < 1) { lo -= 1; hi += 1; }
+                const X = (i) => cx0 + ((prof.dist[i] - prof.dist[c.a]) / span) * cw, Y = (v) => cy0 + ch - ((v - lo) / (hi - lo)) * ch;
+                g.beginPath(); pts.forEach((q, j) => (j ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))));
+                g.lineTo(X(pts[pts.length - 1][0]), cy0 + ch); g.lineTo(X(pts[0][0]), cy0 + ch); g.closePath();
+                g.globalAlpha = 0.22; g.fillStyle = d.col; g.fill(); g.globalAlpha = 1;
+                g.beginPath(); pts.forEach((q, j) => (j ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))));
+                g.lineWidth = 4; g.strokeStyle = d.col; g.lineJoin = 'round'; g.stroke();
+                const ya = Y(d.r.avg); g.setLineDash([10, 8]); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.55)';
+                g.beginPath(); g.moveTo(cx0, ya); g.lineTo(cx0 + cw, ya); g.stroke(); g.setLineDash([]);
+            });
+            g.fillStyle = 'rgba(255,255,255,.62)'; g.font = `500 24px ${CARD_FONT}`; g.textAlign = 'left';
+            g.fillText(`${comma((c.d0 / 1000).toFixed(1))} km`, px, H - 100); g.textAlign = 'right'; g.fillText(`${comma((c.d1 / 1000).toFixed(1))} km`, px + pwid, H - 100);
+            const wm = this._wmImg || null;
+            if (wm) { const wmW = Math.min(340, 64 * wm.naturalWidth / wm.naturalHeight), wH = wmW * wm.naturalHeight / wm.naturalWidth; g.drawImage(wm, W - 60 - wmW, H - 28 - wH, wmW, wH); }
+            return new Promise((res) => cv.toBlob((b) => res(b), 'image/png'));
+        }
+
+        // PNG 4:5 de una subida (perfil con el relleno de pendientes + datos) para adjuntarlo a su waypoint en el KMZ.
+        async _climbPng(c, idx, total) {
+            const prof = this._prof, W = 1080, H = 1350;
+            try { await this._logoImage(); } catch (_) { /* sin logo */ }
+            const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+            const g = cv.getContext('2d');
+            g.fillStyle = '#15181c'; g.fillRect(0, 0, W, H);
+            const font = (w, sz) => `${w} ${sz}px ${CARD_FONT}`;
+            // título
+            g.fillStyle = ACCENT; g.fillRect(60, 56, 9, 108);
+            g.fillStyle = '#fff'; g.font = font('bold', 70); g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+            g.fillText(`Subida ${idx + 1}${total > 1 ? ' de ' + total : ''}`, 88, 112);
+            g.font = font('500', 34); g.fillStyle = 'rgba(255,255,255,.82)';
+            g.fillText(`Km ${comma((c.d0 / 1000).toFixed(1))} – ${comma((c.d1 / 1000).toFixed(1))}`, 88, 158);
+            // perfil de la subida
+            const px = 60, pw = W - 120, pt = 230, ph = 480;
+            const step = Math.max(1, Math.floor((c.b - c.a) / 400)), s = [];
+            for (let i = c.a; i < c.b; i += step) s.push(i);
+            s.push(c.b);
+            let lo = Math.min(...s.map((i) => prof.ele[i])), hi = Math.max(...s.map((i) => prof.ele[i]));
+            if (hi - lo < 10) { const m = (hi + lo) / 2; lo = m - 5; hi = m + 5; }
+            const span = Math.max(1, prof.dist[c.b] - prof.dist[c.a]);
+            const xOf = (i) => ((prof.dist[i] - prof.dist[c.a]) / span) * pw;
+            const yOf = (e) => ph - 8 - ((e - lo) / (hi - lo)) * (ph - 40);
+            const w = Math.max(30, span / 40) / 2;
+            const sl = s.map((i) => {
+                const d = prof.dist[i], aa = floorIdx(prof.dist, Math.max(prof.dist[c.a], d - w)), bb = floorIdx(prof.dist, Math.min(prof.dist[c.b], d + w));
+                const len = prof.dist[bb] - prof.dist[aa];
+                return len > 5 ? ((prof.ele[bb] - prof.ele[aa]) / len) * 100 : 0;
+            });
+            const tc = document.createElement('canvas'); tc.width = pw; tc.height = ph;
+            const tg = tc.getContext('2d');
+            const hg = tg.createLinearGradient(0, 0, pw, 0);
+            s.forEach((i, k) => hg.addColorStop(clamp(xOf(i) / pw, 0, 1), BANDS[bandOf(sl[k])].color));
+            tg.fillStyle = hg; tg.beginPath(); tg.moveTo(0, ph);
+            s.forEach((i) => tg.lineTo(xOf(i), yOf(prof.ele[i])));
+            tg.lineTo(pw, ph); tg.closePath(); tg.fill();
+            tg.globalCompositeOperation = 'destination-in';
+            const vg = tg.createLinearGradient(0, 0, 0, ph);
+            vg.addColorStop(0, 'rgba(0,0,0,.95)'); vg.addColorStop(1, 'rgba(0,0,0,.30)');
+            tg.fillStyle = vg; tg.fillRect(0, 0, pw, ph);
+            g.drawImage(tc, px, pt);
+            g.beginPath();
+            s.forEach((i, k) => (k ? g.lineTo(px + xOf(i), pt + yOf(prof.ele[i])) : g.moveTo(px + xOf(i), pt + yOf(prof.ele[i]))));
+            g.lineWidth = 5; g.strokeStyle = '#fff'; g.lineJoin = 'round'; g.stroke();
+            g.font = font('500', 26); g.fillStyle = 'rgba(255,255,255,.68)';
+            g.textAlign = 'left'; g.fillText(`${Math.round(c.z0)} m`, px, pt + ph + 36);
+            g.textAlign = 'right'; g.fillText(`${Math.round(c.z1)} m`, px + pw, pt + ph + 36);
+            g.textAlign = 'center'; g.fillText(fmtKm(c.len), px + pw / 2, pt + ph + 36);
+            // datos
+            const items = [[`+${Math.round(c.gain)} m`, 'Desnivel'], [fmtPct(c.avg, true), 'Pendiente media'], [fmtPct(c.max, true), 'Pendiente máxima']];
+            const times = this.planner.times;
+            if (this._timeStats() && Number.isFinite(times[c.a]) && Number.isFinite(times[c.b]) && times[c.b] > times[c.a]) {
+                const sec = (times[c.b] - times[c.a]) / 1000;
+                items.push([fmtTime(sec), 'Tiempo'], [comma((c.len / sec * 3.6).toFixed(1)) + ' km/h', 'Velocidad media']);
+            }
+            const hr = this._hrRange(c.a, c.b), pw2 = this._sensRange('pow', c.a, c.b), cd = this._sensRange('cad', c.a, c.b);
+            if (hr) items.push([`${Math.round(hr.avg)} ppm`, 'Pulso medio']);
+            if (pw2) items.push([`${Math.round(pw2.avg)} W`, 'Potencia media']);
+            else if (cd) items.push([`${Math.round(cd.avg)} rpm`, 'Cadencia media']);
+            const cols = 2, colW = (W - 120) / cols, y0 = pt + ph + 120, rowH = 122;
+            items.slice(0, 8).forEach(([v, l], k) => {
+                const x = 60 + (k % cols) * colW, y = y0 + Math.floor(k / cols) * rowH;
+                g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = font('bold', 60); g.fillText(v, x, y);
+                g.font = font('500', 26); g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText(l, x, y + 34);
+            });
+            // logo (siempre, opaco)
+            const wm = this._wmImg || null;
+            if (wm) {
+                const wmW = Math.min(340, 64 * wm.naturalWidth / wm.naturalHeight), wH = wmW * wm.naturalHeight / wm.naturalWidth;
+                g.drawImage(wm, W - 60 - wmW, H - 40 - wH, wmW, wH);
+            }
+            return new Promise((res) => cv.toBlob((b) => res(b), 'image/png'));
+        }
+
         // KMZ propio con el formato que guarda OruxMaps: waypoints (Inicio con el PDF como @DOCUMENT), subidas y track por segmentos.
         async _buildKmz(pdfName, pdfBlob) {
             const EX = window.RouteExporter;
@@ -1520,12 +1709,29 @@ body.ox-analysis-mode .maplibregl-ctrl {
             const sum = [`Distancia: ${fmtKm(prof.total)}`];
             if (ts) sum.push(`Tiempo: ${fmtTime(ts.elapsed)} (en movimiento ${fmtTime(ts.moving)})`);
             if (prof.hasEle) sum.push(`Ganancia elevación: ${Math.round(prof.gain)} m`, `Pérdida elevación: ${Math.round(prof.loss)} m`);
-            const wps = this._exportWaypoints().map((w) => {
+            const wpList = this._exportWaypoints(), imgFiles = [];
+            for (const w of wpList) {
+                if (w.type !== 'Subida' || !w.climb) continue;
+                // Carrusel por subida: mapa, perfil y datos, sensores (si hay).
+                const base = `subida-${w.idx + 1}`, jobs = [
+                    ['mapa', 'jpg', 'mapa', () => this._climbMapJpg(w.climb, w.idx, w.total)],
+                    ['perfil', 'png', 'perfil y datos', () => this._climbPng(w.climb, w.idx, w.total)],
+                    ['sensores', 'png', 'sensores', () => this._climbSensorsPng(w.climb, w.idx, w.total)]];
+                w.imgs = [];
+                for (const [k, ext, label, fn] of jobs) {
+                    try { const blob = await fn(); if (blob) { const nm = `${base}-${k}.${ext}`; w.imgs.push({ name: nm, label: `${w.name.split(' · ')[0]} ${label}` }); imgFiles.push([nm, blob]); } } catch (_) { /* sin esa lámina */ }
+                }
+            }
+            const wps = wpList.map((w) => {
                 const body = esc(w.description).replace(/\n/g, '<br/>');
                 let desc = `<table border="1"><tr><td>${body}</td></tr></table>`, ext = '', style = '';
                 if (w.start && pdfName) {
                     desc += `\n\n<table border="1"><tr><td><a href="files/${encodeURIComponent(pdfName)}">${esc(pdfName)}</a></td></tr></table>`;
                     ext = `<SimpleData name="@DOCUMENT">files/${esc(pdfName)}</SimpleData>`;
+                }
+                if (w.imgs && w.imgs.length) {
+                    // Igual que guarda OruxMaps varias fotos en un waypoint: un <li> por imagen (galería integrada).
+                    desc += `\n\n<ul>\n${w.imgs.map((im) => `<li><strong>${esc(im.label)}:</strong> <a href="files/${im.name}"><img src="files/${im.name}" width="200" alt="${esc(im.label)}"/></a></li>`).join('\n')}\n</ul>`;
                 }
                 if (w.start) style = '<styleUrl>#ox-ini</styleUrl>';
                 const alt = Number.isFinite(w.ele) ? w.ele.toFixed(2) : '0';
@@ -1533,9 +1739,11 @@ body.ox-analysis-mode .maplibregl-ctrl {
             }).join('\n');
             const segs = this._trkSegs().length > 1 ? this._trkSegs() : [{ name, a: 0, b: prof.n - 1 }];
             const tms = this.planner.times;
+            const usedSensors = new Set();
             const lines = segs.map((sg) => {
-                // Con horas válidas en todo el segmento, el track va como gx:Track (Orux lee las horas y calcula tiempos y velocidades);
-                // si no, como línea simple. Los sensores no se escriben: Orux no los lee en KMZ (van en el GPX).
+                // Con horas válidas en todo el segmento, el track va como gx:Track (Orux lee las horas y calcula tiempos y velocidades)
+                // y, desde la beta de OruxMaps, también los sensores (gx:SimpleArrayData: heartrate, cadence, power, temperature,
+                // un <gx:value> por punto en el mismo orden, vacío donde no hay dato). Sin horas: línea simple (los sensores van en el GPX).
                 let okT = !!(ts && tms && sg.b > sg.a);
                 for (let i = sg.a; okT && i <= sg.b; i++) if (!Number.isFinite(tms[i]) || (i > sg.a && tms[i] < tms[i - 1])) okT = false;
                 if (okT) {
@@ -1544,18 +1752,29 @@ body.ox-analysis-mode .maplibregl-ctrl {
                         wh += `<when>${new Date(tms[i]).toISOString().replace(/\.\d{3}Z$/, 'Z')}</when>\n`;
                         gc += `<gx:coord>${prof.coords[i][0].toFixed(7)} ${prof.coords[i][1].toFixed(7)} ${prof.hasEle ? prof.ele[i].toFixed(2) : '0'}</gx:coord>\n`;
                     }
-                    return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>ffff0000</color><width>4.00</width></LineStyle></Style>\n<gx:Track>\n<altitudeMode>absolute</altitudeMode>\n${wh}${gc}</gx:Track>\n</Placemark>`;
+                    let sx = '';
+                    const arr = SENSOR_KMZ.map(([nm, k]) => {
+                        const src = this.planner[k];
+                        if (!src) return '';
+                        let any = false, vs = '';
+                        for (let i = sg.a; i <= sg.b; i++) { const v = src[i]; if (Number.isFinite(v)) { any = true; vs += `<gx:value>${v}</gx:value>\n`; } else vs += '<gx:value></gx:value>\n'; }
+                        if (any) usedSensors.add(nm);
+                        return any ? `<gx:SimpleArrayData name="${nm}">\n${vs}</gx:SimpleArrayData>\n` : '';
+                    }).join('');
+                    if (arr) sx = `<ExtendedData>\n<SchemaData schemaUrl="#ox-sensors">\n${arr}</SchemaData>\n</ExtendedData>\n`;
+                    return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>ffff0000</color><width>4.00</width></LineStyle></Style>\n<gx:Track>\n<altitudeMode>absolute</altitudeMode>\n${wh}${gc}${sx}</gx:Track>\n</Placemark>`;
                 }
                 let co = '';
                 for (let i = sg.a; i <= sg.b; i++) co += `${prof.coords[i][0].toFixed(7)},${prof.coords[i][1].toFixed(7)},${prof.hasEle ? prof.ele[i].toFixed(2) : '0'}\n`;
                 return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>ffff0000</color><width>4.00</width></LineStyle><PolyStyle><color>0</color><fill>0</fill><outline>1</outline></PolyStyle></Style>\n<LineString>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>\n${co}</coordinates>\n<tessellate>1</tessellate>\n</LineString>\n</Placemark>`;
             }).join('\n');
+            const schemaXml = usedSensors.size ? `<Schema name="ox-sensors" id="ox-sensors">\n${SENSOR_KMZ.filter(([nm]) => usedSensors.has(nm)).map(([nm, , ty]) => `<gx:SimpleArrayField name="${nm}" type="${ty}"><displayName>${nm}</displayName></gx:SimpleArrayField>\n`).join('')}</Schema>\n` : '';
             const kml = `<?xml version="1.0" encoding="UTF-8" ?>
 <kml xmlns="http://earth.google.com/kml/2.2" xmlns:om="http://www.oruxmaps.com/oruxmapsextensions/1/0" xmlns:gx="http://www.google.com/kml/ext/2.2">
 <Document>
 <name>${cd(name)}</name>
 <description>${cd('<p>' + esc(sum.join('\n')).replace(/\n/g, '<br/>') + '</p>')}</description>
-<Style id="ox-ini"><BalloonStyle><text><![CDATA[<p align="left"><font size="+1"><b>$[name]</b></font></p> <p align="left">$[description]</p>]]></text></BalloonStyle><IconStyle><Icon><href>https://www.oruxmaps.com/iconos/wpts_flag_ini.png</href></Icon><color>FFFFFFFF</color><colorMode>normal</colorMode><hotSpot x="0.5" xunits="fraction" y="0.0" yunits="fraction" /></IconStyle><LabelStyle><color>FFFFFFFF</color></LabelStyle></Style>
+${schemaXml}<Style id="ox-ini"><BalloonStyle><text><![CDATA[<p align="left"><font size="+1"><b>$[name]</b></font></p> <p align="left">$[description]</p>]]></text></BalloonStyle><IconStyle><Icon><href>https://www.oruxmaps.com/iconos/wpts_flag_ini.png</href></Icon><color>FFFFFFFF</color><colorMode>normal</colorMode><hotSpot x="0.5" xunits="fraction" y="0.0" yunits="fraction" /></IconStyle><LabelStyle><color>FFFFFFFF</color></LabelStyle></Style>
 <Folder>
 <name>Waypoints</name>
 ${wps}
@@ -1579,6 +1798,7 @@ ${lines}
             const zip = new JSZipLib();
             zip.file('doc.kml', kml);
             if (pdfName && pdfBlob) zip.file('files/' + pdfName, pdfBlob);
+            imgFiles.forEach(([n, b]) => zip.file('files/' + n, b));
             return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.google-earth.kmz', compression: 'DEFLATE' });
         }
 
@@ -2320,7 +2540,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 const hrr = this._hrRange(c.a, c.b);
                 if (hrr) lines.push(`Pulso medio ${Math.round(hrr.avg)} · máximo ${Math.round(hrr.max)} ppm`);
                 return { name: `Subida ${i + 1} · +${Math.round(c.gain)} m · ${Math.round(c.avg)} %`, description: lines.join('\n'),
-                    lat: pt[1], lon: pt[0], ele: c.z0, type: 'Subida' };
+                    lat: pt[1], lon: pt[0], ele: c.z0, type: 'Subida', climb: c, idx: i, total: climbs.length };
             }).filter(Boolean);
         }
 
@@ -2924,7 +3144,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const sel = document.createElement('select');
                 sel.id = 'ox-pdf-extra';
                 sel.setAttribute('aria-label', 'Adjuntar la ruta');
-                [['', 'Solo el PDF'], ['gpx', 'PDF + GPX (con subidas)'], ['kmz', (this.planner.hr || this.planner.cad || this.planner.pow) ? 'PDF + KMZ (sin sensores: usa GPX)' : 'PDF + KMZ (subidas y PDF dentro)']].filter(([v]) => v !== 'kmz' || canKmz).forEach(([v, l]) => {
+                [['', 'Solo el PDF'], ['gpx', 'PDF + GPX (con subidas)'], ['kmz', (this.planner.hr || this.planner.cad || this.planner.pow) ? 'PDF + KMZ (con sensores)' : 'PDF + KMZ (subidas y PDF dentro)']].filter(([v]) => v !== 'kmz' || canKmz).forEach(([v, l]) => {
                     const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o);
                 });
                 try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv === 'gpx' || (sv === 'kmz' && canKmz)) sel.value = sv; } catch (_) {}
@@ -3092,22 +3312,14 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (this._pdfUrl) { URL.revokeObjectURL(this._pdfUrl); this._pdfUrl = null; }
         }
 
-                _mapAttribution(L) {
+        _mapAttribution(L) {
             const t = L || PDF_I18N.es;
             try {
                 const srcs = window.map.getStyle().sources || {};
                 const list = [];
-                const decode = (s) => {
-                    const el = document.createElement('textarea');
-                    el.innerHTML = s;
-                    return el.value;
-                };
                 Object.keys(srcs).forEach((k) => {
                     const a = srcs[k] && srcs[k].attribution;
-                    if (a) {
-                        const txt = decode(String(a).replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
-                        if (txt && !list.includes(txt)) list.push(txt);
-                    }
+                    if (a) { const txt = String(a).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); if (txt && !list.includes(txt)) list.push(txt); }
                 });
                 if (list.length) return t.mapAttrPrefix + list.join(' · ');
             } catch (_) {}
@@ -3283,7 +3495,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     <div class="ox-cm-row"><span>Plantilla</span>${chips('tpl', [['basic-profile', 'Básica + perfil'], ['basic', 'Básica'], ['sensors', 'Con sensores']])}</div>
     <div class="ox-cm-row"><span>Formato</span>${chips('fmt', [['4:5', '4:5 (1080×1350)'], ['1:1', '1:1 (1080×1080)']])}</div>
     <div class="ox-cm-row"><span>Imagen</span>${chips('type', [['jpg', 'JPG'], ['png', 'PNG']])}</div>
-   
     <label class="ox-cm-sw"><input type="checkbox" id="ox-cm-priv"> Ocultar el inicio y el final del track (${CARD_PRIVACY_M} m)</label>
     <div class="ox-note" id="ox-cm-note"></div>
     <div class="ox-cm-act"><button type="button" class="ox-primary" id="ox-cm-share" disabled>Compartir</button><button type="button" id="ox-cm-dl" disabled>Descargar</button></div>
@@ -3302,7 +3513,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 this._syncCardControls();
                 this._cardRefresh();
             }));
-          m.querySelector('#ox-cm-priv').addEventListener('change', (e) => { this._cardSt.priv = e.target.checked; this._saveCardPrefs(); this._cardRefresh(); });
+            m.querySelector('#ox-cm-priv').addEventListener('change', (e) => { this._cardSt.priv = e.target.checked; this._saveCardPrefs(); this._cardRefresh(); });
             // Compartir: se llama a navigator.share de forma síncrona dentro del toque (iOS exige que no haya esperas antes);
             // por eso el archivo ya está preparado de antemano en this._cardFile.
             m.querySelector('#ox-cm-share').addEventListener('click', () => {
@@ -3323,8 +3534,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 b.classList.toggle('active', st[box.dataset.g] === b.dataset.k);
                 if (box.dataset.g === 'tpl' && b.dataset.k === 'sensors') b.disabled = !this._hasCardSensors();
             }));
-                       m.querySelector('#ox-cm-priv').checked = !!st.priv;
-            }
+            m.querySelector('#ox-cm-priv').checked = !!st.priv;
+        }
 
         _cardBusy(msg) {
             const b = document.getElementById('ox-cm-busy');
@@ -3361,8 +3572,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
         // Captura el mapa (reencuadrado, sin nuestras capas de ruta) ya recortado y escalado al tamaño de la tarjeta, y proyecta la ruta
         // a coordenadas de la tarjeta. Devuelve null si no se puede (mapa base que bloquea la captura, captura en blanco, etc.).
-        async _captureCardMap(fmtKey, priv) {
-            const map = window.map, F = CARD_FORMATS[fmtKey], prof = this._prof;
+        async _captureCardMap(fmtKey, priv, opt) {
+            const map = window.map, F = (opt && opt.F) || CARD_FORMATS[fmtKey], prof = this._prof;
             if (!map || !F || typeof map.getCanvas !== 'function' || typeof map.fitBounds !== 'function') return null;
             const canvas = map.getCanvas();
             const cwCss = canvas.clientWidth, chCss = canvas.clientHeight;
@@ -3371,7 +3582,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const cw = Math.min(cwCss, chCss * A), ch = cw / A;
             const cx0 = (cwCss - cw) / 2, cy0 = (chCss - ch) / 2;
             const k = F.w / cw;
-            const { i0, i1 } = this._cardRange(priv);
+            const { i0, i1 } = (opt && opt.range) || this._cardRange(priv);
             const idx = this._cardSampleIdx(i0, i1);
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
             for (const i of idx) { const c = prof.coords[i]; if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1]; }
@@ -3385,7 +3596,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const sideM = cw * 0.07;
                 map.fitBounds([[minX, minY], [maxX, maxY]], {
                     padding: { top: cy0 + ch * F.top, bottom: (chCss - cy0 - ch) + ch * F.bottom, left: cx0 + sideM, right: (cwCss - cx0 - cw) + sideM },
-                    maxZoom: 16.5, duration: 0, bearing: 0, pitch: 0 });
+                    maxZoom: (opt && opt.maxZoom) || 16.5, duration: 0, bearing: 0, pitch: 0 });
                 await new Promise((res) => {
                     const to = setTimeout(res, 5000);
                     const done = () => { clearTimeout(to); res(); };
@@ -3412,7 +3623,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                             }
                             if (!varied) return resolve(null);
                             const proj = (i) => { const q = map.project([prof.coords[i][0], prof.coords[i][1]]); return [(q.x - cx0) * k, (q.y - cy0) * k]; };
-                            resolve({ cv, pts: idx.map(proj), a: proj(i0), b: proj(i1) });
+                            resolve({ cv, pts: idx.map(proj), a: proj(i0), b: proj(i1), all: opt && opt.all ? this._cardSampleIdx(0, prof.n - 1).map(proj) : null });
                         } catch (e) { console.warn('OruxAnalyzer: captura del mapa para la tarjeta', e); resolve(null); }
                     });
                     map.triggerRepaint();
@@ -3596,18 +3807,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 g.fillText(fitText(it.l, colW - 18, labSz, 18, '500'), x, yl);
             });
 
-            // pie: atribución del mapa (obligatoria) + marca de agua siempre visible
-            const wm = this._wmImg || null;
+            // pie: atribución del mapa (obligatoria) + marca de agua semitransparente
+            const wm = this._wmImg || null;   // el logo va siempre, opaco
             let wmW = 0;
             if (wm) {
-                const wh = 50; wmW = Math.min(280, wh * wm.naturalWidth / wm.naturalHeight);
+                const wh = 64; wmW = Math.min(340, wh * wm.naturalWidth / wm.naturalHeight);
                 const wH = wmW * wm.naturalHeight / wm.naturalWidth;
-                g.save();
-                g.globalAlpha = 0.95;
-                g.shadowColor = 'rgba(0,0,0,0.75)';
-                g.shadowBlur = 6;
                 g.drawImage(wm, W - 60 - wmW, footBase - wH, wmW, wH);
-                g.restore();
             }
             g.font = `400 17px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.72)'; g.textAlign = 'left';
             const attr = mapRes && mapRes.cv ? this._mapAttribution(L) : '';
@@ -4407,7 +4613,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             ss.forEach((sg) => { const pts = tagged(sg, 'trkpt'); const from = nodes.length; pts.forEach((n) => nodes.push(n)); segOf.push({ node: sg, from, to: nodes.length }); });
         });
         if (nodes.length < 2) { nodes = tagged(doc, 'rtept'); segOf.length = 0; }
-        const coords = [], times = [], hr = [], cad = [], pow = [];
+        const coords = [], times = [], hr = [], cad = [], pow = [], temp = [];
         const keptBefore = new Array(nodes.length + 1).fill(0);   // nº de puntos válidos antes de cada nodo
         nodes.forEach((n, ni) => {
             keptBefore[ni] = coords.length;
@@ -4429,6 +4635,9 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const cv = cNode ? parseFloat(cNode.textContent) : NaN, pv = pNode ? parseFloat(pNode.textContent) : NaN;
             cad.push(Number.isFinite(cv) && cv >= 0 && cv <= 250 ? Math.round(cv) : null);
             pow.push(Number.isFinite(pv) && pv >= 0 && pv <= 3000 ? Math.round(pv) : null);
+            // Temperatura (<gpxtpx:atemp>, °C): solo se guarda para llevarla al KMZ.
+            const tpNode = tagged(n, 'atemp')[0], tpv = tpNode ? parseFloat(tpNode.textContent) : NaN;
+            temp.push(Number.isFinite(tpv) && tpv > -60 && tpv < 80 ? Math.round(tpv * 10) / 10 : null);
         });
         keptBefore[nodes.length] = coords.length;
         // Segmentos: nombre de Orux (<om:ext type="NAME">) o "Segmento N"; índices sobre `coords`.
@@ -4465,7 +4674,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             for (const d of descs) { const m = /Tipo:\s*([^<\n\r]+)/i.exec(d.textContent); if (m && !junk.test(m[1].trim())) { activity = m[1].trim(); break; } }
         }
         return { name: nameNode ? nameNode.textContent.trim() : '', coords, times, hr: hr.some((v) => v !== null) ? hr : null, wpts, activity: activity.slice(0, 60), trackSegs,
-            cad: cad.some((v) => v !== null) ? cad : null, pow: pow.some((v) => v !== null) ? pow : null };
+            cad: cad.some((v) => v !== null) ? cad : null, pow: pow.some((v) => v !== null) ? pow : null,
+            temp: temp.some((v) => v !== null) ? temp : null };
     }
 
     // ---- "Planificador virtual": la única interfaz que el motor necesita ------------------------
@@ -4480,6 +4690,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             cad: track.cad || null,     // cadencia (rpm) de cada punto, o null
             pow: track.pow || null,     // potencia (W) de cada punto, o null
             hr: track.hr || null,       // pulso (ppm) de cada punto, o null si el GPX no lo trae
+            temp: track.temp || null,   // temperatura (°C) de cada punto, o null (solo para el KMZ)
             times: track.times || null, // horas de los puntos (ms) para tiempos y velocidades reales
             currentRouteData: { coordinates: coords, voiceHints: [] },
             routesList: [{ coordinates: coords, name: track.name || 'Track de OruxMaps' }],
