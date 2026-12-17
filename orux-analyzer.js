@@ -462,6 +462,21 @@
         return String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? vars[k] : ''));
     }
 
+    // Tarjeta para compartir: etiquetas cortas en los mismos 6 idiomas del PDF (el idioma sale de _resolvePdfLang()).
+    const CARD_I18N = {
+        es: { route: 'Ruta', dist: 'Distancia', gain: 'Desnivel +', loss: 'Desnivel −', maxEle: 'Cota máx.', time: 'En movimiento', speed: 'Vel. media', pace: 'Ritmo medio', hr: 'FC media', pow: 'Potencia media' },
+        en: { route: 'Route', dist: 'Distance', gain: 'Elevation gain', loss: 'Elevation loss', maxEle: 'Max. elevation', time: 'Moving time', speed: 'Avg. speed', pace: 'Avg. pace', hr: 'Avg. HR', pow: 'Avg. power' },
+        fr: { route: 'Itinéraire', dist: 'Distance', gain: 'Dénivelé +', loss: 'Dénivelé −', maxEle: 'Alt. max.', time: 'En mouvement', speed: 'Vit. moy.', pace: 'Allure moy.', hr: 'FC moy.', pow: 'Puissance moy.' },
+        de: { route: 'Route', dist: 'Distanz', gain: 'Anstieg', loss: 'Abstieg', maxEle: 'Höchster Punkt', time: 'Bewegungszeit', speed: 'Mittl. Tempo', pace: 'Mittl. Pace', hr: 'Mittl. HF', pow: 'Mittl. Leistung' },
+        pt: { route: 'Rota', dist: 'Distância', gain: 'Desnível +', loss: 'Desnível −', maxEle: 'Cota máx.', time: 'Em movimento', speed: 'Vel. média', pace: 'Ritmo médio', hr: 'FC média', pow: 'Potência média' },
+        it: { route: 'Percorso', dist: 'Distanza', gain: 'Dislivello +', loss: 'Dislivello −', maxEle: 'Quota max.', time: 'In movimento', speed: 'Vel. media', pace: 'Ritmo medio', hr: 'FC media', pow: 'Potenza media' }
+    };
+    // Formatos de la tarjeta (px). top/bottom: fracción de la altura que se deja libre arriba (título) y abajo (datos) al reencuadrar el mapa.
+    const CARD_FORMATS = { '4:5': { w: 1080, h: 1350, top: 0.17, bottom: 0.40 }, '1:1': { w: 1080, h: 1080, top: 0.17, bottom: 0.37 } };
+    const CARD_KEY = 'otromundo_orux_card';
+    const CARD_FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+    const CARD_PRIVACY_M = 200;   // metros que se ocultan al principio y al final del track
+
     // Ritmos rápidos para tracks importados (km/h).
     // 'climb' = metros de subida que cuestan 1 hora extra. A pie es la regla de Naismith (600 m/h);
     // para los demás ritmos son valores orientativos.
@@ -681,6 +696,7 @@
             if (this._mq && this._mq.removeEventListener) this._mq.removeEventListener('change', this._mqFn);
             this._mq = null;
             this._closePdfBar();
+            this._closeShareCard();
             this._playDist = 0;
             this._followCamera = false;
             this._measure = false;
@@ -1133,6 +1149,32 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-hrmax{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:.74rem;color:#ccc;margin:0 0 8px}
 .ox-hrmax input{width:64px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:5px 7px;font-size:16px;text-align:center}
 .ox-hrmax small{color:#999;font-size:.66rem}
+.ox-chip:disabled{opacity:.35;cursor:default}
+.ox-pdf.ox-card-btn{padding:8px 9px;display:flex;align-items:center;justify-content:center}
+.ox-pdf.ox-card-btn svg{width:18px;height:18px;display:block}
+.ox-card-modal{position:fixed;inset:0;z-index:9300;display:flex;align-items:stretch;justify-content:center;background:rgba(6,6,8,.95);font-family:sans-serif;color:#eee;
+  padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+.ox-card-modal .ox-cm-box{display:flex;flex-direction:column;width:100%;max-width:980px;min-height:0}
+.ox-card-modal .ox-cm-head{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid rgba(${ACCENT_RGB},.45);font-size:.95rem;flex-shrink:0}
+.ox-card-modal .ox-cm-head b{color:${ACCENT}}
+.ox-card-modal .ox-cm-head button{background:rgba(${ACCENT_RGB},.14);color:${ACCENT};border:1px solid rgba(${ACCENT_RGB},.5);border-radius:8px;padding:5px 11px;font-size:.85rem;font-weight:bold;cursor:pointer}
+.ox-card-modal .ox-cm-body{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:12px;padding:12px 14px 16px}
+.ox-card-modal .ox-cm-prev{position:relative;display:flex;justify-content:center;flex-shrink:0}
+.ox-card-modal .ox-cm-prev canvas{display:block;max-width:100%;max-height:46dvh;width:auto;height:auto;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.6);background:#1d2126}
+.ox-card-modal .ox-cm-busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;background:rgba(8,8,10,.72);border-radius:10px;font-size:.85rem;color:#fff}
+.ox-card-modal .ox-cm-ctl{display:flex;flex-direction:column;gap:10px;min-width:0}
+.ox-card-modal .ox-cm-row{display:flex;flex-direction:column;gap:5px;font-size:.72rem;color:#999}
+.ox-card-modal .ox-cm-sw{display:flex;align-items:center;gap:8px;font-size:.8rem;color:#ddd}
+.ox-card-modal .ox-cm-sw input{width:18px;height:18px;accent-color:${ACCENT}}
+.ox-card-modal .ox-cm-act{display:flex;gap:8px;flex-wrap:wrap}
+.ox-card-modal .ox-cm-act button{flex:1 1 140px;background:rgba(${ACCENT_RGB},.16);color:${ACCENT};border:1px solid ${ACCENT};border-radius:10px;padding:11px 12px;font-size:.88rem;font-weight:bold;cursor:pointer}
+.ox-card-modal .ox-cm-act button.ox-primary{background:${ACCENT};color:#fff}
+.ox-card-modal .ox-cm-act button:disabled{opacity:.45}
+@media (orientation: landscape) and (max-height: 560px){
+  .ox-card-modal .ox-cm-body{flex-direction:row;align-items:flex-start}
+  .ox-card-modal .ox-cm-prev canvas{max-height:calc(100dvh - 76px)}
+  .ox-card-modal .ox-cm-ctl{flex:1}
+}
 .ox-pulse-marker{width:16px;height:16px;border-radius:50%;background:${ACCENT};border:2.5px solid #fff;box-shadow:0 0 0 0 rgba(${ACCENT_RGB},.7);
   animation:ox-pulse 1.4s infinite;pointer-events:none}
 @keyframes ox-pulse{0%{box-shadow:0 0 0 0 rgba(${ACCENT_RGB},.7)}70%{box-shadow:0 0 0 14px rgba(${ACCENT_RGB},0)}100%{box-shadow:0 0 0 0 rgba(${ACCENT_RGB},0)}}
@@ -1183,6 +1225,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 this._initPanelDrag();
                 this._panel.querySelector('#ox-tabs').addEventListener('click', (e) => {
                     if (e.target.closest('#ox-btn-pdf')) { this.exportPdf(); return; }
+                    if (e.target.closest('#ox-btn-card')) { this.openShareCard(); return; }
                     const b = e.target.closest('.ox-tab');
                     if (!b || b.dataset.tab === this._tab) return;
                     this._tab = b.dataset.tab;
@@ -1554,7 +1597,8 @@ ${lines}
             const prevLeft = prevScroll ? prevScroll.scrollLeft : 0;
             tabsEl.innerHTML = `<div class="ox-tabs-wrap"><div class="ox-tabs-scroll">${tabs.map(([k, l]) =>
                 `<button type="button" class="ox-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')}</div></div>`
-                + `<button type="button" class="ox-pdf" id="ox-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`;
+                + `<button type="button" class="ox-pdf" id="ox-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`
+                + `<button type="button" class="ox-pdf ox-card-btn" id="ox-btn-card" aria-label="Tarjeta para compartir" title="Tarjeta para compartir (imagen con el mapa y los datos)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="9" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg></button>`;
             const sc = tabsEl.querySelector('.ox-tabs-scroll');
             if (sc) { sc.scrollLeft = prevLeft; this._centerActiveTab(true); }
 
@@ -3155,6 +3199,468 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 ctx.fillStyle = '#ffffff'; ctx.fillText(String(k + 1), cx, cy + R * 0.05);
             });
             return { url: off.toDataURL('image/jpeg', 0.85), w, h };
+        }
+
+        // ================================================================ TARJETA PARA COMPARTIR
+        // Imagen (JPG/PNG) con el mapa a pantalla completa, la ruta dibujada encima y los datos clave. Todo en un <canvas> propio.
+        // El mapa se captura reencuadrando la ruta con margen arriba/abajo para los textos; la ruta se dibuja desde cero (así se
+        // pueden recortar el inicio y el final) y la atribución del mapa va siempre en el pie.
+        _loadCardPrefs() {
+            const def = { tpl: 'basic-profile', fmt: '4:5', type: 'jpg', wm: true, priv: true };
+            try {
+                const s = JSON.parse(localStorage.getItem(CARD_KEY) || '{}');
+                if (s && typeof s === 'object') {
+                    if (['basic-profile', 'basic', 'sensors'].includes(s.tpl)) def.tpl = s.tpl;
+                    if (CARD_FORMATS[s.fmt]) def.fmt = s.fmt;
+                    if (s.type === 'png') def.type = 'png';
+                    if (s.wm === false) def.wm = false;
+                    if (s.priv === false) def.priv = false;
+                }
+            } catch (_) { /* sin almacenamiento */ }
+            return def;
+        }
+
+        _saveCardPrefs() { try { localStorage.setItem(CARD_KEY, JSON.stringify(this._cardSt)); } catch (_) { /* sin almacenamiento */ } }
+
+        _hasCardSensors() { return !!(this._hrStats() || this._sensorStats('pow')); }
+
+        async openShareCard() {
+            if (!this.isOpen || this._cardOpen || !this._prof) return;
+            this._stopPlay();
+            this._cardOpen = true;
+            this._cardTok = (this._cardTok || 0) + 1;
+            this._cardMaps = {};
+            this._cardFile = null;
+            this._cardSt = this._loadCardPrefs();
+            if (this._cardSt.tpl === 'sensors' && !this._hasCardSensors()) this._cardSt.tpl = 'basic-profile';
+            this._buildCardModal();
+            try { await this._loadPdfLogo(); this._wmImg = await this._logoImage(); } catch (_) { this._wmImg = null; }
+            this._syncCardControls();
+            await this._cardRefresh();
+        }
+
+        _closeShareCard() {
+            this._cardTok = (this._cardTok || 0) + 1;
+            this._cardOpen = false;
+            this._cardFile = null;
+            this._cardMaps = null;
+            const m = document.getElementById('ox-card-modal');
+            if (m) m.remove();
+        }
+
+        _logoImage() {
+            if (this._wmImg !== undefined) return Promise.resolve(this._wmImg);
+            const lg = this._pdfLogo;
+            if (!lg || !lg.data) return Promise.resolve((this._wmImg = null));
+            return new Promise((resolve) => {
+                const im = new Image();
+                im.onload = () => { this._wmImg = im; resolve(im); };
+                im.onerror = () => { this._wmImg = null; resolve(null); };
+                im.src = lg.data;
+            });
+        }
+
+        _buildCardModal() {
+            const old = document.getElementById('ox-card-modal');
+            if (old) old.remove();
+            const m = document.createElement('div');
+            m.id = 'ox-card-modal';
+            m.className = 'ox-card-modal';
+            const chips = (g, arr) => `<div class="ox-chips" data-g="${g}">${arr.map(([k, l]) => `<button type="button" class="ox-chip" data-k="${k}">${l}</button>`).join('')}</div>`;
+            m.innerHTML = `<div class="ox-cm-box">
+<div class="ox-cm-head"><b>Tarjeta para compartir</b><button type="button" id="ox-cm-x" aria-label="Cerrar">✕</button></div>
+<div class="ox-cm-body">
+  <div class="ox-cm-prev"><canvas id="ox-cm-cv" width="1080" height="1350"></canvas><div class="ox-cm-busy" id="ox-cm-busy">Preparando el mapa…</div></div>
+  <div class="ox-cm-ctl">
+    <div class="ox-cm-row"><span>Plantilla</span>${chips('tpl', [['basic-profile', 'Básica + perfil'], ['basic', 'Básica'], ['sensors', 'Con sensores']])}</div>
+    <div class="ox-cm-row"><span>Formato</span>${chips('fmt', [['4:5', '4:5 (1080×1350)'], ['1:1', '1:1 (1080×1080)']])}</div>
+    <div class="ox-cm-row"><span>Imagen</span>${chips('type', [['jpg', 'JPG'], ['png', 'PNG']])}</div>
+    <label class="ox-cm-sw"><input type="checkbox" id="ox-cm-wm"> Marca de agua OtroMundo</label>
+    <label class="ox-cm-sw"><input type="checkbox" id="ox-cm-priv"> Ocultar el inicio y el final del track (${CARD_PRIVACY_M} m)</label>
+    <div class="ox-note" id="ox-cm-note"></div>
+    <div class="ox-cm-act"><button type="button" class="ox-primary" id="ox-cm-share" disabled>Compartir</button><button type="button" id="ox-cm-dl" disabled>Descargar</button></div>
+  </div>
+</div></div>`;
+            document.body.appendChild(m);
+            m.querySelector('#ox-cm-x').addEventListener('click', () => this._closeShareCard());
+            m.addEventListener('click', (e) => { if (e.target === m) this._closeShareCard(); });
+            m.querySelectorAll('.ox-chips').forEach((box) => box.addEventListener('click', (e) => {
+                const b = e.target.closest('.ox-chip');
+                if (!b || b.disabled) return;
+                const g = box.dataset.g;
+                if (this._cardSt[g] === b.dataset.k) return;
+                this._cardSt[g] = b.dataset.k;
+                this._saveCardPrefs();
+                this._syncCardControls();
+                this._cardRefresh();
+            }));
+            m.querySelector('#ox-cm-wm').addEventListener('change', (e) => { this._cardSt.wm = e.target.checked; this._saveCardPrefs(); this._cardRefresh(); });
+            m.querySelector('#ox-cm-priv').addEventListener('change', (e) => { this._cardSt.priv = e.target.checked; this._saveCardPrefs(); this._cardRefresh(); });
+            // Compartir: se llama a navigator.share de forma síncrona dentro del toque (iOS exige que no haya esperas antes);
+            // por eso el archivo ya está preparado de antemano en this._cardFile.
+            m.querySelector('#ox-cm-share').addEventListener('click', () => {
+                const f = this._cardFile;
+                if (!f) return;
+                let p;
+                try { p = navigator.share({ files: [f], title: f.name.replace(/\.[a-z]+$/i, '') }); } catch (err) { p = Promise.reject(err); }
+                p.catch((err) => { if (!(err && err.name === 'AbortError')) this._cardDownload(); });
+            });
+            m.querySelector('#ox-cm-dl').addEventListener('click', () => this._cardDownload());
+        }
+
+        _syncCardControls() {
+            const m = document.getElementById('ox-card-modal');
+            if (!m) return;
+            const st = this._cardSt;
+            m.querySelectorAll('.ox-chips').forEach((box) => box.querySelectorAll('.ox-chip').forEach((b) => {
+                b.classList.toggle('active', st[box.dataset.g] === b.dataset.k);
+                if (box.dataset.g === 'tpl' && b.dataset.k === 'sensors') b.disabled = !this._hasCardSensors();
+            }));
+            m.querySelector('#ox-cm-wm').checked = !!st.wm && !!this._wmImg;
+            m.querySelector('#ox-cm-wm').disabled = !this._wmImg;
+            m.querySelector('#ox-cm-priv').checked = !!st.priv;
+        }
+
+        _cardBusy(msg) {
+            const b = document.getElementById('ox-cm-busy');
+            if (!b) return;
+            b.textContent = msg || '';
+            b.style.display = msg ? 'flex' : 'none';
+        }
+
+        _cardNote(msg) {
+            const n = document.getElementById('ox-cm-note');
+            if (n) n.textContent = msg || '';
+        }
+
+        // Tramo del track que se dibuja: con privacidad se quitan los primeros y últimos 200 m (o el 20 % en rutas cortas).
+        _cardRange(priv) {
+            const prof = this._prof;
+            let i0 = 0, i1 = prof.n - 1;
+            if (priv && prof.total >= 100) {
+                const t = Math.min(CARD_PRIVACY_M, prof.total * 0.2);
+                while (i0 < prof.n - 1 && prof.dist[i0] < t) i0++;
+                while (i1 > i0 && prof.dist[i1] > prof.total - t) i1--;
+                if (i1 - i0 < 2) { i0 = 0; i1 = prof.n - 1; }
+            }
+            return { i0, i1 };
+        }
+
+        _cardSampleIdx(i0, i1) {
+            const step = Math.max(1, Math.floor((i1 - i0) / 800));
+            const idx = [];
+            for (let i = i0; i < i1; i += step) idx.push(i);
+            idx.push(i1);
+            return idx;
+        }
+
+        // Captura el mapa (reencuadrado, sin nuestras capas de ruta) ya recortado y escalado al tamaño de la tarjeta, y proyecta la ruta
+        // a coordenadas de la tarjeta. Devuelve null si no se puede (mapa base que bloquea la captura, captura en blanco, etc.).
+        async _captureCardMap(fmtKey, priv) {
+            const map = window.map, F = CARD_FORMATS[fmtKey], prof = this._prof;
+            if (!map || !F || typeof map.getCanvas !== 'function' || typeof map.fitBounds !== 'function') return null;
+            const canvas = map.getCanvas();
+            const cwCss = canvas.clientWidth, chCss = canvas.clientHeight;
+            if (!cwCss || !chCss) return null;
+            const A = F.w / F.h;
+            const cw = Math.min(cwCss, chCss * A), ch = cw / A;
+            const cx0 = (cwCss - cw) / 2, cy0 = (chCss - ch) / 2;
+            const k = F.w / cw;
+            const { i0, i1 } = this._cardRange(priv);
+            const idx = this._cardSampleIdx(i0, i1);
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const i of idx) { const c = prof.coords[i]; if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1]; }
+            const cam = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+            let pad0 = null;
+            try { if (typeof map.getPadding === 'function') pad0 = map.getPadding(); } catch (_) {}
+            const hide = ['ox-track-line', 'ox-track-casing', 'ox-slope-line', 'ox-hl-line', 'ox-hl-casing', 'ox-trail-line', 'ox-trail-casing'].filter((id) => { try { return map.getLayer(id); } catch (_) { return false; } });
+            try {
+                hide.forEach((id) => map.setLayoutProperty(id, 'visibility', 'none'));
+                map.stop();
+                const sideM = cw * 0.07;
+                map.fitBounds([[minX, minY], [maxX, maxY]], {
+                    padding: { top: cy0 + ch * F.top, bottom: (chCss - cy0 - ch) + ch * F.bottom, left: cx0 + sideM, right: (cwCss - cx0 - cw) + sideM },
+                    maxZoom: 16.5, duration: 0, bearing: 0, pitch: 0 });
+                await new Promise((res) => {
+                    const to = setTimeout(res, 5000);
+                    const done = () => { clearTimeout(to); res(); };
+                    if (typeof map.loaded === 'function' && map.loaded() && !(map.isMoving && map.isMoving())) requestAnimationFrame(() => setTimeout(done, 150));
+                    else map.once('idle', done);
+                });
+                return await new Promise((resolve) => {
+                    const to = setTimeout(() => resolve(null), 4000);
+                    map.once('render', () => {
+                        clearTimeout(to);
+                        try {
+                            const rx = canvas.width / canvas.clientWidth, ry = canvas.height / canvas.clientHeight;
+                            const cv = document.createElement('canvas');
+                            cv.width = F.w; cv.height = F.h;
+                            const g = cv.getContext('2d');
+                            g.fillStyle = '#e9ecef'; g.fillRect(0, 0, F.w, F.h);
+                            g.drawImage(canvas, cx0 * rx, cy0 * ry, cw * rx, ch * ry, 0, 0, F.w, F.h);
+                            // getImageData falla con SecurityError si el mapa base ha "contaminado" el canvas (teselas sin CORS): entonces no hay mapa.
+                            let first = null, varied = false;
+                            for (let a = 0; a < 8 && !varied; a++) for (let b = 0; b < 8; b++) {
+                                const d = g.getImageData(Math.floor((a + 0.5) * F.w / 8), Math.floor((b + 0.5) * F.h / 8), 1, 1).data;
+                                const key = d[0] + ',' + d[1] + ',' + d[2];
+                                if (first === null) first = key; else if (key !== first) { varied = true; break; }
+                            }
+                            if (!varied) return resolve(null);
+                            const proj = (i) => { const q = map.project([prof.coords[i][0], prof.coords[i][1]]); return [(q.x - cx0) * k, (q.y - cy0) * k]; };
+                            resolve({ cv, pts: idx.map(proj), a: proj(i0), b: proj(i1) });
+                        } catch (e) { console.warn('OruxAnalyzer: captura del mapa para la tarjeta', e); resolve(null); }
+                    });
+                    map.triggerRepaint();
+                });
+            } catch (e) {
+                console.warn('OruxAnalyzer: tarjeta, reencuadre', e);
+                return null;
+            } finally {
+                hide.forEach((id) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible'); } catch (_) {} });
+                try { map.easeTo({ ...cam, ...(pad0 ? { padding: pad0 } : {}), duration: 300 }); } catch (_) {}
+            }
+        }
+
+        // Sin mapa: la ruta se dibuja sola, ajustada a la zona libre de la tarjeta.
+        _cardSketch(fmtKey, priv) {
+            const F = CARD_FORMATS[fmtKey], prof = this._prof;
+            const { i0, i1 } = this._cardRange(priv), idx = this._cardSampleIdx(i0, i1);
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const i of idx) { const c = prof.coords[i]; if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1]; }
+            const kx = Math.cos(((minY + maxY) / 2) * Math.PI / 180);
+            const spanX = Math.max(1e-9, (maxX - minX) * kx), spanY = Math.max(1e-9, maxY - minY);
+            const bx = F.w * 0.07, by0 = F.h * F.top, by1 = F.h * (1 - F.bottom);
+            const sc = Math.min((F.w - 2 * bx) / spanX, (by1 - by0) / spanY);
+            const ox = (F.w - spanX * sc) / 2, oy = by0 + ((by1 - by0) - spanY * sc) / 2;
+            const proj = (i) => [ox + (prof.coords[i][0] - minX) * kx * sc, oy + (maxY - prof.coords[i][1]) * sc];
+            return { cv: null, pts: idx.map(proj), a: proj(i0), b: proj(i1) };
+        }
+
+        _cardData(L, T) {
+            const p = this.planner, prof = this._prof, ts = this._timeStats(), hs = this._hrStats(), pw = this._sensorStats('pow');
+            const name = String(p.trackName || '').trim();
+            const act = String(p.activity || '').trim();
+            const actC = act ? act.charAt(0).toUpperCase() + act.slice(1) : '';
+            let date = '';
+            if (ts && new Date(ts.start).getFullYear() >= 2005 && ts.start <= Date.now() + 864e5) {
+                try { date = new Date(ts.start).toLocaleDateString(L.locale, { day: 'numeric', month: 'long', year: 'numeric' }); } catch (_) { date = ''; }
+            }
+            const num = (v) => (Math.round(v) || 0).toLocaleString(L.locale);
+            const dist = { l: T.dist, v: fmtKm(prof.total) };
+            const gain = prof.hasEle ? { l: T.gain, v: '+' + num(prof.gain) + ' m' } : null;
+            let time = null, speed = null;
+            if (ts) {
+                const sec = ts.moving > 0 ? ts.moving : ts.elapsed, v = ts.moving > 0 ? ts.avgMoving : ts.avg;
+                time = { l: T.time, v: fmtTime(sec) };
+                if (v > 0) speed = this._unitMode(ts) === 'pace' ? { l: T.pace, v: fmtPace(v) } : { l: T.speed, v: comma((v * 3.6).toFixed(1)) + ' km/h' };
+            }
+            const base = [dist, gain, time, speed].filter(Boolean);
+            if (!ts && prof.hasEle) { base.push({ l: T.loss, v: '−' + num(prof.loss) + ' m' }, { l: T.maxEle, v: num(prof.max) + ' m' }); }
+            const sens = [];
+            if (hs) sens.push({ l: T.hr, v: Math.round(hs.avg) + ' ' + L.hrUnit });
+            if (pw) sens.push({ l: T.pow, v: Math.round(pw.avg) + ' W' });
+            return { title: name || actC || T.route, sub: [name ? actC : '', date].filter(Boolean).join('  ·  '), base, all: base.concat(sens) };
+        }
+
+        _cardCompose(cv, st, mapRes, lang) {
+            const F = CARD_FORMATS[st.fmt], W = F.w, H = F.h;
+            cv.width = W; cv.height = H;
+            const g = cv.getContext('2d');
+            const L = PDF_I18N[lang] || PDF_I18N.es, T = CARD_I18N[lang] || CARD_I18N.es;
+            const prof = this._prof, data = this._cardData(L, T);
+            const route = mapRes || this._cardSketch(st.fmt, st.priv);
+
+            // fondo
+            if (mapRes && mapRes.cv) g.drawImage(mapRes.cv, 0, 0);
+            else {
+                g.fillStyle = '#1d2126'; g.fillRect(0, 0, W, H);
+                g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 2;
+                for (let x = 0; x <= W; x += 90) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+                for (let y = 0; y <= H; y += 90) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+            }
+
+            // disposición de datos según plantilla
+            const hasProf = prof.hasEle && (st.tpl === 'basic-profile' || (st.tpl === 'sensors' && st.fmt === '4:5'));
+            const items = st.tpl === 'sensors' ? data.all : data.base;
+            let cols, rowH, valSz, labSz;
+            if (st.tpl === 'basic-profile') { cols = Math.max(1, Math.min(4, items.length)); rowH = 120; valSz = 58; labSz = 25; }
+            else if (st.tpl === 'basic') { cols = items.length <= 1 ? 1 : 2; rowH = 138; valSz = 78; labSz = 28; }
+            else { cols = items.length <= 4 ? 2 : 3; rowH = 122; valSz = items.length <= 4 ? 70 : 56; labSz = 25; }
+            const rows = Math.max(1, Math.ceil(items.length / cols));
+            const footBase = H - 28;                      // base del pie (atribución + marca de agua)
+            const statsBottom = H - 104;                  // línea base de la etiqueta de la última fila
+            const statsTop = statsBottom - (rows - 1) * rowH - labSz - 10 - valSz * 0.75;
+            const profH = st.fmt === '4:5' ? 140 : 112;
+            const profBottom = statsTop - 52, profTop = profBottom - profH;
+            const panelTop = (hasProf ? profTop - 26 : statsTop - 30);
+
+            // degradados superior e inferior para que el texto se lea sobre cualquier mapa
+            const gt = g.createLinearGradient(0, 0, 0, H * 0.26);
+            gt.addColorStop(0, 'rgba(12,13,15,.88)'); gt.addColorStop(1, 'rgba(12,13,15,0)');
+            g.fillStyle = gt; g.fillRect(0, 0, W, H * 0.26);
+            const gb = g.createLinearGradient(0, panelTop - 150, 0, panelTop + 20);
+            gb.addColorStop(0, 'rgba(12,13,15,0)'); gb.addColorStop(1, 'rgba(12,13,15,.9)');
+            g.fillStyle = gb; g.fillRect(0, panelTop - 150, W, 170);
+
+            // ruta
+            const path = () => { g.beginPath(); route.pts.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); };
+            g.lineJoin = 'round'; g.lineCap = 'round';
+            g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 14; path(); g.lineWidth = 19; g.strokeStyle = 'rgba(255,255,255,.96)'; g.stroke(); g.restore();
+            path(); g.lineWidth = 10; g.strokeStyle = ACCENT; g.stroke();
+            if (!st.priv) {   // con la privacidad activada no se marcan el inicio ni el final
+                const dot = (q, c) => { g.beginPath(); g.arc(q[0], q[1], 15, 0, Math.PI * 2); g.fillStyle = c; g.fill(); g.lineWidth = 5; g.strokeStyle = '#fff'; g.stroke(); };
+                dot(route.a, '#2e9e4f'); dot(route.b, '#121212');
+            }
+
+            g.fillStyle = 'rgba(12,13,15,.9)'; g.fillRect(0, panelTop + 20, W, H - panelTop);
+
+            // utilidades de texto
+            const fitText = (txt, maxW, size, min, weight) => {
+                let s = size;
+                g.font = `${weight} ${s}px ${CARD_FONT}`;
+                while (g.measureText(txt).width > maxW && s > min) { s -= 2; g.font = `${weight} ${s}px ${CARD_FONT}`; }
+                if (g.measureText(txt).width <= maxW) return txt;
+                let t = txt;
+                while (t.length > 1 && g.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+                return t + '…';
+            };
+            const wrap = (txt, maxW, maxLines) => {
+                const words = String(txt).split(/\s+/), lines = [];
+                let cur = '';
+                words.forEach((w) => {
+                    const t = cur ? cur + ' ' + w : w;
+                    if (g.measureText(t).width <= maxW || !cur) cur = t; else { lines.push(cur); cur = w; }
+                });
+                if (cur) lines.push(cur);
+                if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + '…'; }
+                return lines;
+            };
+
+            // título
+            g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+            g.fillStyle = ACCENT; g.beginPath(); g.roundRect ? g.roundRect(60, 52, 9, data.sub ? 108 : 62, 4) : g.rect(60, 52, 9, data.sub ? 108 : 62); g.fill();
+            g.fillStyle = '#fff';
+            const title = fitText(data.title, W - 150, 68, 38, 'bold');
+            g.fillText(title, 88, 104);
+            if (data.sub) {
+                g.font = `500 33px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.82)';
+                g.fillText(fitText(data.sub, W - 150, 33, 24, '500'), 88, 152);
+            }
+
+            // mini perfil con el relleno de pendientes
+            if (hasProf) {
+                const px = 60, pw = W - 120;
+                const s = this._samples(prof);
+                let lo = prof.min, hi = prof.max;
+                if (hi - lo < 20) { const m = (hi + lo) / 2; lo = m - 10; hi = m + 10; }
+                const xOf = (d) => (prof.total > 0 ? d / prof.total : 0) * pw;
+                const yOf = (e) => profH - 6 - ((e - lo) / (hi - lo)) * (profH - 18);
+                const tc = document.createElement('canvas');
+                tc.width = Math.round(pw); tc.height = Math.round(profH);
+                const tg = tc.getContext('2d');
+                const hg = tg.createLinearGradient(0, 0, pw, 0), fs = this._fillSlopes(prof, s);
+                s.forEach((i, kx) => hg.addColorStop(clamp(prof.dist[i] / prof.total, 0, 1), BANDS[bandOf(fs[kx])].color));
+                tg.fillStyle = hg;
+                tg.beginPath(); tg.moveTo(0, profH);
+                s.forEach((i) => tg.lineTo(xOf(prof.dist[i]), yOf(prof.ele[i])));
+                tg.lineTo(pw, profH); tg.closePath(); tg.fill();
+                tg.globalCompositeOperation = 'destination-in';
+                const vg = tg.createLinearGradient(0, 0, 0, profH);
+                vg.addColorStop(0, 'rgba(0,0,0,.95)'); vg.addColorStop(1, 'rgba(0,0,0,.28)');
+                tg.fillStyle = vg; tg.fillRect(0, 0, pw, profH);
+                g.drawImage(tc, px, profTop);
+                g.beginPath();
+                s.forEach((i, kx) => (kx ? g.lineTo(px + xOf(prof.dist[i]), profTop + yOf(prof.ele[i])) : g.moveTo(px + xOf(prof.dist[i]), profTop + yOf(prof.ele[i]))));
+                g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+                g.font = `500 22px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.62)';
+                g.textAlign = 'left'; g.fillText('0 km', px, profBottom + 28);
+                g.textAlign = 'right'; g.fillText(fmtKm(prof.total), px + pw, profBottom + 28);
+                g.textAlign = 'left'; g.fillText(`${(Math.round(prof.max) || 0).toLocaleString(L.locale)} m`, px, profTop + 20);
+            }
+
+            // datos
+            const x0 = 60, colW = (W - 120) / cols;
+            items.forEach((it, i) => {
+                const r = Math.floor(i / cols), c = i % cols;
+                const x = x0 + c * colW, yl = statsBottom - (rows - 1 - r) * rowH;
+                g.textAlign = 'left';
+                g.fillStyle = '#fff';
+                const v = fitText(it.v, colW - 18, valSz, 30, 'bold');
+                g.fillText(v, x, yl - labSz - 10);
+                g.font = `500 ${labSz}px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.62)';
+                g.fillText(fitText(it.l, colW - 18, labSz, 18, '500'), x, yl);
+            });
+
+            // pie: atribución del mapa (obligatoria) + marca de agua semitransparente
+            const wm = st.wm && this._wmImg ? this._wmImg : null;
+            let wmW = 0;
+            if (wm) {
+                const wh = 50; wmW = Math.min(280, wh * wm.naturalWidth / wm.naturalHeight);
+                const wH = wmW * wm.naturalHeight / wm.naturalWidth;
+                g.save(); g.globalAlpha = 0.32; g.drawImage(wm, W - 60 - wmW, footBase - wH, wmW, wH); g.restore();
+            }
+            g.font = `400 17px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.72)'; g.textAlign = 'left';
+            const attr = mapRes && mapRes.cv ? this._mapAttribution(L) : '';
+            wrap(attr, W - 120 - (wmW ? wmW + 24 : 0), 2).forEach((ln, i, arr) => g.fillText(ln, 60, footBase - (arr.length - 1 - i) * 22));
+        }
+
+        // Compone la tarjeta (capturando antes el mapa si hace falta) y prepara el archivo para compartir/descargar.
+        async _cardRefresh() {
+            if (!this._cardOpen) return;
+            const tok = this._cardTok, my = this._cardJob = (this._cardJob || 0) + 1;
+            const st = this._cardSt, key = st.fmt + '|' + (st.priv ? 1 : 0);
+            const stale = () => !this._cardOpen || tok !== this._cardTok || my !== this._cardJob;
+            this._cardFile = null;
+            this._cardEnable();
+            if (!(key in this._cardMaps)) {
+                this._cardBusy('Preparando el mapa…');
+                const maps = this._cardMaps;
+                const run = (this._cardQ || Promise.resolve()).then(() => (!this._cardOpen || tok !== this._cardTok || (key in maps) ? undefined : this._captureCardMap(st.fmt, st.priv)));
+                this._cardQ = run.catch(() => {});
+                const res = await run;
+                if (res !== undefined) maps[key] = res;
+                if (stale()) return;
+                if (!(key in maps)) maps[key] = null;
+                this._cardBusy('');
+            }
+            const lang = this._resolvePdfLang();
+            const cv = document.getElementById('ox-cm-cv');
+            if (!cv) return;
+            this._cardCompose(cv, st, this._cardMaps[key], lang);
+            this._cardNote(this._cardMaps[key] ? `Idioma de la tarjeta: ${lang.toUpperCase()} (el mismo que el PDF).` : 'No se ha podido usar el mapa (el mapa base no permite capturarlo): la tarjeta lleva solo la ruta sobre fondo liso.');
+            const mime = st.type === 'png' ? 'image/png' : 'image/jpeg';
+            const done = (blob) => {
+                if (stale()) return;
+                if (!blob) {
+                    if (this._cardMaps[key]) { this._cardMaps[key] = null; this._cardRefresh(); }   // canvas contaminado: reintento sin mapa
+                    return;
+                }
+                const base = (String((this.planner && this.planner.trackName) || '').trim().replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ').replace(/^[\s.\-]+|[\s.\-]+$/g, '').slice(0, 60)) || 'OtroMundo-ruta';
+                try { this._cardFile = new File([blob], `${base}.${st.type === 'png' ? 'png' : 'jpg'}`, { type: mime }); } catch (_) { this._cardFile = null; }
+                this._cardEnable();
+            };
+            try { cv.toBlob(done, mime, 0.9); } catch (e) { console.warn('OruxAnalyzer: toBlob de la tarjeta', e); done(null); }
+        }
+
+        _cardEnable() {
+            const f = this._cardFile, sh = document.getElementById('ox-cm-share'), dl = document.getElementById('ox-cm-dl');
+            if (dl) dl.disabled = !f;
+            if (sh) {
+                let can = false;
+                try { can = !!(f && navigator.share && navigator.canShare && navigator.canShare({ files: [f] })); } catch (_) { can = false; }
+                sh.disabled = !can;
+                sh.style.display = (navigator.share && navigator.canShare) ? '' : 'none';
+            }
+        }
+
+        _cardDownload() {
+            const f = this._cardFile;
+            if (!f) return;
+            const url = URL.createObjectURL(f);
+            const a = document.createElement('a');
+            a.href = url; a.download = f.name;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
         }
 
         // ---------------------------------------------------------------- maquetación del PDF
