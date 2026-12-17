@@ -496,6 +496,7 @@
     const ACCENT_RGB = '255,59,48';
     const TRAIL_COLOR = '#00e5ff'; // estela recorrida: cian para destacar sobre el track rojo
     const LOGO_URL = './ui-icons/logo_rojo.png';
+    const PDF_LOGO_URL = './ui-icons/otromundorojo.png';   // logo de la cabecera del PDF
     const SLOPE_HALF_WINDOW_M = 20; // ventana móvil total ≈ 40 m (20 atrás + 20 adelante)
     const PLAY_SPEEDS = [1, 2, 4, 8];
     const SIDE_MQ = '(orientation: landscape) and (max-height: 560px)'; // móvil apaisado: el panel pasa a un lateral
@@ -1412,6 +1413,117 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 }
                 body.querySelectorAll('[data-item]').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.item, 10) === this._selectedClimb));
             }));
+        }
+
+        // ---------------------------------------------------------------- exportación: waypoints, GPX clonado y KMZ
+        // Waypoints propios del análisis: Inicio (con el informe PDF en el KMZ), Final y las subidas destacadas.
+        _exportWaypoints() {
+            const prof = this._prof, ts = this._timeStats();
+            if (!prof || !prof.coords || prof.n < 2) return [];
+            const p0 = prof.coords[0], p1 = prof.coords[prof.n - 1];
+            const lines = [`Distancia ${fmtKm(prof.total)}`];
+            if (prof.hasEle) lines.push(`Desnivel +${Math.round(prof.gain)} m / -${Math.round(prof.loss)} m`);
+            if (ts) lines.push(`Tiempo ${fmtTime(ts.elapsed)} (en movimiento ${fmtTime(ts.moving)})`);
+            const out = [
+                { name: 'Inicio', description: lines.join('\n'), lat: p0[1], lon: p0[0], ele: prof.hasEle ? prof.ele[0] : undefined, type: 'Inicio', start: true },
+                { name: 'Final', description: lines.join('\n'), lat: p1[1], lon: p1[0], ele: prof.hasEle ? prof.ele[prof.n - 1] : undefined, type: 'Final', end: true }
+            ];
+            return out.concat(this._climbWaypoints());
+        }
+
+        // Clona el GPX original (sensores, segmentos, extensiones, waypoints de Orux…) y solo le añade nuestros waypoints.
+        _buildGpxClone() {
+            const src = this.planner && this.planner.sourceGpx;
+            if (!src) return null;
+            const doc = new DOMParser().parseFromString(src, 'application/xml');
+            const root = doc.documentElement;
+            if (!root || doc.querySelector('parsererror') || root.localName !== 'gpx') return null;
+            const ns = root.namespaceURI;
+            const mk = (tag, txt) => { const e = doc.createElementNS(ns, tag); if (txt != null) e.textContent = txt; return e; };
+            const kids = Array.from(root.children);
+            const existing = kids.filter((e) => e.localName === 'wpt').map((e) => {
+                const nm = Array.from(e.children).find((c) => c.localName === 'name');
+                return { lat: parseFloat(e.getAttribute('lat')), lon: parseFloat(e.getAttribute('lon')), name: nm ? nm.textContent : '' };
+            });
+            const near = (w, e) => Math.hypot((w.lat - e.lat) * 111320, (w.lon - e.lon) * 111320 * Math.cos(w.lat * Math.PI / 180)) < 30;
+            const anchor = kids.find((e) => e.localName === 'rte' || e.localName === 'trk') || null;
+            const hasClimbWps = existing.some((e) => /^Subida \d+/i.test(e.name));   // GPX ya exportado antes por OtroMundo
+            this._exportWaypoints().forEach((w) => {
+                if (w.type === 'Subida' && hasClimbWps) return;
+                // Si el GPX ya trae un waypoint de inicio/final en el mismo sitio, no se duplica.
+                if (w.start && existing.some((e) => /inicio|start|salida/i.test(e.name) && near(w, e))) return;
+                if (w.end && existing.some((e) => /final|fin\b|end|meta/i.test(e.name) && near(w, e))) return;
+                const el = doc.createElementNS(ns, 'wpt');
+                el.setAttribute('lat', w.lat.toFixed(7)); el.setAttribute('lon', w.lon.toFixed(7));
+                if (Number.isFinite(w.ele)) el.appendChild(mk('ele', Math.round(w.ele * 10) / 10));
+                el.appendChild(mk('name', w.name));
+                el.appendChild(mk('desc', w.description));
+                if (w.type) el.appendChild(mk('type', w.type));
+                root.insertBefore(el, anchor);
+            });
+            let xml = new XMLSerializer().serializeToString(doc);
+            if (!/^\s*<\?xml/.test(xml)) xml = '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n' + xml;
+            return new Blob([xml], { type: 'application/gpx+xml' });
+        }
+
+        // KMZ propio con el formato que guarda OruxMaps: waypoints (Inicio con el PDF como @DOCUMENT), subidas y track por segmentos.
+        async _buildKmz(pdfName, pdfBlob) {
+            const EX = window.RouteExporter;
+            if (!EX || typeof EX.ensureJSZip !== 'function') throw new Error('JSZip no disponible');
+            const JSZipLib = await EX.ensureJSZip();
+            const prof = this._prof, ts = this._timeStats();
+            const cd = (x) => '<![CDATA[' + String(x == null ? '' : x).replace(/\]\]>/g, ']]]]><![CDATA[>') + ']]>';
+            const name = this.planner.trackName || 'Track de OruxMaps';
+            const sum = [`Distancia: ${fmtKm(prof.total)}`];
+            if (ts) sum.push(`Tiempo: ${fmtTime(ts.elapsed)} (en movimiento ${fmtTime(ts.moving)})`);
+            if (prof.hasEle) sum.push(`Ganancia elevación: ${Math.round(prof.gain)} m`, `Pérdida elevación: ${Math.round(prof.loss)} m`);
+            const wps = this._exportWaypoints().map((w) => {
+                const body = esc(w.description).replace(/\n/g, '<br/>');
+                let desc = `<table border="1"><tr><td>${body}</td></tr></table>`, ext = '', style = '';
+                if (w.start && pdfName) {
+                    desc += `\n\n<table border="1"><tr><td><a href="files/${encodeURIComponent(pdfName)}">${esc(pdfName)}</a></td></tr></table>`;
+                    ext = `<SimpleData name="@DOCUMENT">files/${esc(pdfName)}</SimpleData>`;
+                }
+                if (w.start) style = '<styleUrl>#ox-ini</styleUrl>';
+                const alt = Number.isFinite(w.ele) ? w.ele.toFixed(2) : '0';
+                return `<Placemark>\n<name>${cd(w.name)}</name>\n<description>${cd(desc)}</description>\n${style}\n<ExtendedData>\n${ext}\n<om:minZoomLevel>0</om:minZoomLevel>\n<om:maxZoomLevel>25</om:maxZoomLevel>\n</ExtendedData>\n<Point>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>${w.lon.toFixed(7)},${w.lat.toFixed(7)},${alt}</coordinates>\n</Point>\n</Placemark>`;
+            }).join('\n');
+            const segs = this._trkSegs().length > 1 ? this._trkSegs() : [{ name, a: 0, b: prof.n - 1 }];
+            const lines = segs.map((sg) => {
+                let co = '';
+                for (let i = sg.a; i <= sg.b; i++) co += `${prof.coords[i][0].toFixed(7)},${prof.coords[i][1].toFixed(7)},${prof.hasEle ? prof.ele[i].toFixed(2) : '0'}\n`;
+                return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>ffff0000</color><width>4.00</width></LineStyle><PolyStyle><color>0</color><fill>0</fill><outline>1</outline></PolyStyle></Style>\n<LineString>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>\n${co}</coordinates>\n<tessellate>1</tessellate>\n</LineString>\n</Placemark>`;
+            }).join('\n');
+            const kml = `<?xml version="1.0" encoding="UTF-8" ?>
+<kml xmlns="http://earth.google.com/kml/2.2" xmlns:om="http://www.oruxmaps.com/oruxmapsextensions/1/0" xmlns:gx="http://www.google.com/kml/ext/2.2">
+<Document>
+<name>${cd(name)}</name>
+<description>${cd('<p>' + esc(sum.join('\n')).replace(/\n/g, '<br/>') + '</p>')}</description>
+<Style id="ox-ini"><BalloonStyle><text><![CDATA[<p align="left"><font size="+1"><b>$[name]</b></font></p> <p align="left">$[description]</p>]]></text></BalloonStyle><IconStyle><Icon><href>https://www.oruxmaps.com/iconos/wpts_flag_ini.png</href></Icon><color>FFFFFFFF</color><colorMode>normal</colorMode><hotSpot x="0.5" xunits="fraction" y="0.0" yunits="fraction" /></IconStyle><LabelStyle><color>FFFFFFFF</color></LabelStyle></Style>
+<Folder>
+<name>Waypoints</name>
+${wps}
+<open>0</open>
+<visibility>1</visibility>
+</Folder>
+<Folder>
+<name>Tracks</name>
+${lines}
+<open>0</open>
+<visibility>1</visibility>
+</Folder>
+<open>1</open>
+<visibility>1</visibility>
+<ExtendedData>
+<om:TrackType type="0" subtype="0" />
+</ExtendedData>
+</Document>
+</kml>
+`;
+            const zip = new JSZipLib();
+            zip.file('doc.kml', kml);
+            if (pdfName && pdfBlob) zip.file('files/' + pdfName, pdfBlob);
+            return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.google-earth.kmz', compression: 'DEFLATE' });
         }
 
         // ---------------------------------------------------------------- render general
@@ -2599,6 +2711,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             this._setPdfBtn();
             try {
                 const jsPDF = await this._loadJsPdf();
+                await this._loadPdfLogo();
                 const mapImg = await this._captureFramed();
                 const lang = this._resolvePdfLang();
                 const L = PDF_I18N[lang] || PDF_I18N.es;
@@ -2634,6 +2747,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     await once('idle', 5000);
                 }
                 const jsPDF = await this._loadJsPdf();
+                await this._loadPdfLogo();
                 const mapImg = await this._captureFramed();
                 const lang = langOverride ? detectPdfLang(langOverride) : this._resolvePdfLang();
                 const doc = this._buildPdf(jsPDF, mapImg, lang);
@@ -2650,6 +2764,29 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (!b) return;
             b.disabled = !!this._pdfBusy;
             b.textContent = this._pdfBusy ? '…' : 'PDF';
+        }
+
+        // Logo de la cabecera del PDF (ui-icons/otromundorojo.png). Si no carga, la cabecera usa el título de texto.
+        _loadPdfLogo() {
+            if (this._pdfLogo !== undefined) return Promise.resolve(this._pdfLogo);
+            return new Promise((resolve) => {
+                const done = (v) => { this._pdfLogo = v; resolve(v); };
+                try {
+                    const img = new Image();
+                    const to = setTimeout(() => done(null), 4000);
+                    img.onload = () => {
+                        clearTimeout(to);
+                        try {
+                            const c = document.createElement('canvas');
+                            c.width = img.naturalWidth; c.height = img.naturalHeight;
+                            c.getContext('2d').drawImage(img, 0, 0);
+                            done(c.width && c.height ? { data: c.toDataURL('image/png'), w: c.width, h: c.height } : null);
+                        } catch (_) { done(null); }
+                    };
+                    img.onerror = () => { clearTimeout(to); done(null); };
+                    img.src = PDF_LOGO_URL;
+                } catch (_) { done(null); }
+            });
         }
 
         _loadJsPdf() {
@@ -2725,14 +2862,15 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const EX = window.RouteExporter;
                 const TRACK_MIME = { gpx: 'application/gpx+xml', kml: 'application/vnd.google-earth.kml+xml', kmz: 'application/vnd.google-earth.kmz' };
                 let extra = null;
-                const canTrack = !!(EX && typeof EX.buildGpx === 'function' && this.planner);
+                const canTrack = !!(this.planner && (this.planner.sourceGpx || (EX && typeof EX.buildGpx === 'function')));
+                const canKmz = !!(EX && typeof EX.ensureJSZip === 'function');
                 const sel = document.createElement('select');
                 sel.id = 'ox-pdf-extra';
                 sel.setAttribute('aria-label', 'Adjuntar la ruta');
-                [['', 'Solo el PDF'], ['gpx', 'PDF + GPX (con subidas)']].forEach(([v, l]) => {
+                [['', 'Solo el PDF'], ['gpx', 'PDF + GPX (con subidas)'], ['kmz', 'PDF + KMZ (subidas y PDF dentro)']].filter(([v]) => v !== 'kmz' || canKmz).forEach(([v, l]) => {
                     const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o);
                 });
-                try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv === 'gpx') sel.value = sv; } catch (_) {}
+                try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv === 'gpx' || (sv === 'kmz' && canKmz)) sel.value = sv; } catch (_) {}
                 if (canTrack) {
                     const ex = document.createElement('label');
                     ex.className = 'ex';
@@ -2768,6 +2906,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const climbWps = () => this._climbWaypoints();
                 const hasClimbs = canTrack && !!climbWps().length;
                 const buildTrack = async (fmt, fname) => {
+                    // GPX: clon del original (con sensores) + nuestros waypoints. KMZ: formato de OruxMaps con el PDF dentro.
+                    if (fmt === 'gpx') { const clone = this._buildGpxClone(); if (clone) return mkFile(fname, TRACK_MIME.gpx, clone); }
+                    if (fmt === 'kmz') {
+                        const pdfSafe = (getName().replace(/\.pdf$/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                            .replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'informe') + '.pdf';
+                        return mkFile(fname, TRACK_MIME.kmz, await this._buildKmz(pdfSafe, curBlob));
+                    }
                     EX._turnSel = null;
                     // El módulo Orux es independiente: solo exporta sus propios waypoints (no los POIs guardados del planificador).
                     const saved = { prov: EX._wpProviders, inc: EX.includePois };
@@ -2804,7 +2949,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const prepare = () => {
                     const fmt = canTrack ? sel.value : '';
                     if (!fmt) { extra = null; msgEl.textContent = baseMsg; return null; }
-                    const fname = EX.sanitizeFilename(getName().replace(/\.pdf$/i, ''), fmt);
+                    const base0 = getName().replace(/\.pdf$/i, '');
+                    const fname = EX && typeof EX.sanitizeFilename === 'function' ? EX.sanitizeFilename(base0, fmt) : base0.replace(/[\\/:*?"<>|]+/g, '-') + '.' + fmt;
                     if (extra && extra.fmt === fmt && extra.name === fname) return extra.promise;
                     const cur = extra = { fmt, name: fname, file: null, err: null };
                     cur.promise = buildTrack(fmt, fname).then((f) => { cur.file = f; return f; })
@@ -3093,7 +3239,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
             // ---------- cabecera ----------
             fill([18, 18, 20]); doc.rect(0, 0, PW, 22, 'F');
-            font(16, true); ink([255, 255, 255]); text('OtroMundo · OruxMaps', M, 11);
+            const lg = this._pdfLogo;
+            if (lg && lg.w && lg.h) {   // logo en lugar del título de texto (alto 11 mm, ancho máx. 80 mm)
+                let lh = 11, lw = lh * lg.w / lg.h;
+                if (lw > 80) { lw = 80; lh = lw * lg.h / lg.w; }
+                try { doc.addImage(lg.data, 'PNG', M, 4 + (11 - lh) / 2, lw, lh); }
+                catch (_) { font(16, true); ink([255, 255, 255]); text('OtroMundo · OruxMaps', M, 11); }
+            } else { font(16, true); ink([255, 255, 255]); text('OtroMundo · OruxMaps', M, 11); }
             font(9, false); ink(ACC); text(p.trackName ? L.headerSub + ' · ' + String(p.trackName).slice(0, 60) : L.headerSub, M, 17);
             font(8.5, false); ink([200, 205, 208]);
             text(new Date().toLocaleDateString(L.locale, { day: 'numeric', month: 'long', year: 'numeric' }), M + CW, 11, { align: 'right' });
@@ -3663,6 +3815,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     const ACCENT_RGB = '255,59,48';
     const HR_MIN_VALID = 30, HR_MAX_VALID = 250; // pulso plausible (ppm); igual que en la PARTE 1
     const LOGO_URL = './ui-icons/logo_rojo.png';
+    const PDF_LOGO_URL = './ui-icons/otromundorojo.png';   // logo de la cabecera del PDF
     const TRACK_SRC = 'ox-track-src', TRACK_CASING = 'ox-track-casing', TRACK_LINE = 'ox-track-line';
     const TRACK_COLOR = '#ff3b30'; // rojo OruxMaps
     const MAX_WAIT_MAP_MS = 30000;
@@ -3791,6 +3944,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         const coords = track.coords;
         return {
             trackName: track.name,
+            sourceGpx: track.source || '',
             activity: track.activity || '',
             trackSegs: track.trackSegs || [],   // segmentos (<trkseg>) del GPX: [{name, a, b}] sobre los puntos
             waypoints: track.wpts || [],
@@ -4021,6 +4175,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 return;
             }
             const track = parseGpx(rec.gpx);
+            track.source = rec.gpx;   // GPX original: se clona al exportar para no perder sensores ni extensiones
             if (!track.name && rec.filename) track.name = String(rec.filename).replace(/\.gpx$/i, '');
             map = await waitForMap();
 
