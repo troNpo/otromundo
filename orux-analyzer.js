@@ -3275,7 +3275,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     <div class="ox-cm-row"><span>Plantilla</span>${chips('tpl', [['basic-profile', 'Básica + perfil'], ['basic', 'Básica'], ['sensors', 'Con sensores']])}</div>
     <div class="ox-cm-row"><span>Formato</span>${chips('fmt', [['4:5', '4:5 (1080×1350)'], ['1:1', '1:1 (1080×1080)']])}</div>
     <div class="ox-cm-row"><span>Imagen</span>${chips('type', [['jpg', 'JPG'], ['png', 'PNG']])}</div>
-    <label class="ox-cm-sw"><input type="checkbox" id="ox-cm-wm"> Marca de agua OtroMundo</label>
+   
     <label class="ox-cm-sw"><input type="checkbox" id="ox-cm-priv"> Ocultar el inicio y el final del track (${CARD_PRIVACY_M} m)</label>
     <div class="ox-note" id="ox-cm-note"></div>
     <div class="ox-cm-act"><button type="button" class="ox-primary" id="ox-cm-share" disabled>Compartir</button><button type="button" id="ox-cm-dl" disabled>Descargar</button></div>
@@ -3294,8 +3294,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 this._syncCardControls();
                 this._cardRefresh();
             }));
-            m.querySelector('#ox-cm-wm').addEventListener('change', (e) => { this._cardSt.wm = e.target.checked; this._saveCardPrefs(); this._cardRefresh(); });
-            m.querySelector('#ox-cm-priv').addEventListener('change', (e) => { this._cardSt.priv = e.target.checked; this._saveCardPrefs(); this._cardRefresh(); });
+          m.querySelector('#ox-cm-priv').addEventListener('change', (e) => { this._cardSt.priv = e.target.checked; this._saveCardPrefs(); this._cardRefresh(); });
             // Compartir: se llama a navigator.share de forma síncrona dentro del toque (iOS exige que no haya esperas antes);
             // por eso el archivo ya está preparado de antemano en this._cardFile.
             m.querySelector('#ox-cm-share').addEventListener('click', () => {
@@ -3316,10 +3315,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 b.classList.toggle('active', st[box.dataset.g] === b.dataset.k);
                 if (box.dataset.g === 'tpl' && b.dataset.k === 'sensors') b.disabled = !this._hasCardSensors();
             }));
-            m.querySelector('#ox-cm-wm').checked = !!st.wm && !!this._wmImg;
-            m.querySelector('#ox-cm-wm').disabled = !this._wmImg;
-            m.querySelector('#ox-cm-priv').checked = !!st.priv;
-        }
+                       m.querySelector('#ox-cm-priv').checked = !!st.priv;
+            }
 
         _cardBusy(msg) {
             const b = document.getElementById('ox-cm-busy');
@@ -3591,13 +3588,18 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 g.fillText(fitText(it.l, colW - 18, labSz, 18, '500'), x, yl);
             });
 
-            // pie: atribución del mapa (obligatoria) + marca de agua semitransparente
-            const wm = st.wm && this._wmImg ? this._wmImg : null;
+            // pie: atribución del mapa (obligatoria) + marca de agua siempre visible
+            const wm = this._wmImg || null;
             let wmW = 0;
             if (wm) {
                 const wh = 50; wmW = Math.min(280, wh * wm.naturalWidth / wm.naturalHeight);
                 const wH = wmW * wm.naturalHeight / wm.naturalWidth;
-                g.save(); g.globalAlpha = 0.32; g.drawImage(wm, W - 60 - wmW, footBase - wH, wmW, wH); g.restore();
+                g.save();
+                g.globalAlpha = 0.95;
+                g.shadowColor = 'rgba(0,0,0,0.75)';
+                g.shadowBlur = 6;
+                g.drawImage(wm, W - 60 - wmW, footBase - wH, wmW, wH);
+                g.restore();
             }
             g.font = `400 17px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.72)'; g.textAlign = 'left';
             const attr = mapRes && mapRes.cv ? this._mapAttribution(L) : '';
