@@ -1176,6 +1176,9 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-vid-modal button:disabled{opacity:.45}
 .ox-vid-modal .ox-vm-stage{position:relative;display:flex;justify-content:center;width:100%;max-width:520px}
 .ox-vid-modal canvas,.ox-vid-modal video{display:block;max-width:100%;max-height:62dvh;width:auto;height:auto;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.6);background:#1d2126}
+.ox-vid-modal .ox-vm-mode{display:flex;gap:8px;width:100%;max-width:520px}
+.ox-vid-modal .ox-vm-mode button{flex:1;padding:8px 10px;font-size:.82rem;background:transparent}
+.ox-vid-modal .ox-vm-mode button.on{background:rgba(${ACCENT_RGB},.22)}
 .ox-vid-modal .ox-vm-msg{font-size:.85rem;color:#ddd;text-align:center;max-width:520px;min-height:2.4em}
 .ox-vid-modal .ox-vm-act{display:flex;gap:8px;flex-wrap:wrap;width:100%;max-width:520px}
 .ox-vid-modal .ox-vm-act button{flex:1 1 130px}
@@ -4015,6 +4018,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             m.id = 'ox-vid-modal'; m.className = 'ox-vid-modal';
             m.innerHTML = `<div class="ox-vm-head"><b>Vídeo de la ruta</b><button type="button" id="ox-vm-x" aria-label="Cerrar">✕</button></div>
 <div class="ox-vm-stage" id="ox-vm-stage"><canvas id="ox-vm-cv" width="720" height="900"></canvas></div>
+<div class="ox-vm-mode" id="ox-vm-mode"><button type="button" data-m="fit" class="on">Ruta completa</button><button type="button" data-m="follow" disabled>Seguir (experimental)</button></div>
 <div class="ox-vm-msg" id="ox-vm-msg">Preparando el mapa…</div>
 <div class="ox-vm-act"><button type="button" class="ox-primary" id="ox-vm-rec" disabled>Grabar vídeo</button><button type="button" id="ox-vm-share" style="display:none">Compartir</button><button type="button" id="ox-vm-dl" style="display:none">Descargar</button></div>`;
             document.body.appendChild(m);
@@ -4064,24 +4068,28 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const attr = bg ? this._mapAttribution(L) : '';
             const routeName = String((this.planner.routesList && this.planner.routesList[0] && this.planner.routesList[0].name) || '').trim();
             const cv = $('#ox-vm-cv'), g = cv.getContext('2d');
-            const T_INTRO = 0.4, T_MOVE = 12.6, T_END = 2.0, T_ALL = T_INTRO + T_MOVE + T_END;
+            const T_INTRO = 0.4, T_END = 2.0, kmTot = prof.total / 1000;
+            let mode = 'fit', T_MOVE = 12.6, T_ALL = T_INTRO + T_MOVE + T_END;
+            let P = pts, followCap = null;   // P: puntos proyectados del fotograma actual; followCap: dibuja el mapa en vivo (modo seguir)
             const ease = (t) => { const u = clamp((t - T_INTRO) / T_MOVE, 0, 1); return t <= T_INTRO ? 0 : u; };   // velocidad constante sobre la ruta
             const fmtD = (m) => comma((m / 1000).toFixed(1)) + ' km';
             const draw = (t) => {
                 const f = ease(t), target = f * span;
                 let k = 0; while (k < sd.length - 2 && sd[k + 1] < target) k++;
                 const seg = Math.max(1e-9, sd[k + 1] - sd[k]), u = clamp((target - sd[k]) / seg, 0, 1);
-                const hx = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * u, hy = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * u;
+                if (followCap) P = followCap();
+                const hx = P[k][0] + (P[k + 1][0] - P[k][0]) * u, hy = P[k][1] + (P[k + 1][1] - P[k][1]) * u;
                 const hd = target, he = prof.hasEle ? prof.ele[s[k]] + (prof.ele[s[k + 1]] - prof.ele[s[k]]) * u : 0;
-                if (bg) g.drawImage(bg, 0, 0);
+                if (followCap) { /* el mapa en vivo ya se ha dibujado en followCap */ }
+                else if (bg) g.drawImage(bg, 0, 0);
                 else {
                     g.fillStyle = '#1d2126'; g.fillRect(0, 0, W, H);
                     g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 2;
                     for (let x = 0; x <= W; x += 60) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
                     for (let y = 0; y <= H; y += 60) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
                 }
-                const line = (n, w, col) => { g.beginPath(); for (let q = 0; q <= n; q++) { const pp = q === n ? [hx, hy] : pts[q]; if (q) g.lineTo(pp[0], pp[1]); else g.moveTo(pp[0], pp[1]); } g.lineWidth = w; g.strokeStyle = col; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); };
-                g.beginPath(); pts.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.lineWidth = 6; g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke();
+                const line = (n, w, col) => { g.beginPath(); for (let q = 0; q <= n; q++) { const pp = q === n ? [hx, hy] : P[q]; if (q) g.lineTo(pp[0], pp[1]); else g.moveTo(pp[0], pp[1]); } g.lineWidth = w; g.strokeStyle = col; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); };
+                g.beginPath(); P.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.lineWidth = 6; g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke();
                 if (k > 0 || u > 0) { line(k, 11, '#fff'); line(k, 7, ACCENT); }
                 // cabecera
                 const gt = g.createLinearGradient(0, 0, 0, 130); gt.addColorStop(0, 'rgba(10,12,15,.88)'); gt.addColorStop(1, 'rgba(10,12,15,0)');
@@ -4118,8 +4126,66 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             draw(0);
             msg(`Se grabará en tiempo real (${T_ALL.toFixed(0)} s). Deja la pantalla encendida y esta ventana visible hasta que termine.`);
             const rec = $('#ox-vm-rec'); rec.disabled = false;
+            const modeBox = $('#ox-vm-mode'), fbtn = modeBox.querySelector('[data-m="follow"]');
+            fbtn.disabled = !bg;   // sin mapa base capturable no hay cámara que seguir
+            const setMode = (mm) => {
+                mode = mm; T_MOVE = mm === 'follow' ? clamp(10 + kmTot * 0.5, 12, 24) : 12.6; T_ALL = T_INTRO + T_MOVE + T_END;
+                modeBox.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.m === mm));
+                msg(`Se grabará en tiempo real (${T_ALL.toFixed(0)} s). Deja la pantalla encendida y esta ventana visible hasta que termine.${mm === 'follow' ? ' Antes se recorre la ruta para cargar el mapa.' : ''}`);
+            };
+            modeBox.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && !b.disabled && !rec.disabled) setMode(b.dataset.m); });
             rec.addEventListener('click', async () => {
-                rec.disabled = true; msg('Grabando…');
+                rec.disabled = true; modeBox.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+                // Modo "seguir": la cámara real del mapa va tras el punto; antes se recorre la ruta para que carguen las teselas.
+                let follow = null;
+                if (mode === 'follow') {
+                    const map = window.map, canvas = map.getCanvas(), cwCss = canvas.clientWidth, chCss = canvas.clientHeight, A = W / H;
+                    const cw = Math.min(cwCss, chCss * A), ch = cw / A, cx0 = (cwCss - cw) / 2, cy0 = (chCss - ch) / 2, kk = W / cw;
+                    const rx = canvas.width / canvas.clientWidth, ry = canvas.height / canvas.clientHeight;
+                    const widthM = clamp(prof.total * 0.12, 600, 6000);
+                    const latM = prof.coords[s[Math.floor(s.length / 2)]][1];
+                    const zoom = clamp(Math.log2(78271.517 * Math.cos(latM * Math.PI / 180) * cw / widthM), 11, 17);
+                    const sideM = cw * 0.07;
+                    const pad = { top: cy0 + ch * F.top, bottom: (chCss - cy0 - ch) + ch * F.bottom, left: cx0 + sideM, right: (cwCss - cx0 - cw) + sideM };
+                    const cam = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+                    let pad0 = null; try { if (typeof map.getPadding === 'function') pad0 = map.getPadding(); } catch (_) {}
+                    const hide = ['ox-track-line', 'ox-track-casing', 'ox-slope-line', 'ox-hl-line', 'ox-hl-casing', 'ox-trail-line', 'ox-trail-casing'].filter((id) => { try { return map.getLayer(id); } catch (_) { return false; } });
+                    hide.forEach((id) => map.setLayoutProperty(id, 'visibility', 'none'));
+                    const headLL = (f) => {
+                        const target = f * span; let k = 0; while (k < sd.length - 2 && sd[k + 1] < target) k++;
+                        const u = clamp((target - sd[k]) / Math.max(1e-9, sd[k + 1] - sd[k]), 0, 1), a = prof.coords[s[k]], b2 = prof.coords[s[k + 1]];
+                        return [a[0] + (b2[0] - a[0]) * u, a[1] + (b2[1] - a[1]) * u];
+                    };
+                    const idle = () => new Promise((res) => { const to = setTimeout(res, 2200); map.once('idle', () => { clearTimeout(to); res(); }); map.triggerRepaint(); });
+                    // pase previo: una parada cada ~medio ancho de pantalla
+                    const nStops = clamp(Math.round(prof.total / (widthM * 0.5)), 2, 60);
+                    for (let q = 0; q <= nStops && this._vidOpen && tok === this._vidTok; q++) {
+                        msg(`Preparando el mapa… ${Math.round((q / nStops) * 100)} %`);
+                        map.jumpTo({ center: headLL(q / nStops), zoom, padding: pad, bearing: 0, pitch: 0 });
+                        await idle();
+                    }
+                    if (!this._vidOpen || tok !== this._vidTok) { hide.forEach((id) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible'); } catch (_) {} }); try { map.easeTo({ ...cam, ...(pad0 ? { padding: pad0 } : {}), duration: 0 }); } catch (_) {} return; }
+                    follow = {
+                        restore: () => { hide.forEach((id) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible'); } catch (_) {} }); try { map.easeTo({ ...cam, ...(pad0 ? { padding: pad0 } : {}), duration: 300 }); } catch (_) {} },
+                        frame: (tt) => new Promise((res) => {
+                            let fin = false;
+                            const go = () => {
+                                if (fin) return; fin = true; clearTimeout(to);
+                                followCap = () => {
+                                    g.fillStyle = '#e9ecef'; g.fillRect(0, 0, W, H);
+                                    try { g.drawImage(canvas, cx0 * rx, cy0 * ry, cw * rx, ch * ry, 0, 0, W, H); } catch (_) { /* mapa no copiable */ }
+                                    return s.map((i) => { const q = map.project([prof.coords[i][0], prof.coords[i][1]]); return [(q.x - cx0) * kk, (q.y - cy0) * kk]; });
+                                };
+                                draw(tt); res();
+                            };
+                            const to = setTimeout(go, 600);
+                            map.once('render', go);
+                            map.jumpTo({ center: headLL(ease(tt)), zoom, padding: pad, bearing: 0, pitch: 0 });
+                            map.triggerRepaint();
+                        })
+                    };
+                }
+                msg('Grabando…');
                 const stream = cv.captureStream(30);
                 let mr;
                 try { mr = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2500000 }) : new MediaRecorder(stream, { videoBitsPerSecond: 2500000 }); }
@@ -4130,7 +4196,18 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const done = new Promise((res) => { mr.onstop = res; });
                 mr.start();
                 const t0 = performance.now();
-                await new Promise((res) => {
+                if (follow) {
+                    try {
+                        for (;;) {
+                            if (!this._vidOpen || tok !== this._vidTok) break;
+                            const t = (performance.now() - t0) / 1000;
+                            await follow.frame(Math.min(t, T_ALL));
+                            $('#ox-vm-msg').textContent = `Grabando… ${Math.max(0, Math.ceil(T_ALL - t))} s`;
+                            if (t >= T_ALL) break;
+                            await new Promise((r) => requestAnimationFrame(r));
+                        }
+                    } finally { followCap = null; follow.restore(); }
+                } else await new Promise((res) => {
                     const tick = () => {
                         if (!this._vidOpen || tok !== this._vidTok) return res();
                         const t = (performance.now() - t0) / 1000;
@@ -4167,6 +4244,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 }
                 const again = document.createElement('button'); again.type = 'button'; again.textContent = 'Grabar de nuevo';
                 again.addEventListener('click', () => this._openShareVideo());
+                modeBox.style.display = 'none';
                 $('.ox-vm-act').appendChild(again);
             });
         }
