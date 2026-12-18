@@ -61,12 +61,12 @@
 
     // Secciones de potencia y cadencia del PDF.
     const PDF_SENS_I18N = {
-        es: { pow: 'Potencia', cad: 'Cadencia', avg: 'Media', avgNz: 'Pedaleando', max: 'Máx.', np: 'Normalizada', work: 'Trabajo', zero: 'A 0 W', noPedal: 'Sin pedalear', time: 'Distribución del tiempo', legPow: 'Línea naranja: potencia (media de ≈15 s). Línea gris: altitud (sin escala).', legCad: 'Línea azul: cadencia (media de ≈15 s). Línea gris: altitud (sin escala).', npNote: 'Potencia normalizada: media móvil de 30 s elevada a la cuarta.' },
-        en: { pow: 'Power', cad: 'Cadence', avg: 'Average', avgNz: 'Pedalling', max: 'Max', np: 'Normalized', work: 'Work', zero: 'At 0 W', noPedal: 'Not pedalling', time: 'Time distribution', legPow: 'Orange line: power (≈15 s average). Grey line: elevation (no scale).', legCad: 'Blue line: cadence (≈15 s average). Grey line: elevation (no scale).', npNote: 'Normalized power: 30 s rolling average raised to the fourth power.' },
-        fr: { pow: 'Puissance', cad: 'Cadence', avg: 'Moyenne', avgNz: 'En pédalant', max: 'Max', np: 'Normalisée', work: 'Travail', zero: 'À 0 W', noPedal: 'Sans pédaler', time: 'Répartition du temps', legPow: 'Ligne orange : puissance (moyenne ≈15 s). Ligne grise : altitude (sans échelle).', legCad: 'Ligne bleue : cadence (moyenne ≈15 s). Ligne grise : altitude (sans échelle).', npNote: 'Puissance normalisée : moyenne glissante de 30 s élevée à la puissance 4.' },
-        de: { pow: 'Leistung', cad: 'Trittfrequenz', avg: 'Mittel', avgNz: 'Beim Treten', max: 'Max', np: 'Normalisiert', work: 'Arbeit', zero: 'Bei 0 W', noPedal: 'Ohne Treten', time: 'Zeitverteilung', legPow: 'Orange Linie: Leistung (Mittel ≈15 s). Graue Linie: Höhe (ohne Skala).', legCad: 'Blaue Linie: Trittfrequenz (Mittel ≈15 s). Graue Linie: Höhe (ohne Skala).', npNote: 'Normalisierte Leistung: gleitender 30-s-Mittelwert hoch vier.' },
-        pt: { pow: 'Potência', cad: 'Cadência', avg: 'Média', avgNz: 'A pedalar', max: 'Máx.', np: 'Normalizada', work: 'Trabalho', zero: 'A 0 W', noPedal: 'Sem pedalar', time: 'Distribuição do tempo', legPow: 'Linha laranja: potência (média de ≈15 s). Linha cinzenta: altitude (sem escala).', legCad: 'Linha azul: cadência (média de ≈15 s). Linha cinzenta: altitude (sem escala).', npNote: 'Potência normalizada: média móvel de 30 s elevada à quarta.' },
-        it: { pow: 'Potenza', cad: 'Cadenza', avg: 'Media', avgNz: 'Pedalando', max: 'Max', np: 'Normalizzata', work: 'Lavoro', zero: 'A 0 W', noPedal: 'Senza pedalare', time: 'Distribuzione del tempo', legPow: 'Linea arancione: potenza (media ≈15 s). Linea grigia: altitudine (senza scala).', legCad: 'Linea blu: cadenza (media ≈15 s). Linea grigia: altitudine (senza scala).', npNote: 'Potenza normalizzata: media mobile di 30 s elevata alla quarta.' }
+        es: { temp: 'Temperatura', min: 'Mín.', legTemp: 'Línea roja: temperatura (media de varios segundos). Línea gris: altitud.', pow: 'Potencia', cad: 'Cadencia', avg: 'Media', avgNz: 'Pedaleando', max: 'Máx.', np: 'Normalizada', work: 'Trabajo', zero: 'A 0 W', noPedal: 'Sin pedalear', time: 'Distribución del tiempo', legPow: 'Línea naranja: potencia (media de ≈15 s). Línea gris: altitud (sin escala).', legCad: 'Línea azul: cadencia (media de ≈15 s). Línea gris: altitud (sin escala).', npNote: 'Potencia normalizada: media móvil de 30 s elevada a la cuarta.' },
+        en: { temp: 'Temperature', min: 'Min', legTemp: 'Red line: temperature (short average). Grey line: elevation.', pow: 'Power', cad: 'Cadence', avg: 'Average', avgNz: 'Pedalling', max: 'Max', np: 'Normalized', work: 'Work', zero: 'At 0 W', noPedal: 'Not pedalling', time: 'Time distribution', legPow: 'Orange line: power (≈15 s average). Grey line: elevation (no scale).', legCad: 'Blue line: cadence (≈15 s average). Grey line: elevation (no scale).', npNote: 'Normalized power: 30 s rolling average raised to the fourth power.' },
+        fr: { temp: 'Température', min: 'Min', legTemp: 'Ligne rouge : température (moyenne courte). Ligne grise : altitude.', pow: 'Puissance', cad: 'Cadence', avg: 'Moyenne', avgNz: 'En pédalant', max: 'Max', np: 'Normalisée', work: 'Travail', zero: 'À 0 W', noPedal: 'Sans pédaler', time: 'Répartition du temps', legPow: 'Ligne orange : puissance (moyenne ≈15 s). Ligne grise : altitude (sans échelle).', legCad: 'Ligne bleue : cadence (moyenne ≈15 s). Ligne grise : altitude (sans échelle).', npNote: 'Puissance normalisée : moyenne glissante de 30 s élevée à la puissance 4.' },
+        de: { temp: 'Temperatur', min: 'Min', legTemp: 'Rote Linie: Temperatur (Kurzzeitmittel). Graue Linie: Höhe.', pow: 'Leistung', cad: 'Trittfrequenz', avg: 'Mittel', avgNz: 'Beim Treten', max: 'Max', np: 'Normalisiert', work: 'Arbeit', zero: 'Bei 0 W', noPedal: 'Ohne Treten', time: 'Zeitverteilung', legPow: 'Orange Linie: Leistung (Mittel ≈15 s). Graue Linie: Höhe (ohne Skala).', legCad: 'Blaue Linie: Trittfrequenz (Mittel ≈15 s). Graue Linie: Höhe (ohne Skala).', npNote: 'Normalisierte Leistung: gleitender 30-s-Mittelwert hoch vier.' },
+        pt: { temp: 'Temperatura', min: 'Mín.', legTemp: 'Linha vermelha: temperatura (média curta). Linha cinzenta: altitude.', pow: 'Potência', cad: 'Cadência', avg: 'Média', avgNz: 'A pedalar', max: 'Máx.', np: 'Normalizada', work: 'Trabalho', zero: 'A 0 W', noPedal: 'Sem pedalar', time: 'Distribuição do tempo', legPow: 'Linha laranja: potência (média de ≈15 s). Linha cinzenta: altitude (sem escala).', legCad: 'Linha azul: cadência (média de ≈15 s). Linha cinzenta: altitude (sem escala).', npNote: 'Potência normalizada: média móvel de 30 s elevada à quarta.' },
+        it: { temp: 'Temperatura', min: 'Min', legTemp: 'Linea rossa: temperatura (media breve). Linea grigia: altitudine.', pow: 'Potenza', cad: 'Cadenza', avg: 'Media', avgNz: 'Pedalando', max: 'Max', np: 'Normalizzata', work: 'Lavoro', zero: 'A 0 W', noPedal: 'Senza pedalare', time: 'Distribuzione del tempo', legPow: 'Linea arancione: potenza (media ≈15 s). Linea grigia: altitudine (senza scala).', legCad: 'Linea blu: cadenza (media ≈15 s). Linea grigia: altitudine (senza scala).', npNote: 'Potenza normalizzata: media mobile di 30 s elevata alla quarta.' }
     };
 
     const PDF_I18N = {
@@ -1341,13 +1341,68 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 np, kj: ts ? work / 1000 : null, bins, bt, wSum, sm, smMax, byTime: !!ts });
         }
 
+        // Temperatura (°C): media ponderada, mínima, máxima y serie suavizada. Puede ser negativa, por eso no usa _sensorStats.
+        _tempStats() {
+            const prof = this._prof, arr = this.planner && this.planner.temp;
+            if (!prof || !arr || arr.length !== prof.n) return null;
+            if (prof._tempSt !== undefined) return prof._tempSt;
+            const n = prof.n, times = this.planner.times, ts = this._timeStats();
+            let cnt = 0, mn = Infinity, mx = -Infinity, first = null, last = null;
+            for (let i = 0; i < n; i++) if (Number.isFinite(arr[i])) { cnt++; if (arr[i] < mn) mn = arr[i]; if (arr[i] > mx) mx = arr[i]; if (first === null) first = arr[i]; last = arr[i]; }
+            if (cnt < 10 || cnt < n * 0.5) return (prof._tempSt = null);
+            let wSum = 0, acc = 0;
+            for (let i = 0; i < n - 1; i++) {
+                const v = arr[i]; if (!Number.isFinite(v)) continue;
+                let w = prof.dist[i + 1] - prof.dist[i];
+                if (ts) { const dt = (times[i + 1] - times[i]) / 1000; w = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 10) : 0; }
+                if (w > 0) { wSum += w; acc += v * w; }
+            }
+            const avg = wSum > 0 ? acc / wSum : (mn + mx) / 2;
+            const half = Math.max(2, Math.round(n / 120));
+            const fill = new Float64Array(n); let prev = first;
+            for (let i = 0; i < n; i++) { if (Number.isFinite(arr[i])) prev = arr[i]; fill[i] = prev; }
+            const pre = new Float64Array(n + 1);
+            for (let i = 0; i < n; i++) pre[i + 1] = pre[i] + fill[i];
+            const sm = new Float64Array(n); let smMin = Infinity, smMax = -Infinity;
+            for (let i = 0; i < n; i++) { const a = Math.max(0, i - half), b = Math.min(n - 1, i + half); sm[i] = (pre[b + 1] - pre[a]) / (b - a + 1); if (sm[i] < smMin) smMin = sm[i]; if (sm[i] > smMax) smMax = sm[i]; }
+            return (prof._tempSt = { avg, min: mn, max: mx, first, last, sm, smMin, smMax });
+        }
+
         // Media y máximo de un sensor entre los puntos a..b (solo valores medidos); null si no hay datos.
         _sensRange(key, a, b) {
             const arr = this.planner && this.planner[key];
-            if (!arr || !this._sensorStats(key)) return null;
-            let s = 0, c = 0, mx = -Infinity;
-            for (let i = Math.max(0, a); i <= Math.min(this._prof.n - 1, b); i++) { const v = arr[i]; if (!Number.isFinite(v)) continue; s += v; c++; if (v > mx) mx = v; }
-            return c ? { avg: s / c, max: mx } : null;
+            if (!arr || !(key === 'temp' ? this._tempStats() : this._sensorStats(key))) return null;
+            let s = 0, c = 0, mx = -Infinity, mn = Infinity;
+            for (let i = Math.max(0, a); i <= Math.min(this._prof.n - 1, b); i++) { const v = arr[i]; if (!Number.isFinite(v)) continue; s += v; c++; if (v > mx) mx = v; if (v < mn) mn = v; }
+            return c ? { avg: s / c, max: mx, min: mn } : null;
+        }
+
+        _renderTempTab(body) {
+            const st = this._tempStats(), prof = this._prof;
+            if (!st) { body.innerHTML = `<div class="ox-note" style="margin:18px 4px">Este track no trae temperatura.</div>`; return; }
+            const color = '#ff5252', t1 = (v) => comma(v.toFixed(1)) + ' °C';
+            const cards = [['Temperatura media', t1(st.avg)], ['Mínima', t1(st.min)], ['Máxima', t1(st.max)], ['Al empezar', t1(st.first)], ['Al terminar', t1(st.last)], ['Variación', (st.last - st.first >= 0 ? '+' : '−') + comma(Math.abs(st.last - st.first).toFixed(1)) + ' °C']];
+            let html = `<div class="ox-cards">${cards.map(([l, v]) => `<div class="ox-card"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
+            const W = Math.max(240, body.clientWidth - 20 || 320), H = 130, pl = 34, pr = 6, pt = 8, pb = 16;
+            const pw = W - pl - pr, ph = H - pt - pb;
+            let lo = Math.floor(st.smMin - 1), hi = Math.ceil(st.smMax + 1);
+            if (hi - lo < 4) { const m = (hi + lo) / 2; lo = Math.floor(m - 2); hi = Math.ceil(m + 2); }
+            const xOf = (d) => pl + (d / prof.total) * pw, yOf = (v) => pt + ph - ((v - lo) / (hi - lo)) * ph;
+            const step = Math.max(1, Math.floor(prof.n / 400));
+            let line = '', ele = '';
+            for (let i = 0; i < prof.n; i += step) line += (line ? ' L' : 'M') + xOf(prof.dist[i]).toFixed(1) + ',' + yOf(st.sm[i]).toFixed(1);
+            if (prof.hasEle && prof.max > prof.min) {
+                for (let i = 0; i < prof.n; i += step) ele += (ele ? ' L' : 'M') + xOf(prof.dist[i]).toFixed(1) + ',' + (pt + ph - ((prof.ele[i] - prof.min) / (prof.max - prof.min)) * ph * 0.6).toFixed(1);
+                ele += ` L${xOf(prof.total).toFixed(1)},${pt + ph} L${pl},${pt + ph} Z`;
+            }
+            const yt = [0, 0.5, 1].map((f) => { const v = lo + (hi - lo) * f; return `<text x="${pl - 4}" y="${(yOf(v) + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="#888">${comma(v.toFixed(1).replace(/\.0$/, ''))}</text><line x1="${pl}" x2="${W - pr}" y1="${yOf(v).toFixed(1)}" y2="${yOf(v).toFixed(1)}" stroke="rgba(255,255,255,.08)"/>`; }).join('');
+            const kmStep = niceStep(prof.total / 1000 / 5);
+            let xt = '';
+            for (let k = 0; k * kmStep * 1000 <= prof.total; k++) xt += `<text x="${xOf(k * kmStep * 1000).toFixed(1)}" y="${H - 3}" text-anchor="middle" font-size="9" fill="#888">${comma(String(k * kmStep))}</text>`;
+            html += `<div class="ox-h">Temperatura a lo largo del recorrido <small style="color:#888">(°C; km en el eje)</small></div>`
+                + `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+            html += `<div class="ox-note">La temperatura es la que registra el sensor de tu móvil o de la baliza conectada; con el móvil en el bolsillo o al sol puede marcar más que el aire.</div>`;
+            body.innerHTML = html;
         }
 
         _renderSensorTab(body, tab) {
@@ -1580,6 +1635,8 @@ body.ox-analysis-mode .maplibregl-ctrl {
             if (pw) defs.push({ t: 'Potencia', u: 'W', col: '#ffb300', r: pw, v: (i) => this.planner.pow[i] });
             const cd = this._sensRange('cad', c.a, c.b);
             if (cd) defs.push({ t: 'Cadencia', u: 'rpm', col: '#4dd0e1', r: cd, v: (i) => this.planner.cad[i] });
+            const tp = this._sensRange('temp', c.a, c.b);
+            if (tp) defs.push({ t: 'Temperatura', u: '°C', col: '#ff8a65', r: tp, v: (i) => this.planner.temp[i], dec: 1, rng: true });
             if (!defs.length) return null;
             try { await this._logoImage(); } catch (_) { /* sin logo */ }
             const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -1598,9 +1655,9 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 g.fillStyle = 'rgba(255,255,255,.05)'; g.fillRect(px, y0, pwid, ph);
                 g.fillStyle = d.col; g.font = `bold 34px ${CARD_FONT}`; g.textAlign = 'left'; g.fillText(d.t, px + 24, y0 + 50);
                 g.fillStyle = '#fff'; g.font = `bold 44px ${CARD_FONT}`; g.textAlign = 'right';
-                g.fillText(`${Math.round(d.r.avg)} ${d.u}`, px + pwid - 24, y0 + 52);
+                g.fillText(d.dec ? `${comma(d.r.avg.toFixed(d.dec))} ${d.u}` : `${Math.round(d.r.avg)} ${d.u}`, px + pwid - 24, y0 + 52);
                 g.fillStyle = 'rgba(255,255,255,.62)'; g.font = `500 24px ${CARD_FONT}`;
-                g.fillText(`media · máx ${Math.round(d.r.max)}`, px + pwid - 24, y0 + 86);
+                g.fillText(d.rng ? `media · mín ${comma(d.r.min.toFixed(1))} · máx ${comma(d.r.max.toFixed(1))}` : `media · máx ${Math.round(d.r.max)}`, px + pwid - 24, y0 + 86);
                 const cx0 = px + 24, cw = pwid - 48, cy0 = y0 + 110, ch = ph - 110 - 24;
                 const pts = [];
                 for (let i = c.a; i <= c.b; i += step) { const v = d.v(i); if (Number.isFinite(v)) pts.push([i, v]); }
@@ -1683,6 +1740,8 @@ body.ox-analysis-mode .maplibregl-ctrl {
             if (hr) items.push([`${Math.round(hr.avg)} ppm`, 'Pulso medio']);
             if (pw2) items.push([`${Math.round(pw2.avg)} W`, 'Potencia media']);
             else if (cd) items.push([`${Math.round(cd.avg)} rpm`, 'Cadencia media']);
+            const tpr = this._sensRange('temp', c.a, c.b);
+            if (tpr) items.push([`${comma(tpr.avg.toFixed(1))} °C`, 'Temperatura media']);
             const cols = 2, colW = (W - 120) / cols, y0 = pt + ph + 120, rowH = 122;
             items.slice(0, 8).forEach(([v, l], k) => {
                 const x = 60 + (k % cols) * colW, y = y0 + Math.floor(k / cols) * rowH;
@@ -1811,6 +1870,7 @@ ${lines}
             if (this._trkSegs().length > 1) tabs.push(['trksegs', 'Segmentos']);
             if (this._sensorStats('cad')) tabs.push(['cad', 'Cadencia']);
             if (this._sensorStats('pow')) tabs.push(['pow', 'Potencia']);
+            if (this._tempStats()) tabs.push(['temp', 'Temperatura']);
             if (!tabs.some(([k]) => k === this._tab)) this._tab = 'profile';
             const tabsEl = this._panel.querySelector('#ox-tabs');
             const prevScroll = tabsEl.querySelector('.ox-tabs-scroll');
@@ -1836,6 +1896,7 @@ ${lines}
             else if (this._tab === 'summary') this._renderSummaryTab(body);
             else if (this._tab === 'trksegs') this._renderTrackSegsTab(body);
             else if (this._tab === 'cad' || this._tab === 'pow') this._renderSensorTab(body, this._tab);
+            else if (this._tab === 'temp') this._renderTempTab(body);
             else if (multi) this._renderCompareTab(body);
             else this._renderSegmentsTab(body);
 
@@ -1846,7 +1907,7 @@ ${lines}
                         const sz = `${this._body.clientWidth}x${this._body.clientHeight}`;
                         if (sz === this._lastSize) return;
                         this._lastSize = sz;
-                        if (this.isOpen && (this._tab === 'profile' || this._tab === 'cad' || this._tab === 'pow' || (this._tab === 'segments' && this.planner.routesList.length > 1))) {
+                        if (this.isOpen && (this._tab === 'profile' || this._tab === 'cad' || this._tab === 'pow' || this._tab === 'temp' || (this._tab === 'segments' && this.planner.routesList.length > 1))) {
                             const st = this._body.scrollTop;
                             this._render();
                             this._body.scrollTop = st;
@@ -4187,6 +4248,26 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 }));
                 if (key === 'pow') { font(6.5, false); ink(GRAY); text(SS.npNote, M, y); y += 4; }
             });
+
+            // ---------- temperatura ----------
+            {
+                const st = this._tempStats();
+                if (st) {
+                    const SS = PDF_SENS_I18N[lang] || PDF_SENS_I18N.es, H = 40, t1 = (v) => comma(v.toFixed(1)) + ' °C';
+                    ensure(H + 30);
+                    section(SS.temp);
+                    font(8.5, false); ink(GRAY);
+                    text([`${SS.avg} ${t1(st.avg)}`, `${SS.min} ${t1(st.min)}`, `${SS.max} ${t1(st.max)}`].join('  ·  '), M, y); y += 3.5;
+                    const cx = M + 9, cw = CW - 11;
+                    const f = frame(cx, y, cw, H, prof.total, st.smMin, st.smMax);
+                    const s = this._samples(prof);
+                    stroke([210, 60, 60]); doc.setLineWidth(0.4);
+                    try { doc.setLineCap('round'); } catch (_) {}
+                    for (let k = 0; k < s.length - 1; k++) doc.line(f.xOf(prof.dist[s[k]]), f.yOf(st.sm[s[k]]), f.xOf(prof.dist[s[k + 1]]), f.yOf(st.sm[s[k + 1]]));
+                    y = f.bottom + 7;
+                    font(6.5, false); ink(GRAY); text(SS.legTemp.replace(/\s*Línea gris.*$|\s*Grey line.*$|\s*Ligne grise.*$|\s*Graue Linie.*$|\s*Linha cinzenta.*$|\s*Linea grigia.*$/, ''), cx, y); y += 5;
+                }
+            }
 
             // ---------- reparto por perfil ----------
             const mixed = this._profileBreakdown();
