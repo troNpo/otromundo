@@ -1168,6 +1168,17 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-card-modal .ox-cm-row{display:flex;flex-direction:column;gap:5px;font-size:.72rem;color:#999}
 .ox-card-modal .ox-cm-sw{display:flex;align-items:center;gap:8px;font-size:.8rem;color:#ddd}
 .ox-card-modal .ox-cm-sw input{width:18px;height:18px;accent-color:${ACCENT}}
+.ox-vid-modal{position:fixed;inset:0;z-index:9400;display:flex;flex-direction:column;align-items:center;background:#060608;font-family:sans-serif;color:#eee;padding:12px 14px 16px;gap:10px;overflow:auto}
+.ox-vid-modal .ox-vm-head{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:520px;font-size:.95rem;border-bottom:1px solid rgba(${ACCENT_RGB},.45);padding-bottom:8px}
+.ox-vid-modal .ox-vm-head b{color:${ACCENT}}
+.ox-vid-modal button{background:rgba(${ACCENT_RGB},.16);color:${ACCENT};border:1px solid ${ACCENT};border-radius:10px;padding:11px 14px;font-size:.9rem;font-weight:bold;cursor:pointer}
+.ox-vid-modal button.ox-primary{background:${ACCENT};color:#fff}
+.ox-vid-modal button:disabled{opacity:.45}
+.ox-vid-modal .ox-vm-stage{position:relative;display:flex;justify-content:center;width:100%;max-width:520px}
+.ox-vid-modal canvas,.ox-vid-modal video{display:block;max-width:100%;max-height:62dvh;width:auto;height:auto;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.6);background:#1d2126}
+.ox-vid-modal .ox-vm-msg{font-size:.85rem;color:#ddd;text-align:center;max-width:520px;min-height:2.4em}
+.ox-vid-modal .ox-vm-act{display:flex;gap:8px;flex-wrap:wrap;width:100%;max-width:520px}
+.ox-vid-modal .ox-vm-act button{flex:1 1 130px}
 .ox-card-modal .ox-cm-act{display:flex;gap:8px;flex-wrap:wrap}
 .ox-card-modal .ox-cm-act button{flex:1 1 140px;background:rgba(${ACCENT_RGB},.16);color:${ACCENT};border:1px solid ${ACCENT};border-radius:10px;padding:11px 12px;font-size:.88rem;font-weight:bold;cursor:pointer}
 .ox-card-modal .ox-cm-act button.ox-primary{background:${ACCENT};color:#fff}
@@ -3579,6 +3590,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         }
 
         _closeShareCard() {
+            try { this._closeShareVideo(); } catch (_) {}
             this._cardTok = (this._cardTok || 0) + 1;
             this._cardOpen = false;
             this._cardFile = null;
@@ -3616,7 +3628,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     <div class="ox-cm-row"><span>Imagen</span>${chips('type', [['jpg', 'JPG'], ['png', 'PNG']])}</div>
     <label class="ox-cm-sw"><input type="checkbox" id="ox-cm-priv"> Ocultar el inicio y el final del track (${CARD_PRIVACY_M} m)</label>
     <div class="ox-note" id="ox-cm-note"></div>
-    <div class="ox-cm-act"><button type="button" class="ox-primary" id="ox-cm-share" disabled>Compartir</button><button type="button" id="ox-cm-dl" disabled>Descargar</button></div>
+    <div class="ox-cm-act"><button type="button" class="ox-primary" id="ox-cm-share" disabled>Compartir</button><button type="button" id="ox-cm-dl" disabled>Descargar</button><button type="button" id="ox-cm-vid">Vídeo (15 s)</button></div>
   </div>
 </div></div>`;
             document.body.appendChild(m);
@@ -3643,6 +3655,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 p.catch((err) => { if (!(err && err.name === 'AbortError')) this._cardDownload(); });
             });
             m.querySelector('#ox-cm-dl').addEventListener('click', () => this._cardDownload());
+            m.querySelector('#ox-cm-vid').addEventListener('click', () => this._openShareVideo());
         }
 
         _syncCardControls() {
@@ -3975,6 +3988,187 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 this._cardEnable();
             };
             try { cv.toBlob(done, mime, 0.9); } catch (e) { console.warn('OruxAnalyzer: toBlob de la tarjeta', e); done(null); }
+        }
+
+        // ---- Vídeo de la ruta (15 s): línea que avanza sobre el mapa + perfil de altitud abajo. Se graba en tiempo real con MediaRecorder. ----
+        _videoSupport() {
+            if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) return null;
+            const list = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+            for (const m of list) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (_) { /* siguiente */ } }
+            return '';
+        }
+
+        _closeShareVideo() {
+            this._vidOpen = false; this._vidTok = (this._vidTok || 0) + 1;
+            try { if (this._vidRec && this._vidRec.state !== 'inactive') this._vidRec.stop(); } catch (_) {}
+            this._vidRec = null;
+            if (this._vidUrl) { try { URL.revokeObjectURL(this._vidUrl); } catch (_) {} this._vidUrl = null; }
+            const m = document.getElementById('ox-vid-modal'); if (m) m.remove();
+        }
+
+        async _openShareVideo() {
+            const mime = this._videoSupport();
+            const old = document.getElementById('ox-vid-modal'); if (old) old.remove();
+            this._vidOpen = true; const tok = this._vidTok = (this._vidTok || 0) + 1;
+            this._vidFile = null; this._vidUrl = null;
+            const m = document.createElement('div');
+            m.id = 'ox-vid-modal'; m.className = 'ox-vid-modal';
+            m.innerHTML = `<div class="ox-vm-head"><b>Vídeo de la ruta</b><button type="button" id="ox-vm-x" aria-label="Cerrar">✕</button></div>
+<div class="ox-vm-stage" id="ox-vm-stage"><canvas id="ox-vm-cv" width="720" height="900"></canvas></div>
+<div class="ox-vm-msg" id="ox-vm-msg">Preparando el mapa…</div>
+<div class="ox-vm-act"><button type="button" class="ox-primary" id="ox-vm-rec" disabled>Grabar vídeo</button><button type="button" id="ox-vm-share" style="display:none">Compartir</button><button type="button" id="ox-vm-dl" style="display:none">Descargar</button></div>`;
+            document.body.appendChild(m);
+            const $ = (id) => m.querySelector(id), msg = (t) => { $('#ox-vm-msg').textContent = t; };
+            $('#ox-vm-x').addEventListener('click', () => this._closeShareVideo());
+            if (mime === null) { msg('Este navegador no permite grabar vídeo desde la página.'); return; }
+            const priv = !!(this._cardSt && this._cardSt.priv), prof = this._prof;
+            const F = { w: 720, h: 900, top: 0.09, bottom: 0.36 };
+            try { await this._logoImage(); } catch (_) { /* sin logo */ }
+            let mapRes = null;
+            try { mapRes = await this._captureCardMap('4:5', priv, { F }); } catch (_) { mapRes = null; }
+            if (!this._vidOpen || tok !== this._vidTok) return;
+            const { i0, i1 } = this._cardRange(priv), s = this._cardSampleIdx(i0, i1), W = F.w, H = F.h;
+            let pts, bg = null;
+            if (mapRes && mapRes.cv) { pts = mapRes.pts; bg = mapRes.cv; }
+            else {
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                s.forEach((i) => { const q = prof.coords[i]; minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]); minY = Math.min(minY, q[1]); maxY = Math.max(maxY, q[1]); });
+                const kx = Math.cos(((minY + maxY) / 2) * Math.PI / 180), sx = Math.max(1e-9, (maxX - minX) * kx), sy = Math.max(1e-9, maxY - minY);
+                const by0 = H * F.top, by1 = H * (1 - F.bottom), bx = W * 0.07, sc = Math.min((W - 2 * bx) / sx, (by1 - by0) / sy);
+                const ox = (W - sx * sc) / 2, oy = by0 + ((by1 - by0) - sy * sc) / 2;
+                pts = s.map((i) => [ox + (prof.coords[i][0] - minX) * kx * sc, oy + (maxY - prof.coords[i][1]) * sc]);
+            }
+            // geometría del perfil (panel inferior)
+            const px = 40, pw = W - 80, pTop = 648, ph = 150, d0 = prof.dist[i0], span = Math.max(1, prof.dist[i1] - d0);
+            let lo = Infinity, hi = -Infinity;
+            if (prof.hasEle) s.forEach((i) => { lo = Math.min(lo, prof.ele[i]); hi = Math.max(hi, prof.ele[i]); });
+            if (!(hi - lo >= 10)) { const mid = Number.isFinite(lo) ? (lo + hi) / 2 : 0; lo = mid - 5; hi = mid + 5; }
+            const sd = s.map((i) => prof.dist[i] - d0);
+            const X = (d) => px + (d / span) * pw, Y = (e) => pTop + ph - 6 - ((e - lo) / (hi - lo)) * (ph - 24);
+            // perfil con el relleno de pendientes, dibujado una sola vez
+            const pc = document.createElement('canvas'); pc.width = W; pc.height = H;
+            if (prof.hasEle) {
+                const tg = pc.getContext('2d'), sl = this._fillSlopes(prof, s);
+                const hg = tg.createLinearGradient(px, 0, px + pw, 0);
+                s.forEach((i, k) => hg.addColorStop(clamp(sd[k] / span, 0, 1), BANDS[bandOf(sl[k])].color));
+                tg.fillStyle = hg; tg.beginPath(); tg.moveTo(px, pTop + ph);
+                s.forEach((i, k) => tg.lineTo(X(sd[k]), Y(prof.ele[i])));
+                tg.lineTo(px + pw, pTop + ph); tg.closePath(); tg.fill();
+                tg.globalCompositeOperation = 'destination-in';
+                const vg = tg.createLinearGradient(0, pTop, 0, pTop + ph);
+                vg.addColorStop(0, 'rgba(0,0,0,.95)'); vg.addColorStop(1, 'rgba(0,0,0,.30)');
+                tg.fillStyle = vg; tg.fillRect(0, pTop, W, ph);
+            }
+            const wm = this._wmImg || null;
+            const L = PDF_I18N[this._resolvePdfLang ? this._resolvePdfLang() : 'es'] || PDF_I18N.es;
+            const attr = bg ? this._mapAttribution(L) : '';
+            const routeName = String((this.planner.routesList && this.planner.routesList[0] && this.planner.routesList[0].name) || '').trim();
+            const cv = $('#ox-vm-cv'), g = cv.getContext('2d');
+            const T_INTRO = 0.4, T_MOVE = 12.6, T_END = 2.0, T_ALL = T_INTRO + T_MOVE + T_END;
+            const ease = (t) => { const u = clamp((t - T_INTRO) / T_MOVE, 0, 1); return t <= T_INTRO ? 0 : u; };   // velocidad constante sobre la ruta
+            const fmtD = (m) => comma((m / 1000).toFixed(1)) + ' km';
+            const draw = (t) => {
+                const f = ease(t), target = f * span;
+                let k = 0; while (k < sd.length - 2 && sd[k + 1] < target) k++;
+                const seg = Math.max(1e-9, sd[k + 1] - sd[k]), u = clamp((target - sd[k]) / seg, 0, 1);
+                const hx = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * u, hy = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * u;
+                const hd = target, he = prof.hasEle ? prof.ele[s[k]] + (prof.ele[s[k + 1]] - prof.ele[s[k]]) * u : 0;
+                if (bg) g.drawImage(bg, 0, 0);
+                else {
+                    g.fillStyle = '#1d2126'; g.fillRect(0, 0, W, H);
+                    g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 2;
+                    for (let x = 0; x <= W; x += 60) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+                    for (let y = 0; y <= H; y += 60) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+                }
+                const line = (n, w, col) => { g.beginPath(); for (let q = 0; q <= n; q++) { const pp = q === n ? [hx, hy] : pts[q]; if (q) g.lineTo(pp[0], pp[1]); else g.moveTo(pp[0], pp[1]); } g.lineWidth = w; g.strokeStyle = col; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); };
+                g.beginPath(); pts.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.lineWidth = 6; g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke();
+                if (k > 0 || u > 0) { line(k, 11, '#fff'); line(k, 7, ACCENT); }
+                // cabecera
+                const gt = g.createLinearGradient(0, 0, 0, 130); gt.addColorStop(0, 'rgba(10,12,15,.88)'); gt.addColorStop(1, 'rgba(10,12,15,0)');
+                g.fillStyle = gt; g.fillRect(0, 0, W, 130);
+                g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.fillStyle = ACCENT; g.fillRect(36, 30, 6, 44);
+                g.fillStyle = '#fff'; let fs = 34; g.font = `bold ${fs}px ${CARD_FONT}`;
+                while (fs > 20 && g.measureText(routeName || 'Ruta').width > W - 90) { fs -= 2; g.font = `bold ${fs}px ${CARD_FONT}`; }
+                g.fillText(routeName || 'Ruta', 54, 64);
+                // cabeza (punto)
+                g.beginPath(); g.arc(hx, hy, 15, 0, 6.2832); g.fillStyle = '#fff'; g.fill(); g.beginPath(); g.arc(hx, hy, 9.5, 0, 6.2832); g.fillStyle = ACCENT; g.fill();
+                // panel inferior
+                const gp = g.createLinearGradient(0, pTop - 70, 0, pTop - 10); gp.addColorStop(0, 'rgba(21,24,28,0)'); gp.addColorStop(1, 'rgba(21,24,28,1)');
+                g.fillStyle = gp; g.fillRect(0, pTop - 70, W, 60); g.fillStyle = '#15181c'; g.fillRect(0, pTop - 10, W, H - pTop + 10);
+                g.fillStyle = '#fff'; g.font = `bold 34px ${CARD_FONT}`; g.textAlign = 'left'; g.fillText(fmtD(hd), px, pTop + 2);
+                g.textAlign = 'right'; g.font = `500 28px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.85)';
+                if (prof.hasEle) g.fillText(`${Math.round(he)} m`, px + pw, pTop + 2);
+                if (prof.hasEle) {
+                    g.globalAlpha = 0.30; g.drawImage(pc, 0, 0); g.globalAlpha = 1;
+                    g.save(); g.beginPath(); g.rect(0, 0, X(hd) , H); g.clip(); g.drawImage(pc, 0, 0); g.restore();
+                    g.beginPath(); s.forEach((i, q) => (q ? g.lineTo(X(sd[q]), Y(prof.ele[i])) : g.moveTo(X(sd[q]), Y(prof.ele[i])))); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke();
+                    g.beginPath(); for (let q = 0; q <= k; q++) { const xx = X(sd[q]), yy = Y(prof.ele[s[q]]); if (q) g.lineTo(xx, yy); else g.moveTo(xx, yy); } g.lineTo(X(hd), Y(he)); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+                    g.beginPath(); g.moveTo(X(hd), pTop + 14); g.lineTo(X(hd), pTop + ph); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.7)'; g.stroke();
+                    g.beginPath(); g.arc(X(hd), Y(he), 8, 0, 6.2832); g.fillStyle = '#fff'; g.fill();
+                }
+                // pie: logo (siempre, opaco) y atribución
+                let wmW = 0;
+                if (wm) { wmW = Math.min(250, 52 * wm.naturalWidth / wm.naturalHeight); const wH = wmW * wm.naturalHeight / wm.naturalWidth; g.drawImage(wm, W - 36 - wmW, H - 24 - wH, wmW, wH); }
+                if (attr) {
+                    g.font = `400 14px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.72)'; g.textAlign = 'left';
+                    const maxW = W - 72 - (wmW ? wmW + 20 : 0); let ln = attr; while (ln.length > 4 && g.measureText(ln).width > maxW) ln = ln.slice(0, -2);
+                    g.fillText(ln === attr ? attr : ln.trimEnd() + '…', 36, H - 28);
+                }
+            };
+            draw(0);
+            msg(`Se grabará en tiempo real (${T_ALL.toFixed(0)} s). Deja la pantalla encendida y esta ventana visible hasta que termine.`);
+            const rec = $('#ox-vm-rec'); rec.disabled = false;
+            rec.addEventListener('click', async () => {
+                rec.disabled = true; msg('Grabando…');
+                const stream = cv.captureStream(30);
+                let mr;
+                try { mr = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2500000 }) : new MediaRecorder(stream, { videoBitsPerSecond: 2500000 }); }
+                catch (e) { msg('No se ha podido iniciar la grabación en este navegador.'); rec.disabled = false; return; }
+                this._vidRec = mr;
+                const chunks = [];
+                mr.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+                const done = new Promise((res) => { mr.onstop = res; });
+                mr.start();
+                const t0 = performance.now();
+                await new Promise((res) => {
+                    const tick = () => {
+                        if (!this._vidOpen || tok !== this._vidTok) return res();
+                        const t = (performance.now() - t0) / 1000;
+                        draw(Math.min(t, T_ALL));
+                        $('#ox-vm-msg').textContent = `Grabando… ${Math.max(0, Math.ceil(T_ALL - t))} s`;
+                        if (t >= T_ALL) return res();
+                        requestAnimationFrame(tick);
+                    };
+                    tick();
+                });
+                try { if (mr.state !== 'inactive') mr.stop(); } catch (_) {}
+                await done;
+                if (!this._vidOpen || tok !== this._vidTok) return;
+                const type = (mr.mimeType || mime || 'video/webm').split(';')[0];
+                const ext = /mp4/.test(type) ? 'mp4' : 'webm';
+                const blob = new Blob(chunks, { type });
+                const base = (routeName || 'ruta').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim().slice(0, 60) || 'ruta';
+                const file = new File([blob], `${base} video.${ext}`, { type });
+                this._vidFile = file; this._vidUrl = URL.createObjectURL(blob);
+                const stage = $('#ox-vm-stage');
+                stage.innerHTML = `<video id="ox-vm-v" src="${this._vidUrl}" controls playsinline muted loop></video>`;
+                const v = stage.firstChild; try { v.play(); } catch (_) {}
+                msg(ext === 'webm' ? 'Vídeo en formato WebM: algunas apps de mensajería no lo aceptan. En iPhone sale en MP4.' : `Vídeo listo (${(blob.size / 1048576).toFixed(1)} MB).`);
+                rec.style.display = 'none';
+                const dl = $('#ox-vm-dl'), sh = $('#ox-vm-share'); dl.style.display = '';
+                dl.addEventListener('click', () => { const a = document.createElement('a'); a.href = this._vidUrl; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); });
+                let can = false; try { can = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch (_) { can = false; }
+                if (can) {
+                    sh.style.display = '';
+                    sh.addEventListener('click', () => {
+                        let pr; try { pr = navigator.share({ files: [file], title: base }); } catch (err) { pr = Promise.reject(err); }
+                        pr.catch((err) => { if (!(err && err.name === 'AbortError')) dl.click(); });
+                    });
+                }
+                const again = document.createElement('button'); again.type = 'button'; again.textContent = 'Grabar de nuevo';
+                again.addEventListener('click', () => this._openShareVideo());
+                $('.ox-vm-act').appendChild(again);
+            });
         }
 
         _cardEnable() {
