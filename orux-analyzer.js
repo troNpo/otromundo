@@ -1581,7 +1581,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 root.insertBefore(el, anchor);
             });
             // Segmentos por subidas: se rehace el <trk> con un <trkseg> por Subida/Tramo (nombre en la extensión de Orux).
-            const plan = segMode === 'climbs' ? this._climbSegPlan() : null;
+            const plan = (segMode === 'climbs' || segMode === 'climbsc') ? this._climbSegPlan() : null;
             const trks = Array.from(root.children).filter((e) => e.localName === 'trk');
             if (plan && trks.length === 1) {
                 const trk = trks[0], all = [];
@@ -1835,7 +1835,8 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 const alt = Number.isFinite(w.ele) ? w.ele.toFixed(2) : '0';
                 return `<Placemark>\n<name>${cd(w.name)}</name>\n<description>${cd(desc)}</description>\n${style}\n<ExtendedData>\n${ext}\n<om:minZoomLevel>0</om:minZoomLevel>\n<om:maxZoomLevel>25</om:maxZoomLevel>\n</ExtendedData>\n<Point>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>${w.lon.toFixed(7)},${w.lat.toFixed(7)},${alt}</coordinates>\n</Point>\n</Placemark>`;
             }).join('\n');
-            const plan = segMode === 'climbs' ? this._climbSegPlan() : null;
+            const plan = (segMode === 'climbs' || segMode === 'climbsc') ? this._climbSegPlan() : null;
+            const forceLines = segMode === 'climbsc';   // OruxMaps solo pinta el color por segmento en líneas simples (LineString), no en gx:Track
             const segs = plan || (this._trkSegs().length > 1 ? this._trkSegs() : [{ name, a: 0, b: prof.n - 1 }]);
             const tms = this.planner.times;
             const usedSensors = new Set();
@@ -1843,7 +1844,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 // Con horas válidas en todo el segmento, el track va como gx:Track (Orux lee las horas y calcula tiempos y velocidades)
                 // y, desde la beta de OruxMaps, también los sensores (gx:SimpleArrayData: heartrate, cadence, power, temperature,
                 // un <gx:value> por punto en el mismo orden, vacío donde no hay dato). Sin horas: línea simple (los sensores van en el GPX).
-                let okT = !!(ts && tms && sg.b > sg.a);
+                let okT = !forceLines && !!(ts && tms && sg.b > sg.a);
                 for (let i = sg.a; okT && i <= sg.b; i++) if (!Number.isFinite(tms[i]) || (i > sg.a && tms[i] < tms[i - 1])) okT = false;
                 if (okT) {
                     let wh = '', gc = '';
