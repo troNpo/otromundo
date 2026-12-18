@@ -1531,8 +1531,27 @@ body.ox-analysis-mode .maplibregl-ctrl {
             return out.concat(this._climbWaypoints());
         }
 
+        // Plan de segmentos "por subidas": el track entero cortado en Subida 1, Tramo 1, Subida 2… (cada corte comparte el punto de unión
+        // para que la línea no se rompa). Las subidas llevan el color de su pendiente media; los tramos, un gris neutro. color = AABBGGRR (KML).
+        _climbSegPlan() {
+            const prof = this._prof;
+            if (!prof || !prof.hasEle || prof.n < 3) return null;
+            const climbs = this._getClimbs(prof).filter((c) => c.b > c.a);
+            if (!climbs.length) return null;
+            const kml = (hex) => { const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex); return m ? ('ff' + m[3] + m[2] + m[1]).toLowerCase() : 'ffff0000'; };
+            const out = []; let cur = 0, nT = 0, nC = 0;
+            climbs.forEach((c) => {
+                if (c.a < cur) return;
+                if (c.a > cur) out.push({ name: 'Tramo ' + (++nT), a: cur, b: c.a, color: 'ffa6a09a', kind: 'tramo' });
+                out.push({ name: 'Subida ' + (++nC), a: c.a, b: c.b, color: kml(BANDS[bandOf(c.avg)].color), kind: 'subida' });
+                cur = c.b;
+            });
+            if (cur < prof.n - 1) out.push({ name: 'Tramo ' + (++nT), a: cur, b: prof.n - 1, color: 'ffa6a09a', kind: 'tramo' });
+            return out;
+        }
+
         // Clona el GPX original (sensores, segmentos, extensiones, waypoints de Orux…) y solo le añade nuestros waypoints.
-        _buildGpxClone() {
+        _buildGpxClone(segMode) {
             const src = this.planner && this.planner.sourceGpx;
             if (!src) return null;
             const doc = new DOMParser().parseFromString(src, 'application/xml');
@@ -1561,6 +1580,26 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 if (w.type) el.appendChild(mk('type', w.type));
                 root.insertBefore(el, anchor);
             });
+            // Segmentos por subidas: se rehace el <trk> con un <trkseg> por Subida/Tramo (nombre en la extensión de Orux).
+            const plan = segMode === 'climbs' ? this._climbSegPlan() : null;
+            const trks = Array.from(root.children).filter((e) => e.localName === 'trk');
+            if (plan && trks.length === 1) {
+                const trk = trks[0], all = [];
+                Array.from(trk.children).filter((e) => e.localName === 'trkseg').forEach((sg) => Array.from(sg.children).filter((e) => e.localName === 'trkpt').forEach((pt) => all.push(pt)));
+                const kept = all.filter((pt) => { const la = parseFloat(pt.getAttribute('lat')), lo = parseFloat(pt.getAttribute('lon')); return Number.isFinite(la) && Number.isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180; });
+                if (kept.length === this._prof.n) {
+                    Array.from(trk.children).filter((e) => e.localName === 'trkseg').forEach((sg) => trk.removeChild(sg));
+                    const OM = 'http://www.oruxmaps.com/oruxmapsextensions/1/0';
+                    plan.forEach((sg) => {
+                        const seg = doc.createElementNS(ns, 'trkseg');
+                        for (let i = sg.a; i <= sg.b; i++) seg.appendChild(kept[i].cloneNode(true));
+                        const ex = doc.createElementNS(ns, 'extensions'), ox = doc.createElementNS(OM, 'om:oruxmapsextensions'), nm = doc.createElementNS(OM, 'om:ext');
+                        nm.setAttribute('type', 'NAME'); nm.setAttribute('subtype', '0'); nm.textContent = sg.name;
+                        ox.appendChild(nm); ex.appendChild(ox); seg.appendChild(ex);
+                        trk.appendChild(seg);
+                    });
+                }
+            }
             let xml = new XMLSerializer().serializeToString(doc);
             if (!/^\s*<\?xml/.test(xml)) xml = '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n' + xml;
             return new Blob([xml], { type: 'application/gpx+xml' });
@@ -1758,7 +1797,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
         }
 
         // KMZ propio con el formato que guarda OruxMaps: waypoints (Inicio con el PDF como @DOCUMENT), subidas y track por segmentos.
-        async _buildKmz(pdfName, pdfBlob) {
+        async _buildKmz(pdfName, pdfBlob, segMode) {
             const EX = window.RouteExporter;
             if (!EX || typeof EX.ensureJSZip !== 'function') throw new Error('JSZip no disponible');
             const JSZipLib = await EX.ensureJSZip();
@@ -1796,7 +1835,8 @@ body.ox-analysis-mode .maplibregl-ctrl {
                 const alt = Number.isFinite(w.ele) ? w.ele.toFixed(2) : '0';
                 return `<Placemark>\n<name>${cd(w.name)}</name>\n<description>${cd(desc)}</description>\n${style}\n<ExtendedData>\n${ext}\n<om:minZoomLevel>0</om:minZoomLevel>\n<om:maxZoomLevel>25</om:maxZoomLevel>\n</ExtendedData>\n<Point>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>${w.lon.toFixed(7)},${w.lat.toFixed(7)},${alt}</coordinates>\n</Point>\n</Placemark>`;
             }).join('\n');
-            const segs = this._trkSegs().length > 1 ? this._trkSegs() : [{ name, a: 0, b: prof.n - 1 }];
+            const plan = segMode === 'climbs' ? this._climbSegPlan() : null;
+            const segs = plan || (this._trkSegs().length > 1 ? this._trkSegs() : [{ name, a: 0, b: prof.n - 1 }]);
             const tms = this.planner.times;
             const usedSensors = new Set();
             const lines = segs.map((sg) => {
@@ -1821,11 +1861,11 @@ body.ox-analysis-mode .maplibregl-ctrl {
                         return any ? `<gx:SimpleArrayData name="${nm}">\n${vs}</gx:SimpleArrayData>\n` : '';
                     }).join('');
                     if (arr) sx = `<ExtendedData>\n<SchemaData schemaUrl="#ox-sensors">\n${arr}</SchemaData>\n</ExtendedData>\n`;
-                    return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>ffff0000</color><width>4.00</width></LineStyle></Style>\n<gx:Track>\n<altitudeMode>absolute</altitudeMode>\n${wh}${gc}${sx}</gx:Track>\n</Placemark>`;
+                    return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>${sg.color || 'ffff0000'}</color><width>4.00</width></LineStyle></Style>\n<gx:Track>\n<altitudeMode>absolute</altitudeMode>\n${wh}${gc}${sx}</gx:Track>\n</Placemark>`;
                 }
                 let co = '';
                 for (let i = sg.a; i <= sg.b; i++) co += `${prof.coords[i][0].toFixed(7)},${prof.coords[i][1].toFixed(7)},${prof.hasEle ? prof.ele[i].toFixed(2) : '0'}\n`;
-                return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>ffff0000</color><width>4.00</width></LineStyle><PolyStyle><color>0</color><fill>0</fill><outline>1</outline></PolyStyle></Style>\n<LineString>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>\n${co}</coordinates>\n<tessellate>1</tessellate>\n</LineString>\n</Placemark>`;
+                return `<Placemark>\n<name>${cd(sg.name)}</name>\n<description>${cd('')}</description>\n<Style><LineStyle><color>${sg.color || 'ffff0000'}</color><width>4.00</width></LineStyle><PolyStyle><color>0</color><fill>0</fill><outline>1</outline></PolyStyle></Style>\n<LineString>\n<altitudeMode>absolute</altitudeMode>\n<coordinates>\n${co}</coordinates>\n<tessellate>1</tessellate>\n</LineString>\n</Placemark>`;
             }).join('\n');
             const schemaXml = usedSensors.size ? `<Schema name="ox-sensors" id="ox-sensors">\n${SENSOR_KMZ.filter(([nm]) => usedSensors.has(nm)).map(([nm, , ty]) => `<gx:SimpleArrayField name="${nm}" type="${ty}"><displayName>${nm}</displayName></gx:SimpleArrayField>\n`).join('')}</Schema>\n` : '';
             const kml = `<?xml version="1.0" encoding="UTF-8" ?>
@@ -3215,6 +3255,21 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     ex.append('Adjuntar', sel);
                     bar.appendChild(ex);
                 }
+                // Segmentos del GPX/KMZ: los del track (o ninguno) o dividir el track en Subida N / Tramo N con el color de la pendiente.
+                const segSel = document.createElement('select');
+                segSel.id = 'ox-pdf-segs';
+                segSel.setAttribute('aria-label', 'Segmentos del track');
+                const hasOwnSegs = this._trkSegs().length > 1;
+                [['orig', hasOwnSegs ? 'Respetar los del track' : 'Sin dividir'], ['climbs', hasOwnSegs ? 'Reemplazar por subidas' : 'Dividir por subidas']].forEach(([v, l]) => {
+                    const o = document.createElement('option'); o.value = v; o.textContent = l; segSel.appendChild(o);
+                });
+                const segRow = document.createElement('label');
+                segRow.className = 'ex';
+                segRow.append('Segmentos', segSel);
+                bar.appendChild(segRow);
+                const canSegs = !!this._climbSegPlan();
+                const syncSegRow = () => { segRow.style.display = canTrack && canSegs && (sel.value === 'gpx' || sel.value === 'kmz') ? '' : 'none'; };
+                syncSegRow();
                 // Waypoints con las subidas destacadas (inicio de cada subida, con sus datos en la descripción).
                 const wpChk = document.createElement('input');
                 wpChk.type = 'checkbox';
@@ -3245,11 +3300,11 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const hasClimbs = canTrack && !!climbWps().length;
                 const buildTrack = async (fmt, fname) => {
                     // GPX: clon del original (con sensores) + nuestros waypoints. KMZ: formato de OruxMaps con el PDF dentro.
-                    if (fmt === 'gpx') { const clone = this._buildGpxClone(); if (clone) return mkFile(fname, TRACK_MIME.gpx, clone); }
+                    if (fmt === 'gpx') { const clone = this._buildGpxClone(segSel.value); if (clone) return mkFile(fname, TRACK_MIME.gpx, clone); }
                     if (fmt === 'kmz') {
                         const pdfSafe = (getName().replace(/\.pdf$/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
                             .replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'informe') + '.pdf';
-                        return mkFile(fname, TRACK_MIME.kmz, await this._buildKmz(pdfSafe, curBlob));
+                        return mkFile(fname, TRACK_MIME.kmz, await this._buildKmz(pdfSafe, curBlob, segSel.value));
                     }
                     EX._turnSel = null;
                     // El módulo Orux es independiente: solo exporta sus propios waypoints (no los POIs guardados del planificador).
@@ -3289,8 +3344,9 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     if (!fmt) { extra = null; msgEl.textContent = baseMsg; return null; }
                     const base0 = getName().replace(/\.pdf$/i, '');
                     const fname = EX && typeof EX.sanitizeFilename === 'function' ? EX.sanitizeFilename(base0, fmt) : base0.replace(/[\\/:*?"<>|]+/g, '-') + '.' + fmt;
-                    if (extra && extra.fmt === fmt && extra.name === fname) return extra.promise;
-                    const cur = extra = { fmt, name: fname, file: null, err: null };
+                    const segKey = segSel.value;
+                    if (extra && extra.fmt === fmt && extra.name === fname && extra.seg === segKey) return extra.promise;
+                    const cur = extra = { fmt, name: fname, seg: segKey, file: null, err: null };
                     cur.promise = buildTrack(fmt, fname).then((f) => { cur.file = f; return f; })
                         .catch((e) => { console.error('RouteStats track:', e); cur.err = e; return null; })
                         .then((f) => { if (extra === cur) msgEl.textContent = f ? baseMsg : baseMsg + ' · no se pudo preparar la ruta ' + fmt.toUpperCase(); return f; });
@@ -3325,9 +3381,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 });
                 sel.addEventListener('change', () => {
                     try { localStorage.setItem('otromundo_stats_pdf_track', sel.value); } catch (_) {}
-                    syncPdfLbl();
+                    syncPdfLbl(); syncSegRow();
                     prepare();
                 });
+                segSel.addEventListener('change', () => prepare());
                 nm.firstChild.addEventListener('change', () => prepare());
                 prepare();
 
