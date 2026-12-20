@@ -10,6 +10,8 @@
 //        - Modo "same-path": duplica los puntos anteriores en orden inverso para volver por el mismo camino.
 //        - Modo "end-to-start": añade el punto inicial al final para cerrar el bucle directamente.
 //   2. Invertir sentido de la ruta (reverseRoute): invierte puntos, tramos y coordenadas y recalcula.
+//   0. Nombre de la ruta (planner.routeName / isCustomRouteName): lo escribe el usuario en la tarjeta superior;
+//        los nombres automáticos entran por planner.setAutoRouteName(nombre) y nunca pisan uno manual.
 //   3. Ocultar puntos intermedios (toggleIntermediatePoints): oculta visualmente en el mapa los
 //      marcadores intermedios (índices 1 .. N-2) dejando visibles solo inicio y final.
 //   4. Eliminar puntos intermedios (removeIntermediateKeepGeometry): reduce 'planner.points' a
@@ -24,19 +26,18 @@
 //      y arrancado con 'init()'.
 //   2. injectTabButton() añade '#tab-btn-actions' junto a '#tab-btn-points' y '#tab-btn-segments'.
 //   3. patchPlannerMethods() se suscribe a los eventos 'points:changed' (reaplica la ocultación de marcadores
-//      intermedios tras cada redibujado) y 'route:cleared' (restablece el filtro), y envuelve
+//      intermedios y cancela una unión pendiente que ya no es válida) y 'route:cleared' (restablece el filtro y la unión pendiente), y envuelve
 //      'planner.renderActiveDrawerTab' (para delegar el renderizado cuando 'planner.activeTab === "actions"').
 //
 // Dependencias externas:
 //   - planner (instancia de RoutePlanner en app-planner.js):
-//       * Propiedades: points, segments, markers, routesList, currentRouteIndex, currentRouteData,
-//         profile, isGraphOpen, activeTab.
-//       * Métodos: syncSegmentsArray, refreshAutoPointNames, renderMarkers, renderActiveDrawerTab,
-//         showToast, calcularRutaBRouter, haversine, formatBRouterTime, updateStats,
-//         paintAllRoutes, updateSegmentLabels, renderMinMaxMarkers, renderElevationGraph,
-//         updateDynamicCursorLine.
+//       * Propiedades: points, segments, markers, activeTab.
+//       * Métodos: on (bus de eventos), syncSegmentsArray, refreshAutoPointNames, refreshPointsOutOfRangeState
+//         (opcional), renderMarkers, renderActiveDrawerTab, showToast, calcularRutaBRouter, isSegmentLocked,
+//         getRangeProfiles, getDominantProfile, getProfileLabel, mergeSegments, buildMergeUndoBar (opcional).
 //   - HTML (index.html): '#tab-btn-points', '#tab-btn-segments', '#planner-points-items-container',
-//     '#planner-points-count'.
+//     '#planner-points-count'. Las pestañas de otros módulos deben llamarse '#tab-btn-*' para que se
+//     desmarquen al activar Acciones.
 //
 // Puntos críticos / detalles técnicos:
 //   - Interacción con 'poi-manager.js': tanto este módulo como 'PoiManager' inyectan botones
@@ -63,6 +64,20 @@ class RouteActionsManager {
     // init(): punto de entrada llamado desde RoutePlanner. Inyecta la pestaña y enlaza métodos.
     init() {
         if (!this.planner) return;
+        const p = this.planner;
+        // Nombre de la ruta (lo lee exporter.js al descargar): routeName vacío = nombre por defecto de siempre.
+        if (typeof p.routeName !== "string") p.routeName = "";
+        if (typeof p.isCustomRouteName !== "boolean") p.isCustomRouteName = false;
+        // Para nombres automáticos (ruta importada, Waymarked Trails, resultado de Nominatim):
+        // no pisa nunca un nombre escrito a mano. Si app-planner.js ya define uno propio, se respeta.
+        if (typeof p.setAutoRouteName !== "function") {
+            p.setAutoRouteName = (name) => {
+                if (p.isCustomRouteName) return false;
+                p.routeName = String(name || "").trim();
+                if (p.activeTab === "actions") this.renderActionsDrawer();
+                return true;
+            };
+        }
         this.injectTabButton();
         this.patchPlannerMethods();
     }
@@ -86,12 +101,24 @@ class RouteActionsManager {
 
         segmentsTab.parentElement.appendChild(actionsTab);
 
+        // Resetea TODAS las pestañas hermanas (#tab-btn-*), también las de otros módulos como PoiManager.
         const resetTabStyles = () => {
-            [pointsTab, segmentsTab, actionsTab].forEach(btn => {
+            const bar = actionsTab.parentElement || segmentsTab.parentElement;
+            const tabs = bar ? Array.from(bar.querySelectorAll('[id^="tab-btn-"]')) : [];
+            [pointsTab, segmentsTab, actionsTab, ...tabs].forEach(btn => {
                 btn.style.background = "transparent";
                 btn.style.color = "#aaa";
             });
         };
+
+        // Si se pulsa cualquier otra pestaña (la de POIs, por ejemplo), Acciones deja de verse activa.
+        actionsTab.parentElement.addEventListener("click", (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest("button") : null;
+            if (btn && btn !== actionsTab && /^tab-btn-/.test(btn.id || "")) {
+                actionsTab.style.background = "transparent";
+                actionsTab.style.color = "#aaa";
+            }
+        });
 
         pointsTab.addEventListener("click", () => {
             resetTabStyles();
@@ -121,14 +148,23 @@ class RouteActionsManager {
         const p = this.planner;
 
         // Marcadores repintados: se reaplica la ocultación de los intermedios (evento del bus de RoutePlanner).
-        p.on("points:changed", () => this.applyIntermediateVisibility());
+        p.on("points:changed", () => {
+            this.applyIntermediateVisibility();
+            this._syncPendingMerge();
+        });
 
         // Al borrar toda la planificación se restablece el filtro: si no, los puntos de la ruta nueva nacían ocultos
         // sin que el usuario lo supiera (el interruptor solo se ve dentro de la pestaña Acciones).
         p.on("route:cleared", (info) => {
-            if (!info || info.reason !== "clearAll") return;
-            this.hideIntermediatePoints = false;
-            if (p.activeTab === "actions") this.renderActionsDrawer();
+            const wasPending = this.pendingMergeAll;
+            this.pendingMergeAll = false; // sin ruta no hay perfiles que elegir
+            const isClearAll = !!info && info.reason === "clearAll";
+            if (isClearAll) {
+                this.hideIntermediatePoints = false;
+                p.routeName = "";
+                p.isCustomRouteName = false;
+            }
+            if ((isClearAll || wasPending) && p.activeTab === "actions") this.renderActionsDrawer();
         });
 
         const originalRenderTab = p.renderActiveDrawerTab.bind(p);
@@ -139,6 +175,17 @@ class RouteActionsManager {
             }
             return originalRenderTab(...args);
         };
+    }
+
+    // Si hay una unión pendiente de elegir perfil y la ruta cambió (menos tramos, un solo perfil...),
+    // la cancela para que la tarjeta de confirmación no reaparezca sola más tarde.
+    _syncPendingMerge() {
+        if (!this.pendingMergeAll) return;
+        const p = this.planner;
+        const last = (p.segments || []).length - 1;
+        const valid = last >= 1 && typeof p.getRangeProfiles === "function" && p.getRangeProfiles(0, last).length > 1;
+        if (!valid) this.pendingMergeAll = false;
+        if (p.activeTab === "actions") this.renderActionsDrawer();
     }
 
     // ------------------------------------------------------------------
@@ -186,7 +233,13 @@ class RouteActionsManager {
         }
 
         // Tramos unidos (fijados) antes de ampliar la ruta: la vuelta "mismo camino" los reutiliza invertidos
-        const originalSegs = (p.segments || []).map((sg, i) => (p.isSegmentLocked && p.isSegmentLocked(i)) ? { ...sg } : null);
+        // Solo se copian los fijados con datos completos; si alguno está incompleto, su vuelta se calcula normal
+        // (la misma y única llamada a BRouter) en lugar de romper el proceso con la ruta ya modificada.
+        const isUsableLocked = (sg) => !!sg && Array.isArray(sg.coordinates) && sg.coordinates.length > 1
+            && Array.isArray(sg.lockedFrom) && sg.lockedFrom.length >= 2
+            && Array.isArray(sg.lockedTo) && sg.lockedTo.length >= 2;
+        const originalSegs = (p.segments || []).map((sg, i) =>
+            (typeof p.isSegmentLocked === "function" && p.isSegmentLocked(i) && isUsableLocked(sg)) ? { ...sg } : null);
         const originalSegCount = Math.max(0, p.points.length - 1);
 
         if (this.roundTripMode === "end-to-start") {
@@ -217,6 +270,7 @@ class RouteActionsManager {
                 const src = originalSegs[i];
                 if (!src) continue;
                 const mirrorIdx = 2 * originalSegCount - 1 - i;
+                if (!Array.isArray(p.segments) || mirrorIdx >= p.segments.length) continue;
                 p.segments[mirrorIdx] = {
                     name: `Tramo ${mirrorIdx + 1}`,
                     color: src.color,
@@ -274,6 +328,7 @@ class RouteActionsManager {
         if (typeof p.refreshAutoPointNames === "function") {
             p.refreshAutoPointNames();
         }
+        if (typeof p.refreshPointsOutOfRangeState === "function") p.refreshPointsOutOfRangeState();
         p.renderMarkers();
         p.renderActiveDrawerTab();
         p.showToast("Sentido de la ruta invertido");
@@ -290,16 +345,20 @@ class RouteActionsManager {
             p.showToast("No hay puntos intermedios que eliminar");
             return;
         }
-        const last = p.segments.length - 1;
+        const last = (p.segments || []).length - 1;
+        if (last < 1) {
+            p.showToast("No hay tramos que unir");
+            return;
+        }
         if (chosenProfile === undefined && p.getRangeProfiles(0, last).length > 1) {
             this.pendingMergeAll = true;
             this.renderActionsDrawer();
             return;
         }
         this.pendingMergeAll = false;
-        const ok = p.mergeSegments(0, last, chosenProfile ? { profile: chosenProfile } : {});
-        if (!ok) this.renderActionsDrawer();
-        else if (p.activeTab === "actions") this.renderActionsDrawer();
+        p.mergeSegments(0, last, chosenProfile ? { profile: chosenProfile } : {});
+        // Con éxito o sin él, la pestaña se repinta para reflejar el estado real (y la barra "Deshacer" si procede).
+        if (p.activeTab === "actions") this.renderActionsDrawer();
     }
 
     // ------------------------------------------------------------------
@@ -315,8 +374,63 @@ class RouteActionsManager {
         const countLabel = document.getElementById("planner-points-count");
         if (!container) return;
 
-        if (countLabel) countLabel.innerText = "(4)";
+        if (countLabel) countLabel.innerText = "(5)";
         container.innerHTML = "";
+
+        // Tarjeta 0: nombre de la ruta (se usa en GPX/KML/KMZ y en el nombre del archivo al descargar)
+        {
+            const pn = this.planner;
+            const nameCard = document.createElement("div");
+            nameCard.style.cssText = `
+                display: flex; flex-direction: column; gap: 6px;
+                background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+                border-radius: 10px; padding: 10px 12px; width: 100%; box-sizing: border-box;
+            `;
+            const lbl = document.createElement("div");
+            lbl.style.cssText = "font-size: 0.86rem; font-weight: bold; color: #fff;";
+            lbl.innerText = "Nombre de la ruta";
+            const row = document.createElement("div");
+            row.style.cssText = "display: flex; gap: 6px; align-items: center;";
+            const inp = document.createElement("input");
+            inp.type = "text";
+            inp.id = "route-actions-name";
+            inp.maxLength = 80;
+            inp.placeholder = "Nombre de la ruta (opcional)";
+            inp.value = pn.routeName || "";
+            inp.style.cssText = `
+                flex: 1; min-width: 0; box-sizing: border-box; background: rgba(18,18,20,0.9); color: #fff;
+                border: 1px solid ${pn.isCustomRouteName ? "#00e5ff" : "rgba(255,255,255,0.15)"};
+                border-radius: 7px; padding: 7px 9px; font-size: 0.82rem; outline: none;
+            `;
+            ["click", "focus", "touchstart", "pointerdown", "keydown"].forEach(evt => inp.addEventListener(evt, (e) => e.stopPropagation()));
+            inp.addEventListener("input", () => {
+                const v = inp.value.trim();
+                pn.routeName = v;
+                pn.isCustomRouteName = v.length > 0;
+                inp.style.borderColor = v ? "#00e5ff" : "rgba(255,255,255,0.15)";
+            });
+            const clr = document.createElement("button");
+            clr.type = "button";
+            clr.innerText = "✕";
+            clr.title = "Borrar nombre";
+            clr.style.cssText = "flex-shrink: 0; border: none; border-radius: 7px; padding: 7px 10px; font-size: 0.8rem; font-weight: bold; cursor: pointer; background: rgba(255,255,255,0.1); color: #ddd;";
+            clr.addEventListener("click", (e) => {
+                e.stopPropagation();
+                pn.routeName = "";
+                pn.isCustomRouteName = false;
+                inp.value = "";
+                inp.style.borderColor = "rgba(255,255,255,0.15)";
+            });
+            row.appendChild(inp);
+            row.appendChild(clr);
+            const hint = document.createElement("div");
+            hint.style.cssText = "font-size: 0.72rem; color: #aaa;";
+            hint.innerText = "Se usa al exportar (GPX, KML, KMZ) y en el nombre del archivo.";
+            nameCard.appendChild(lbl);
+            nameCard.appendChild(row);
+            nameCard.appendChild(hint);
+            container.appendChild(nameCard);
+        }
 
         // Tras unir tramos: barra "Deshacer" (8 s)
         const undoBar = typeof this.planner.buildMergeUndoBar === "function" ? this.planner.buildMergeUndoBar() : null;
@@ -449,8 +563,9 @@ class RouteActionsManager {
         // Perfiles distintos: se elige aquí mismo el del tramo unido antes de confirmar
         const pl = this.planner;
         const lastSeg = (pl.segments || []).length - 1;
-        if (this.pendingMergeAll && lastSeg >= 1) {
-            const profiles = pl.getRangeProfiles(0, lastSeg);
+        const profiles = (lastSeg >= 1 && typeof pl.getRangeProfiles === "function") ? pl.getRangeProfiles(0, lastSeg) : [];
+        if (this.pendingMergeAll && profiles.length <= 1) this.pendingMergeAll = false;
+        if (this.pendingMergeAll) {
             const dominant = pl.getDominantProfile(0, lastSeg);
             const card = document.createElement("div");
             card.style.cssText = `

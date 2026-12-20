@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v1.18';
+const CACHE_NAME = 'otromundo-v1.19.3';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -20,7 +20,7 @@ const ASSETS_TO_CACHE = [
     './ui-enhancements.js',
     './cursor-fix.js',
     './nominatim-poi-search.js',
-    './overpass-here.js',
+    './wmt-client.js',
     // Capas DEM y leyenda
     './layer-order.js',
     './relief-layer.js',

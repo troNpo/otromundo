@@ -502,6 +502,9 @@
        <input type="file" id="import-gpx-input" style="display: none;">
     </div>
 </div>
+<!-- 5. Tarjeta wmt -->
+ <div id="wmt-mount-point"></div> 
+
 <style>
     /* Las tarjetas conservan su altura natural; si no caben, el contenedor hace scroll */
     #planner-options-cards > * { flex-shrink: 0; }
@@ -560,7 +563,7 @@
                     <button id="btn-open-changelog" type="button" title="Ver control de cambios" style="
                         background: transparent; border: none; color: #aaa; cursor: pointer;
                         font-size: 0.78rem; padding: 0; text-decoration: underline; text-decoration-style: dotted;
-                    ">V1.7.1</button>
+                    ">V2.0</button>
                 </span>
                 <button id="btn-open-attributions" style="
                     background: transparent; border: none; color: #00e5ff; cursor: pointer;
@@ -767,8 +770,12 @@
     <script src="app-planner.js"></script>
     <script src="route-actions.js"></script>
     <script src="nominatim-poi-search.js"></script>
-    <script src="overpass-here.js"></script>
+      <script src="overpass-here.js"></script>
     <script src="orux-analyzer.js" defer></script>
+    <script src="wmt-client.js"></script>
+
+    
+  
     
     <script>
         if ('serviceWorker' in navigator) {

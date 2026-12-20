@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ver formato route.main</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 16px; background: #111; color: #eee; }
+    button { padding: 12px 16px; font-size: 16px; margin-bottom: 12px; }
+    pre { background: #222; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <button id="btn">Ver route.main (GR 109)</button>
+  <pre id="out">Pulsa el botón...</pre>
+
+  <script>
+    const out = document.getElementById('out');
+    const log = (txt) => { out.textContent += '\n' + txt; };
+
+    document.getElementById('btn').onclick = async () => {
+      out.textContent = 'Descargando...\n';
+      const r = await fetch('https://hiking.waymarkedtrails.org/api/v1/details/relation/6544796');
+      const d = await r.json();
+
+      log('route.length: ' + d.route.length);
+      log('route.main es array: ' + Array.isArray(d.route.main) + ' (elementos: ' + (d.route.main?.length ?? 0) + ')');
+      log('Primer elemento de route.main:\n' + JSON.stringify(d.route.main?.[0], null, 2).slice(0, 600));
+      log('\nroute.appendices (elementos: ' + (d.route.appendices?.length ?? 0) + ')');
+    };
+  </script>
+</body>
+</html>

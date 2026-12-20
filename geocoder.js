@@ -29,7 +29,8 @@
 //     está envuelto en 'DOMContentLoaded' y comprobado con 'typeof map !== "undefined"'.
 //   - window.PoiManager (opcional, poi-manager.js): si está disponible, permite crear POIs directos
 //     desde los resultados de búsqueda y comprobar duplicados cercanos.
-//   - window.RoutePlanner (opcional, app-planner.js): usa showToast() para avisos visuales.
+//   - window.RoutePlanner (opcional, app-planner.js): usa showToast() para avisos visuales y, al elegir un lugar con la
+//     ruta vacía, setAutoRouteName() (suggestRouteName) para proponer el nombre de la ruta.
 //   - HTML (index.html):
 //       * btn-banner-search ...... botón de la lupa.
 //       * input-banner-search .... campo de texto de búsqueda.
@@ -284,6 +285,23 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.innerHTML = '✓';
     }
 
+    // Nombre de ruta sugerido: al elegir un lugar en el buscador del banner, si se está empezando una ruta nueva
+    // (sin puntos), el nombre del lugar pasa a planner.routeName (por defecto del archivo exportado).
+    // Nunca pisa un nombre escrito a mano, ni el de una ruta importada, ni se aplica con una ruta ya empezada.
+    // Si el nombre actual es el que puso este mismo buscador, una búsqueda nueva lo actualiza.
+    let lastSuggestedRouteName = '';
+    function suggestRouteName(place) {
+        const pl = window.RoutePlanner;
+        if (!pl || typeof pl.setAutoRouteName !== 'function') return;
+        if (pl.isCustomRouteName) return;
+        if (Array.isArray(pl.points) && pl.points.length > 0) return;
+        const current = String(pl.routeName || '');
+        if (current && current !== lastSuggestedRouteName) return;
+        const name = String(place.shortName || place.name || '').trim();
+        if (!name) return;
+        if (pl.setAutoRouteName(name) !== false) lastSuggestedRouteName = String(pl.routeName || '');
+    }
+
     // ------------------------------------------------------------------
     // SECCIÓN B: Eventos de la barra de búsqueda
     // ------------------------------------------------------------------
@@ -501,6 +519,7 @@ document.addEventListener('DOMContentLoaded', () => {
             row.appendChild(saveRowBtn);
 
             row.addEventListener('click', () => {
+                suggestRouteName(place);
                 focusPlace(place, { onSaved: () => applySaveBtnSavedStyle(saveRowBtn) });
 
                 searchResultsDropdown.classList.add('hidden');

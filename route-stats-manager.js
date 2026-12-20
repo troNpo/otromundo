@@ -6,10 +6,13 @@
 //
 // Pestañas del panel:
 //   1. Perfil ...... gráfica de altitud coloreada por pendiente + reproducción, scrubber y modo Medir (rango A→B) sincronizados con el mapa.
-//   2. Desglose .... tarjetas resumen, ritmo con desnivel (tracks importados), reparto por perfil, reparto de pendientes
-//                    y subidas destacadas (pulsa una para verla en el mapa).
+//   2. Desglose .... tarjetas resumen, ritmo con desnivel (tracks importados), reparto por perfil y reparto de pendientes.
+//   3. Subidas ..... subidas y bajadas destacadas (umbrales adaptados al desnivel de la ruta) y parciales por km;
+//                    pulsa una fila para verla en el mapa.
+// La barra de pestañas se desliza de lado a lado (con degradados en los bordes) y el botón PDF queda fijo.
+//   Mapa ........... botón 'Pendiente': colorea la ruta por bandas de pendiente (solo mientras está abierto el análisis).
 //   PDF ............ botón 'PDF' junto a las pestañas: 2 páginas A4 con mapa, perfil y estadísticas (jsPDF bajo demanda).
-//   3. Tramos ...... comparativa de alternativas (si hay varias) o desglose por segmentos.
+//   4. Tramos ...... comparativa de alternativas (si hay varias) o desglose por segmentos.
 //
 // Uso: window.RouteStatsManager (clase). app-planner.js hace:
 //        this.statsManager = new RouteStatsManager(this);   // en init()
@@ -31,6 +34,334 @@
     ];
     const bandOf = (s) => (s < -3 ? 0 : s < 3 ? 1 : s < 7 ? 2 : s < 12 ? 3 : 4);
 
+    // ---- Diccionario multiidioma para el PDF (ES, EN, FR, DE, PT, IT) -----------
+    const PDF_LANG_NAMES = {
+        auto: 'Auto',
+        es: 'Español',
+        en: 'English',
+        fr: 'Français',
+        de: 'Deutsch',
+        pt: 'Português',
+        it: 'Italiano'
+    };
+
+    // Sección "Segmentos" del PDF (solo con 2 o más <trkseg>).
+    const PDF_SEG_I18N = {
+        es: { sec: 'Segmentos del track', cols: ['#', 'Segmento', 'Distancia', 'Desnivel +/-', 'T. movimiento', 'Pausa posterior'], total: 'Total' },
+        en: { sec: 'Track segments', cols: ['#', 'Segment', 'Distance', 'Ascent/Descent', 'Moving time', 'Pause after'], total: 'Total' },
+        fr: { sec: 'Segments du tracé', cols: ['#', 'Segment', 'Distance', 'Dénivelé +/-', 'Temps en mouv.', 'Pause après'], total: 'Total' },
+        de: { sec: 'Track-Segmente', cols: ['#', 'Segment', 'Strecke', 'Hm +/-', 'Bewegungszeit', 'Pause danach'], total: 'Gesamt' },
+        pt: { sec: 'Segmentos do track', cols: ['#', 'Segmento', 'Distância', 'Desnível +/-', 'T. em movimento', 'Pausa depois'], total: 'Total' },
+        it: { sec: 'Segmenti della traccia', cols: ['#', 'Segmento', 'Distanza', 'Dislivello +/-', 'T. in movimento', 'Pausa dopo'], total: 'Totale' }
+    };
+
+    // Secciones de potencia y cadencia del PDF.
+    const PDF_SENS_I18N = {
+        es: { temp: 'Temperatura', min: 'Mín.', legTemp: 'Línea roja: temperatura (media de varios segundos). Línea gris: altitud.', pow: 'Potencia', cad: 'Cadencia', avg: 'Media', avgNz: 'Pedaleando', max: 'Máx.', np: 'Normalizada', work: 'Trabajo', zero: 'A 0 W', noPedal: 'Sin pedalear', time: 'Distribución del tiempo', legPow: 'Línea naranja: potencia (media de ≈15 s). Línea gris: altitud (sin escala).', legCad: 'Línea azul: cadencia (media de ≈15 s). Línea gris: altitud (sin escala).', npNote: 'Potencia normalizada: media móvil de 30 s elevada a la cuarta.' },
+        en: { temp: 'Temperature', min: 'Min', legTemp: 'Red line: temperature (short average). Grey line: elevation.', pow: 'Power', cad: 'Cadence', avg: 'Average', avgNz: 'Pedalling', max: 'Max', np: 'Normalized', work: 'Work', zero: 'At 0 W', noPedal: 'Not pedalling', time: 'Time distribution', legPow: 'Orange line: power (≈15 s average). Grey line: elevation (no scale).', legCad: 'Blue line: cadence (≈15 s average). Grey line: elevation (no scale).', npNote: 'Normalized power: 30 s rolling average raised to the fourth power.' },
+        fr: { temp: 'Température', min: 'Min', legTemp: 'Ligne rouge : température (moyenne courte). Ligne grise : altitude.', pow: 'Puissance', cad: 'Cadence', avg: 'Moyenne', avgNz: 'En pédalant', max: 'Max', np: 'Normalisée', work: 'Travail', zero: 'À 0 W', noPedal: 'Sans pédaler', time: 'Répartition du temps', legPow: 'Ligne orange : puissance (moyenne ≈15 s). Ligne grise : altitude (sans échelle).', legCad: 'Ligne bleue : cadence (moyenne ≈15 s). Ligne grise : altitude (sans échelle).', npNote: 'Puissance normalisée : moyenne glissante de 30 s élevée à la puissance 4.' },
+        de: { temp: 'Temperatur', min: 'Min', legTemp: 'Rote Linie: Temperatur (Kurzzeitmittel). Graue Linie: Höhe.', pow: 'Leistung', cad: 'Trittfrequenz', avg: 'Mittel', avgNz: 'Beim Treten', max: 'Max', np: 'Normalisiert', work: 'Arbeit', zero: 'Bei 0 W', noPedal: 'Ohne Treten', time: 'Zeitverteilung', legPow: 'Orange Linie: Leistung (Mittel ≈15 s). Graue Linie: Höhe (ohne Skala).', legCad: 'Blaue Linie: Trittfrequenz (Mittel ≈15 s). Graue Linie: Höhe (ohne Skala).', npNote: 'Normalisierte Leistung: gleitender 30-s-Mittelwert hoch vier.' },
+        pt: { temp: 'Temperatura', min: 'Mín.', legTemp: 'Linha vermelha: temperatura (média curta). Linha cinzenta: altitude.', pow: 'Potência', cad: 'Cadência', avg: 'Média', avgNz: 'A pedalar', max: 'Máx.', np: 'Normalizada', work: 'Trabalho', zero: 'A 0 W', noPedal: 'Sem pedalar', time: 'Distribuição do tempo', legPow: 'Linha laranja: potência (média de ≈15 s). Linha cinzenta: altitude (sem escala).', legCad: 'Linha azul: cadência (média de ≈15 s). Linha cinzenta: altitude (sem escala).', npNote: 'Potência normalizada: média móvel de 30 s elevada à quarta.' },
+        it: { temp: 'Temperatura', min: 'Min', legTemp: 'Linea rossa: temperatura (media breve). Linea grigia: altitudine.', pow: 'Potenza', cad: 'Cadenza', avg: 'Media', avgNz: 'Pedalando', max: 'Max', np: 'Normalizzata', work: 'Lavoro', zero: 'A 0 W', noPedal: 'Senza pedalare', time: 'Distribuzione del tempo', legPow: 'Linea arancione: potenza (media ≈15 s). Linea grigia: altitudine (senza scala).', legCad: 'Linea blu: cadenza (media ≈15 s). Linea grigia: altitudine (senza scala).', npNote: 'Potenza normalizzata: media mobile di 30 s elevata alla quarta.' }
+    };
+
+    const PDF_I18N = {
+        es: {
+            profileLbl: 'Perfil: ', pts: '{n} puntos', secSegments: 'Tramos',
+            segCols: ['Tramo', 'Perfil', 'Distancia', 'Tiempo', 'Desnivel +', 'Desnivel -'],
+            segWhole: 'Ruta completa', segRoute: 'Ruta', joined: ' (unido)', segNote: 'Los desniveles por tramo son aproximados.', secDescents: 'Bajadas destacadas', descGain: 'Desnivel -',
+            locale: 'es-ES',
+            headerSub: 'Análisis de Ruta',
+            sketchNote: 'Croquis de la ruta (no se pudo capturar el mapa)',
+            mapAttrFallback: 'Mapa: © colaboradores de los proveedores de mapas (ver Atribuciones en OtroMundo)',
+            mapAttrPrefix: 'Mapa: ',
+            cards: {
+                'Distancia': 'Distancia',
+                'Tiempo estimado': 'Tiempo estimado',
+                'Desnivel +': 'Desnivel +',
+                'Desnivel −': 'Desnivel -',
+                'Desnivel + por km': 'Desnivel + por km',
+                'Desnivel − por km': 'Desnivel - por km',
+                'Cota máxima': 'Cota máxima',
+                'Cota mínima': 'Cota mínima',
+                'Pendiente media subida': 'Pendiente media subida',
+                'Pendiente máx. subida': 'Pendiente máx. subida',
+                'Pendiente media bajada': 'Pendiente media bajada',
+                'Pendiente máx. bajada': 'Pendiente máx. bajada'
+            },
+            bands: ['Bajada', 'Llano', 'Subida suave', 'Subida exigente', 'Rampa dura'],
+            bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
+            estTimeNote: 'Tiempo estimado a {kmh} km/h{climb}. Estimación orientativa.',
+            estClimbPart: ', incluidos {time} por desnivel (+1 h cada {climb} m de subida)',
+            secElevation: 'Perfil de elevación',
+            secSlopes: 'Reparto de pendientes',
+            noEleNote: 'Esta ruta no incluye datos de altitud: no hay perfil ni pendientes.',
+            secProfile: 'Reparto por perfil',
+            secClimbs: 'Subidas destacadas',
+            climbCols: ['#', 'Tramo (km)', 'Longitud', 'Desnivel +', 'Pend. media', 'Pend. máx.', 'Cotas (m)'],
+            rangeTo: '{a} a {b}',
+            secCompareChart: 'Comparativa de rutas',
+            secCompareTable: 'Rutas comparadas (diferencias respecto a la activa)',
+            cmpCols: ['Ruta', 'Distancia', 'Desn. +', 'Desn. -', 'Tiempo', 'Dif. dist.', 'Dif. tiempo'],
+            routeLabel: 'Ruta {n}',
+            routeActive: ' (activa)',
+            footer: 'Generado con OtroMundo  ·  Página {i} de {n}',
+            pdfPrefix: 'OtroMundo-analisis'
+        },
+        en: {
+            profileLbl: 'Profile: ', pts: '{n} waypoints', secSegments: 'Segments',
+            segCols: ['Segment', 'Profile', 'Distance', 'Time', 'Gain', 'Loss'],
+            segWhole: 'Whole route', segRoute: 'Route', joined: ' (merged)', segNote: 'Elevation figures per segment are approximate.', secDescents: 'Main descents', descGain: 'Elevation loss',
+            locale: 'en-GB',
+            headerSub: 'Route Analysis',
+            sketchNote: 'Route sketch (map image could not be captured)',
+            mapAttrFallback: 'Map: © map data contributors (see Attributions in OtroMundo)',
+            mapAttrPrefix: 'Map: ',
+            cards: {
+                'Distancia': 'Distance',
+                'Tiempo estimado': 'Estimated time',
+                'Desnivel +': 'Elevation gain',
+                'Desnivel −': 'Elevation loss',
+                'Desnivel + por km': 'Gain per km',
+                'Desnivel − por km': 'Loss per km',
+                'Cota máxima': 'Max elevation',
+                'Cota mínima': 'Min elevation',
+                'Pendiente media subida': 'Avg. uphill grade',
+                'Pendiente máx. subida': 'Max uphill grade',
+                'Pendiente media bajada': 'Avg. downhill grade',
+                'Pendiente máx. bajada': 'Max downhill grade'
+            },
+            bands: ['Downhill', 'Flat', 'Gentle climb', 'Steep climb', 'Hard ramp'],
+            bandRange: ['-3 % to +3 %', '+3 % to +7 %', '+7 % to +12 %'],
+            estTimeNote: 'Estimated time at {kmh} km/h{climb}. Approximate estimate.',
+            estClimbPart: ', including {time} for climb (+1 h per {climb} m ascent)',
+            secElevation: 'Elevation profile',
+            secSlopes: 'Gradient breakdown',
+            noEleNote: 'This route has no elevation data: no profile or gradient breakdown.',
+            secProfile: 'Routing profile breakdown',
+            secClimbs: 'Notable climbs',
+            climbCols: ['#', 'Segment (km)', 'Length', 'Ascent', 'Avg. grade', 'Max grade', 'Elevation (m)'],
+            rangeTo: '{a} to {b}',
+            secCompareChart: 'Route comparison',
+            secCompareTable: 'Compared routes (differences vs. active)',
+            cmpCols: ['Route', 'Distance', 'Ascent', 'Descent', 'Time', 'Dist. diff.', 'Time diff.'],
+            routeLabel: 'Route {n}',
+            routeActive: ' (active)',
+            footer: 'Generated with OtroMundo  ·  Page {i} of {n}',
+            pdfPrefix: 'OtroMundo-analysis'
+        },
+        fr: {
+            profileLbl: 'Profil : ', pts: '{n} points', secSegments: 'Tronçons',
+            segCols: ['Tronçon', 'Profil', 'Distance', 'Temps', 'Dénivelé +', 'Dénivelé -'],
+            segWhole: 'Itinéraire complet', segRoute: 'Itinéraire', joined: ' (fusionné)', segNote: 'Les dénivelés par tronçon sont approximatifs.', secDescents: 'Principales descentes', descGain: 'Dénivelé -',
+            locale: 'fr-FR',
+            headerSub: 'Analyse d’itinéraire',
+            sketchNote: 'Croquis du parcours (capture de la carte impossible)',
+            mapAttrFallback: 'Carte : © contributeurs des fournisseurs de cartes (voir Attributions dans OtroMundo)',
+            mapAttrPrefix: 'Carte : ',
+            cards: {
+                'Distancia': 'Distance',
+                'Tiempo estimado': 'Temps estimé',
+                'Desnivel +': 'Dénivelé +',
+                'Desnivel −': 'Dénivelé -',
+                'Desnivel + por km': 'Dénivelé + par km',
+                'Desnivel − por km': 'Dénivelé - par km',
+                'Cota máxima': 'Altitude max.',
+                'Cota mínima': 'Altitude min.',
+                'Pendiente media subida': 'Pente moy. montée',
+                'Pendiente máx. subida': 'Pente max. montée',
+                'Pendiente media bajada': 'Pente moy. descente',
+                'Pendiente máx. bajada': 'Pente max. descente'
+            },
+            bands: ['Descente', 'Plat', 'Montée douce', 'Montée exigeante', 'Rampe raide'],
+            bandRange: ['-3 % à +3 %', '+3 % à +7 %', '+7 % à +12 %'],
+            estTimeNote: 'Temps estimé à {kmh} km/h{climb}. Estimation indicative.',
+            estClimbPart: ', dont {time} pour le dénivelé (+1 h par {climb} m de montée)',
+            secElevation: 'Profil altimétrique',
+            secSlopes: 'Répartition des pentes',
+            noEleNote: 'Cet itinéraire ne contient pas de données d’altitude : aucun profil disponible.',
+            secProfile: 'Répartition par profil',
+            secClimbs: 'Montées remarquables',
+            climbCols: ['#', 'Tronçon (km)', 'Longueur', 'Dénivelé +', 'Pente moy.', 'Pente max.', 'Altitudes (m)'],
+            rangeTo: '{a} à {b}',
+            secCompareChart: 'Comparaison des itinéraires',
+            secCompareTable: 'Itinéraires comparés (écarts par rapport à l’actif)',
+            cmpCols: ['Itinéraire', 'Distance', 'Déniv. +', 'Déniv. -', 'Temps', 'Écart dist.', 'Écart temps'],
+            routeLabel: 'Itinéraire {n}',
+            routeActive: ' (actif)',
+            footer: 'Généré avec OtroMundo  ·  Page {i} sur {n}',
+            pdfPrefix: 'OtroMundo-analyse'
+        },
+        de: {
+            profileLbl: 'Profil: ', pts: '{n} Punkte', secSegments: 'Abschnitte',
+            segCols: ['Abschnitt', 'Profil', 'Strecke', 'Zeit', 'Anstieg', 'Abstieg'],
+            segWhole: 'Gesamte Route', segRoute: 'Route', joined: ' (verbunden)', segNote: 'Die Höhenmeter je Abschnitt sind Näherungswerte.', secDescents: 'Wichtigste Abfahrten', descGain: 'Abstieg',
+            locale: 'de-DE',
+            headerSub: 'Routenanalyse',
+            sketchNote: 'Routenskizze (Kartenbild konnte nicht erfasst werden)',
+            mapAttrFallback: 'Karte: © Mitwirkende der Kartenanbieter (siehe Nachweise in OtroMundo)',
+            mapAttrPrefix: 'Karte: ',
+            cards: {
+                'Distancia': 'Distanz',
+                'Tiempo estimado': 'Geschätzte Zeit',
+                'Desnivel +': 'Anstieg',
+                'Desnivel −': 'Abstieg',
+                'Desnivel + por km': 'Anstieg pro km',
+                'Desnivel − por km': 'Abstieg pro km',
+                'Cota máxima': 'Max. Höhe',
+                'Cota mínima': 'Min. Höhe',
+                'Pendiente media subida': 'Mittl. Steigung',
+                'Pendiente máx. subida': 'Max. Steigung',
+                'Pendiente media bajada': 'Mittl. Gefälle',
+                'Pendiente máx. bajada': 'Max. Gefälle'
+            },
+            bands: ['Gefälle', 'Flach', 'Leichter Anstieg', 'Steiler Anstieg', 'Harte Rampe'],
+            bandRange: ['-3 % bis +3 %', '+3 % bis +7 %', '+7 % bis +12 %'],
+            estTimeNote: 'Geschätzte Zeit bei {kmh} km/h{climb}. Richtwert.',
+            estClimbPart: ', inkl. {time} für Höhenmeter (+1 Std. pro {climb} m Anstieg)',
+            secElevation: 'Höhenprofil',
+            secSlopes: 'Steigungsverteilung',
+            noEleNote: 'Diese Route enthält keine Höhendaten: kein Profil verfügbar.',
+            secProfile: 'Aufteilung nach Profil',
+            secClimbs: 'Markante Anstiege',
+            climbCols: ['#', 'Abschnitt (km)', 'Länge', 'Anstieg', 'Mittl. Steig.', 'Max. Steig.', 'Höhen (m)'],
+            rangeTo: '{a} bis {b}',
+            secCompareChart: 'Routenvergleich',
+            secCompareTable: 'Verglichene Routen (Differenz zur aktiven Route)',
+            cmpCols: ['Route', 'Distanz', 'Anstieg', 'Abstieg', 'Zeit', 'Dist.-Diff.', 'Zeit-Diff.'],
+            routeLabel: 'Route {n}',
+            routeActive: ' (aktiv)',
+            footer: 'Erstellt mit OtroMundo  ·  Seite {i} von {n}',
+            pdfPrefix: 'OtroMundo-analyse'
+        },
+        pt: {
+            profileLbl: 'Perfil: ', pts: '{n} pontos', secSegments: 'Troços',
+            segCols: ['Troço', 'Perfil', 'Distância', 'Tempo', 'Desnível +', 'Desnível -'],
+            segWhole: 'Rota completa', segRoute: 'Rota', joined: ' (unido)', segNote: 'Os desníveis por troço são aproximados.', secDescents: 'Descidas principais', descGain: 'Desnível -',
+            locale: 'pt-PT',
+            headerSub: 'Análise de Rota',
+            sketchNote: 'Esboço da rota (não foi possível capturar o mapa)',
+            mapAttrFallback: 'Mapa: © colaboradores dos fornecedores de mapas (ver Atribuições no OtroMundo)',
+            mapAttrPrefix: 'Mapa: ',
+            cards: {
+                'Distancia': 'Distância',
+                'Tiempo estimado': 'Tempo estimado',
+                'Desnivel +': 'Desnível +',
+                'Desnivel −': 'Desnível -',
+                'Desnivel + por km': 'Desnível + por km',
+                'Desnivel − por km': 'Desnível - por km',
+                'Cota máxima': 'Cota máxima',
+                'Cota mínima': 'Cota mínima',
+                'Pendiente media subida': 'Inclinação méd. subida',
+                'Pendiente máx. subida': 'Inclinação máx. subida',
+                'Pendiente media bajada': 'Inclinação méd. descida',
+                'Pendiente máx. bajada': 'Inclinação máx. descida'
+            },
+            bands: ['Descida', 'Plano', 'Subida suave', 'Subida exigente', 'Rampa dura'],
+            bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
+            estTimeNote: 'Tempo estimado a {kmh} km/h{climb}. Estimativa orientativa.',
+            estClimbPart: ', incluindo {time} pelo desnível (+1 h por cada {climb} m de subida)',
+            secElevation: 'Perfil de elevação',
+            secSlopes: 'Distribuição de inclinações',
+            noEleNote: 'Esta rota não inclui dados de altitude: sem perfil nem inclinações.',
+            secProfile: 'Distribuição por perfil',
+            secClimbs: 'Subidas destacadas',
+            climbCols: ['#', 'Troço (km)', 'Comprimento', 'Desnível +', 'Incl. média', 'Incl. máx.', 'Cotas (m)'],
+            rangeTo: '{a} a {b}',
+            secCompareChart: 'Comparação de rotas',
+            secCompareTable: 'Rotas comparadas (diferenças face à ativa)',
+            cmpCols: ['Rota', 'Distância', 'Desn. +', 'Desn. -', 'Tempo', 'Dif. dist.', 'Dif. tempo'],
+            routeLabel: 'Rota {n}',
+            routeActive: ' (ativa)',
+            footer: 'Gerado com OtroMundo  ·  Página {i} de {n}',
+            pdfPrefix: 'OtroMundo-analise'
+        },
+        it: {
+            profileLbl: 'Profilo: ', pts: '{n} punti', secSegments: 'Tratti',
+            segCols: ['Tratto', 'Profilo', 'Distanza', 'Tempo', 'Dislivello +', 'Dislivello -'],
+            segWhole: 'Percorso completo', segRoute: 'Percorso', joined: ' (unito)', segNote: 'I dislivelli per tratto sono approssimativi.', secDescents: 'Discese principali', descGain: 'Dislivello -',
+            locale: 'it-IT',
+            headerSub: 'Analisi Percorso',
+            sketchNote: 'Schizzo del percorso (impossibile catturare la mappa)',
+            mapAttrFallback: 'Mappa: © collaboratori dei fornitori di mappe (vedi Attribuzioni in OtroMundo)',
+            mapAttrPrefix: 'Mappa: ',
+            cards: {
+                'Distancia': 'Distanza',
+                'Tiempo estimado': 'Tempo stimato',
+                'Desnivel +': 'Dislivello +',
+                'Desnivel −': 'Dislivello -',
+                'Desnivel + por km': 'Dislivello + per km',
+                'Desnivel − por km': 'Dislivello - per km',
+                'Cota máxima': 'Quota massima',
+                'Cota mínima': 'Quota minima',
+                'Pendiente media subida': 'Pendenza media salita',
+                'Pendiente máx. subida': 'Pendenza max. salita',
+                'Pendiente media bajada': 'Pendenza media discesa',
+                'Pendiente máx. bajada': 'Pendenza max. discesa'
+            },
+            bands: ['Discesa', 'Pianura', 'Salita dolce', 'Salita impegnativa', 'Rampa dura'],
+            bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
+            estTimeNote: 'Tempo stimato a {kmh} km/h{climb}. Stima indicativa.',
+            estClimbPart: ', inclusi {time} per il dislivello (+1 h ogni {climb} m di salita)',
+            secElevation: 'Profilo altimetrico',
+            secSlopes: 'Ripartizione pendenze',
+            noEleNote: 'Questo percorso non contiene dati di altitudine: nessun profilo disponibile.',
+            secProfile: 'Ripartizione per profilo',
+            secClimbs: 'Salite principali',
+            climbCols: ['#', 'Tratto (km)', 'Lunghezza', 'Dislivello +', 'Pend. media', 'Pend. max.', 'Quote (m)'],
+            rangeTo: '{a} a {b}',
+            secCompareChart: 'Confronto percorsi',
+            secCompareTable: 'Percorsi confrontati (differenze rispetto all’attivo)',
+            cmpCols: ['Percorso', 'Distanza', 'Disl. +', 'Disl. -', 'Tempo', 'Diff. dist.', 'Diff. tempo'],
+            routeLabel: 'Percorso {n}',
+            routeActive: ' (attivo)',
+            footer: 'Generato con OtroMundo  ·  Pagina {i} di {n}',
+            pdfPrefix: 'OtroMundo-analisi'
+        }
+    };
+
+    function detectPdfLang(override) {
+        if (override && override !== 'auto' && PDF_I18N[override]) return override;
+        const candidates = [];
+        try {
+            const urlLang = new URLSearchParams(location.search).get('lang');
+            if (urlLang) candidates.push(urlLang);
+        } catch (_) {}
+        const htmlLang = document.documentElement && document.documentElement.lang;
+        // Si el navegador tradujo la página, <html lang="..."> cambia de "es" al idioma destino (p. ej. "en", "fr", "de").
+        if (htmlLang && !/^es\b/i.test(htmlLang)) candidates.push(htmlLang);
+        if (Array.isArray(navigator.languages)) candidates.push(...navigator.languages);
+        if (navigator.language) candidates.push(navigator.language);
+        if (htmlLang) candidates.push(htmlLang);
+        for (const raw of candidates) {
+            const code = String(raw || '').trim().toLowerCase().slice(0, 2);
+            if (PDF_I18N[code]) return code;
+        }
+        return 'es';
+    }
+
+    function fmtTpl(tpl, vars) {
+        return String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] != null ? vars[k] : ''));
+    }
+
+    const PDF_LOGO_URL = './ui-icons/otromundoazul.png';   // logo de la cabecera del PDF
+    const PDF_LANG_KEY = 'otromundo_stats_pdf_lang';
+
+    // Tarjeta para compartir: etiquetas cortas en los mismos 6 idiomas del PDF (el idioma sale de _resolvePdfLang()).
+    const CARD_I18N = {
+        es: { route: 'Ruta', dist: 'Distancia', gain: 'Desnivel +', loss: 'Desnivel −', maxEle: 'Cota máx.', est: 'Tiempo estimado' },
+        en: { route: 'Route', dist: 'Distance', gain: 'Elevation gain', loss: 'Elevation loss', maxEle: 'Max. elevation', est: 'Estimated time' },
+        fr: { route: 'Itinéraire', dist: 'Distance', gain: 'Dénivelé +', loss: 'Dénivelé −', maxEle: 'Alt. max.', est: 'Temps estimé' },
+        de: { route: 'Route', dist: 'Distanz', gain: 'Anstieg', loss: 'Abstieg', maxEle: 'Höchster Punkt', est: 'Geschätzte Zeit' },
+        pt: { route: 'Rota', dist: 'Distância', gain: 'Desnível +', loss: 'Desnível −', maxEle: 'Cota máx.', est: 'Tempo estimado' },
+        it: { route: 'Percorso', dist: 'Distanza', gain: 'Dislivello +', loss: 'Dislivello −', maxEle: 'Quota max.', est: 'Tempo stimato' }
+    };
+    // Formatos de la tarjeta (px). top/bottom: fracción de la altura que se deja libre para el título y los datos.
+    const CARD_FORMATS = { '4:5': { w: 1080, h: 1350, top: 0.17, bottom: 0.40 }, '1:1': { w: 1080, h: 1080, top: 0.17, bottom: 0.37 } };
+    const CARD_KEY = 'otromundo_stats_card';
+    const CARD_FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+    const CARD_PRIVACY_M = 200;   // metros que se ocultan al principio y al final de la ruta
+
     // Ritmos rápidos para tracks importados (km/h).
     // 'climb' = metros de subida que cuestan 1 hora extra. A pie es la regla de Naismith (600 m/h);
     // para los demás ritmos son valores orientativos.
@@ -50,6 +381,9 @@
     const CLIMB_MIN_AVG = 2.5;  // % de pendiente media mínima (los puertos con descansillos bajan la media)
     const CLIMB_DROP = 15;      // una bajada de este tamaño desde la cima cierra la subida
     const CLIMB_MAX_LIST = 8;
+    const FILL_PREF_KEY = 'otromundo_stats_fill';   // perfil: relleno coloreado por pendiente (activado por defecto)
+    const SHARE_ICON_URL = './ui-icons/fi-rr-share.svg';
+    const SLOPE_PREF_KEY = 'otromundo_stats_slope'; // recuerda si la ruta va coloreada por pendiente
 
     const ALT_COLORS = ['#ff9800', '#ab47bc', '#4caf50']; // mismos que las alternativas del mapa
     const CYAN = '#00e5ff';
@@ -140,6 +474,9 @@
             this._rangeDragging = false;
             this._rangeHlTs = 0;
             this._selectedClimb = null;
+            this._runMode = 'climbs';   // pestaña Subidas: 'climbs' | 'descents' | 'km'
+            this._kmStep = 0;
+            this._slopeOn = false;
             this._hidden = [];
             this._cursorLayerPrev = null;
             this._profileCache = new WeakMap();
@@ -150,6 +487,7 @@
             this._lastSize = '';
             this._onKey = (e) => { if (e.key === 'Escape' && this.isOpen) this.close(); };
             this._onMapMoveHide = () => { if (this.isOpen) this._hideCursorStuff(); };
+            this._onStyleSlope = () => { if (this.isOpen && this._slopeOn) { const m = window.map; try { if (m && !m.getLayer('rs-slope-line')) this.refreshSlopeLayer(); } catch (_) {} } };
             this._onMapDrag = () => {
                 if (this._followCamera) {
                     this._followCamera = false;
@@ -195,6 +533,9 @@
             this._measure = false;
             this._range = null;
             this._selectedClimb = null;
+            this._runMode = 'climbs';
+            try { this._slopeOn = localStorage.getItem(SLOPE_PREF_KEY) === '1'; } catch (_) { this._slopeOn = false; }
+            try { this._fillOn = localStorage.getItem(FILL_PREF_KEY) !== '0'; } catch (_) { this._fillOn = true; }
             this._refreshData();
 
             this._topbar.style.display = 'flex';
@@ -205,6 +546,9 @@
             document.addEventListener('keydown', this._onKey);
             map.on('dragstart', this._onMapDrag);
             ['move', 'moveend', 'styledata'].forEach((ev) => map.on(ev, this._onMapMoveHide));
+            map.on('styledata', this._onStyleSlope);
+            this._mountSlopeBtn();
+            this.refreshSlopeLayer();
         }
 
         close() {
@@ -215,6 +559,7 @@
 
             this._stopPlay();
             this._closePdfBar();
+            this._closeShareCard();
             this._playDist = 0;
             this._followCamera = false;
             this._measure = false;
@@ -222,8 +567,10 @@
             this._rangeDragging = false;
             this._clearScrubber();
             this._removeHighlight();
+            this._removeSlopeUi();
             document.removeEventListener('keydown', this._onKey);
             if (map) {
+                map.off('styledata', this._onStyleSlope);
                 map.off('dragstart', this._onMapDrag);
                 ['move', 'moveend', 'styledata'].forEach((ev) => map.off(ev, this._onMapMoveHide));
             }
@@ -333,6 +680,7 @@
             const coords = this.planner.currentRouteData.coordinates;
             this._prof = this._getProfile(coords);
             this._ptIdx = this._pointIndexes(coords, this._prof);
+            if (this.isOpen) this.refreshSlopeLayer();
         }
 
         _activeRoute() {
@@ -482,8 +830,15 @@ body.rs-analysis-mode .maplibregl-ctrl {
 #route-stats-panel{position:fixed;left:0;right:0;bottom:0;height:50vh;height:50dvh;z-index:9000;display:none;flex-direction:column;
   background:#121214;border-top:1.5px solid rgba(0,229,255,.5);border-radius:16px 16px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.5);
   font-family:sans-serif;color:#eee;box-sizing:border-box;padding-bottom:env(safe-area-inset-bottom,0px)}
-#route-stats-panel .rs-tabs{display:flex;gap:6px;padding:8px 10px 6px;flex-shrink:0}
-#route-stats-panel .rs-tab{flex:1;background:rgba(255,255,255,.05);color:#aaa;border:none;border-radius:8px;padding:8px 4px;
+#route-stats-panel .rs-tabs{display:flex;gap:6px;padding:8px 10px 6px;flex-shrink:0;align-items:stretch}
+#route-stats-panel .rs-tabs-wrap{position:relative;flex:1 1 auto;min-width:0;display:flex}
+#route-stats-panel .rs-tabs-scroll{display:flex;gap:6px;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+#route-stats-panel .rs-tabs-scroll::-webkit-scrollbar{display:none}
+#route-stats-panel .rs-tabs-wrap::before,#route-stats-panel .rs-tabs-wrap::after{content:'';position:absolute;top:0;bottom:0;width:26px;pointer-events:none;opacity:0;transition:opacity .15s;z-index:1}
+#route-stats-panel .rs-tabs-wrap::before{left:0;background:linear-gradient(90deg,#121214 15%,rgba(18,18,20,0))}
+#route-stats-panel .rs-tabs-wrap::after{right:0;background:linear-gradient(270deg,#121214 15%,rgba(18,18,20,0))}
+#route-stats-panel .rs-tabs-wrap.fade-l::before,#route-stats-panel .rs-tabs-wrap.fade-r::after{opacity:1}
+#route-stats-panel .rs-tab{flex:1 0 auto;white-space:nowrap;background:rgba(255,255,255,.05);color:#aaa;border:none;border-radius:8px;padding:8px 14px;
   font-size:.8rem;font-weight:bold;cursor:pointer}
 #route-stats-panel .rs-tab.active{background:${CYAN};color:#121212}
 #rs-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 10px 10px;box-sizing:border-box}
@@ -544,6 +899,54 @@ body.rs-analysis-mode .maplibregl-ctrl {
 .rs-seg .m{flex:1;min-width:0}.rs-seg .m small{display:block;color:#999;font-size:.66rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rs-seg .n{text-align:right;white-space:nowrap}.rs-seg .n small{display:block;color:#aaa;font-size:.68rem}
 .rs-note{font-size:.7rem;color:#888;margin:6px 0}
+.rs-pdf.rs-card-btn{padding:8px 9px;display:flex;align-items:center;justify-content:center}
+.rs-share-ic,.rs-has-ic::before{content:'';display:inline-block;background:currentColor;-webkit-mask:url(${SHARE_ICON_URL}) center/contain no-repeat;mask:url(${SHARE_ICON_URL}) center/contain no-repeat}
+.rs-share-ic{width:18px;height:18px}
+.rs-has-ic::before{width:15px;height:15px;margin-right:6px;vertical-align:-2px}
+.rs-legend .rs-chip{flex-shrink:0;padding:1px 8px;font-size:.62rem;margin-left:2px}
+.rs-card-modal{position:fixed;inset:0;z-index:9300;display:flex;align-items:stretch;justify-content:center;background:rgba(6,6,8,.95);font-family:sans-serif;color:#eee;
+  padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
+.rs-card-modal .rs-cm-box{display:flex;flex-direction:column;width:100%;max-width:980px;min-height:0}
+.rs-card-modal .rs-cm-head{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid rgba(0,229,255,.45);font-size:.95rem;flex-shrink:0}
+.rs-card-modal .rs-cm-head b{color:${CYAN}}
+.rs-card-modal .rs-cm-head button{background:rgba(0,229,255,.14);color:${CYAN};border:1px solid rgba(0,229,255,.5);border-radius:8px;padding:5px 11px;font-size:.85rem;font-weight:bold;cursor:pointer}
+.rs-card-modal .rs-cm-body{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:12px;padding:12px 14px 16px}
+.rs-card-modal .rs-cm-prev{position:relative;display:flex;justify-content:center;flex-shrink:0}
+.rs-card-modal .rs-cm-prev canvas{display:block;max-width:100%;max-height:46dvh;width:auto;height:auto;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.6);background:#1d2126}
+.rs-card-modal .rs-cm-busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;background:rgba(8,8,10,.72);border-radius:10px;font-size:.85rem;color:#fff}
+.rs-card-modal .rs-cm-ctl{display:flex;flex-direction:column;gap:10px;min-width:0}
+.rs-card-modal .rs-cm-row{display:flex;flex-direction:column;gap:5px;font-size:.72rem;color:#999}
+.rs-card-modal .rs-chip:disabled{opacity:.4}
+.rs-card-modal .rs-cm-sw{display:flex;align-items:center;gap:8px;font-size:.8rem;color:#ddd}
+.rs-card-modal .rs-cm-sw input{width:18px;height:18px;accent-color:${CYAN}}
+.rs-vid-modal{position:fixed;inset:0;z-index:9400;display:flex;flex-direction:column;align-items:center;background:#060608;font-family:sans-serif;color:#eee;padding:12px 14px 16px;gap:10px;overflow:auto}
+.rs-vid-modal .rs-vm-head{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:520px;font-size:.95rem;border-bottom:1px solid rgba(0,229,255,.45);padding-bottom:8px}
+.rs-vid-modal .rs-vm-head b{color:${CYAN}}
+.rs-vid-modal button{background:rgba(0,229,255,.16);color:${CYAN};border:1px solid ${CYAN};border-radius:10px;padding:11px 14px;font-size:.9rem;font-weight:bold;cursor:pointer}
+.rs-vid-modal button.rs-primary{background:${CYAN};color:#121212}
+.rs-vid-modal button:disabled{opacity:.45}
+.rs-vid-modal .rs-vm-stage{position:relative;display:flex;justify-content:center;width:100%;max-width:520px}
+.rs-vid-modal canvas,.rs-vid-modal video{display:block;max-width:100%;max-height:62dvh;width:auto;height:auto;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.6);background:#1d2126}
+.rs-vid-modal .rs-vm-mode{display:flex;gap:8px;width:100%;max-width:520px}
+.rs-vid-modal .rs-vm-mode button{flex:1;padding:8px 10px;font-size:.82rem;background:transparent}
+.rs-vid-modal .rs-vm-mode button.on{background:rgba(0,229,255,.22)}
+.rs-vid-modal .rs-vm-msg{font-size:.85rem;color:#ddd;text-align:center;max-width:520px;min-height:2.4em}
+.rs-vid-modal .rs-vm-act{display:flex;gap:8px;flex-wrap:wrap;width:100%;max-width:520px}
+.rs-vid-modal .rs-vm-act button{flex:1 1 130px}
+.rs-card-modal .rs-cm-act{display:flex;gap:8px;flex-wrap:wrap}
+.rs-card-modal .rs-cm-act button{flex:1 1 140px;background:rgba(0,229,255,.16);color:${CYAN};border:1px solid ${CYAN};border-radius:10px;padding:11px 12px;font-size:.88rem;font-weight:bold;cursor:pointer}
+.rs-card-modal .rs-cm-act button.rs-primary{background:${CYAN};color:#121212}
+.rs-card-modal .rs-cm-act button:disabled{opacity:.45}
+@media (orientation: landscape) and (max-height: 560px){
+  .rs-card-modal .rs-cm-body{flex-direction:row;align-items:flex-start}
+  .rs-card-modal .rs-cm-prev canvas{max-height:calc(100dvh - 76px)}
+  .rs-card-modal .rs-cm-ctl{flex:1}
+}
+#rs-slope-btn{position:fixed;right:10px;z-index:9050;background:rgba(18,18,20,.9);color:#ccc;border:1px solid rgba(255,255,255,.25);border-radius:999px;
+  padding:6px 12px;font:600 .74rem sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+#rs-slope-btn.active{color:${CYAN};border-color:${CYAN};background:rgba(0,40,46,.92)}
+#rs-slope-legend{position:fixed;left:10px;z-index:9050;display:flex;gap:8px;flex-wrap:wrap;background:rgba(18,18,20,.88);color:#ddd;border-radius:8px;padding:5px 8px;font:11px/1 sans-serif}
+#rs-slope-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .rs-pulse-marker{width:16px;height:16px;border-radius:50%;background:${CYAN};border:2.5px solid #fff;box-shadow:0 0 0 0 rgba(0,229,255,.7);
   animation:rs-pulse 1.4s infinite;pointer-events:none}
 @keyframes rs-pulse{0%{box-shadow:0 0 0 0 rgba(0,229,255,.7)}70%{box-shadow:0 0 0 14px rgba(0,229,255,0)}100%{box-shadow:0 0 0 0 rgba(0,229,255,0)}}
@@ -585,11 +988,15 @@ body.rs-analysis-mode .maplibregl-ctrl {
                 this._panel.innerHTML = `<div class="rs-tabs" id="rs-tabs"></div><div id="rs-body"></div>`;
                 this._panel.querySelector('#rs-tabs').addEventListener('click', (e) => {
                     if (e.target.closest('#rs-btn-pdf')) { this.exportPdf(); return; }
+                    if (e.target.closest('#rs-btn-card')) { this.openShareCard(); return; }
                     const b = e.target.closest('.rs-tab');
                     if (!b || b.dataset.tab === this._tab) return;
                     this._tab = b.dataset.tab;
                     this._render();
+                    this._centerActiveTab(false);
                 });
+                // El scroll no burbujea: se escucha en captura para actualizar los degradados de los bordes.
+                this._panel.querySelector('#rs-tabs').addEventListener('scroll', () => this._updateTabFades(), true);
                 this._panel.dataset.ready = '1';
             }
             this._body = this._panel.querySelector('#rs-body');
@@ -599,10 +1006,17 @@ body.rs-analysis-mode .maplibregl-ctrl {
         _render() {
             if (!this.isOpen) return;
             const multi = this.planner.routesList.length > 1;
-            const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['compare', multi ? 'Comparativa' : 'Tramos']];
-            this._panel.querySelector('#rs-tabs').innerHTML = tabs.map(([k, l]) =>
-                `<button type="button" class="rs-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')
-                + `<button type="button" class="rs-pdf" id="rs-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`;
+            const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['climbs', 'Subidas'], ['compare', multi ? 'Comparativa' : 'Tramos']];
+            const tabsEl = this._panel.querySelector('#rs-tabs');
+            const prevScroll = tabsEl.querySelector('.rs-tabs-scroll');
+            const prevLeft = prevScroll ? prevScroll.scrollLeft : 0;
+            tabsEl.innerHTML = `<div class="rs-tabs-wrap"><div class="rs-tabs-scroll">${tabs.map(([k, l]) =>
+                `<button type="button" class="rs-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')}</div></div>`
+                + `<button type="button" class="rs-pdf" id="rs-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`
+                + `<button type="button" class="rs-pdf rs-card-btn" id="rs-btn-card" aria-label="Tarjeta para compartir" title="Tarjeta para compartir (imagen con el mapa y los datos)"><span class="rs-share-ic"></span></button>`;
+
+            const scEl = tabsEl.querySelector('.rs-tabs-scroll');
+            if (scEl) { scEl.scrollLeft = prevLeft; this._centerActiveTab(true); }
 
             this._hideAuxMarkers();
             this._hideCursorHelper();
@@ -616,6 +1030,7 @@ body.rs-analysis-mode .maplibregl-ctrl {
             body.className = this._tab === 'profile' ? '' : 'rs-scroll';
             if (this._tab === 'profile') this._renderProfileTab(body);
             else if (this._tab === 'summary') this._renderSummaryTab(body);
+            else if (this._tab === 'climbs') this._renderClimbsTab(body);
             else if (multi) this._renderCompareTab(body);
             else this._renderSegmentsTab(body);
 
@@ -638,6 +1053,26 @@ body.rs-analysis-mode .maplibregl-ctrl {
             }
         }
 
+        // ---------------------------------------------------------------- barra de pestañas deslizable
+        _updateTabFades() {
+            const wrap = this._panel && this._panel.querySelector('.rs-tabs-wrap'), sc = wrap && wrap.querySelector('.rs-tabs-scroll');
+            if (!sc) return;
+            wrap.classList.toggle('fade-l', sc.scrollLeft > 2);
+            wrap.classList.toggle('fade-r', sc.scrollLeft + sc.clientWidth < sc.scrollWidth - 2);
+        }
+
+        // Centra la pestaña activa en la barra (si hay desbordamiento) y actualiza los degradados.
+        _centerActiveTab(instant) {
+            const sc = this._panel && this._panel.querySelector('.rs-tabs-scroll');
+            if (!sc) return;
+            const act = sc.querySelector('.rs-tab.active');
+            if (act && sc.scrollWidth > sc.clientWidth + 2) {
+                const left = clamp(act.offsetLeft - (sc.clientWidth - act.offsetWidth) / 2, 0, sc.scrollWidth - sc.clientWidth);
+                try { sc.scrollTo({ left, behavior: instant ? 'auto' : 'smooth' }); } catch (_) { sc.scrollLeft = left; }
+            }
+            this._updateTabFades();
+        }
+
         _noEleMessage() {
             return `<div class="rs-note" style="margin:18px 4px;font-size:.82rem;color:#bbb">
 Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil ni las pendientes.</div>`;
@@ -647,7 +1082,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
         _renderProfileTab(body) {
             if (!this._prof.hasEle) { body.innerHTML = this._noEleMessage(); return; }
             body.innerHTML = `<div class="rs-legend">${BANDS.map((b) =>
-                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}</div>
+                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}<button type="button" class="rs-chip${this._fillOn ? ' active' : ''}" id="rs-fill-btn" title="Colorear el cuerpo de la gráfica según la pendiente">Relleno</button></div>
 <div class="rs-chart-wrap" id="rs-chart-wrap">
   <div class="rs-capsule" id="rs-capsule">${this._hintHtml()}</div>
   <svg id="rs-chart" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -663,6 +1098,15 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             this._drawProfileChart();
             this._drawRange(true, true);
             if (this._playDist > 0 && !this._measure) this._updateScrub(this._playDist);
+
+            const fb = body.querySelector('#rs-fill-btn');
+            if (fb) fb.addEventListener('click', () => {
+                this._fillOn = !this._fillOn;
+                try { localStorage.setItem(FILL_PREF_KEY, this._fillOn ? '1' : '0'); } catch (_) { /* sin almacenamiento */ }
+                fb.classList.toggle('active', this._fillOn);
+                this._drawProfileChart(); this._drawRange(true, true);
+                if (this._playDist > 0 && !this._measure) this._updateScrub(this._playDist);
+            });
 
             const wrap = body.querySelector('#rs-chart-wrap');
             const distAt = (e) => {
@@ -811,8 +1255,25 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 if (!cur || cur.band !== band) { cur = { band, idx: [a, b] }; runs.push(cur); }
                 else cur.idx.push(b);
             }
-            const curve = runs.map((r) =>
+            const fillOn = this._fillOn;
+            const curve = fillOn
+                ? `<path d="M${s.map(pt).join(' L')}" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>`
+                : runs.map((r) =>
                 `<path d="M${r.idx.map(pt).join(' L')}" fill="none" stroke="${BANDS[r.band].color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`).join('');
+
+            // Relleno del cuerpo: degradado horizontal con el color de la pendiente de cada punto y máscara vertical
+            // que lo desvanece desde la curva hacia la base (igual que el analizador de Orux).
+            let fillDefs = '', fillPath = `<path d="${area}" fill="url(#rs-grad)"/>`;
+            if (fillOn) {
+                const x0 = g.xOf(0), x1 = g.xOf(prof.total), span = Math.max(1, x1 - x0);
+                const fs = this._fillSlopes(prof, s);
+                const stops = s.map((i, k) =>
+                    `<stop offset="${clamp((g.xOf(prof.dist[i]) - x0) / span, 0, 1).toFixed(4)}" stop-color="${BANDS[bandOf(fs[k])].color}"/>`).join('');
+                fillDefs = `<linearGradient id="rs-fillh" gradientUnits="userSpaceOnUse" x1="${x0.toFixed(1)}" y1="0" x2="${x1.toFixed(1)}" y2="0">${stops}</linearGradient>`
+                    + `<linearGradient id="rs-fillv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient>`
+                    + `<mask id="rs-fillm" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}"><path d="${area}" fill="url(#rs-fillv)"/></mask>`;
+                fillPath = `<rect x="0" y="0" width="${W}" height="${H}" fill="url(#rs-fillh)" mask="url(#rs-fillm)"/>`;
+            }
 
             // Hitos: puntos con nombre propio o POI vinculado.
             let marks = '';
@@ -830,9 +1291,9 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             });
 
             svg.innerHTML = `<defs><linearGradient id="rs-grad" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="${CYAN}" stop-opacity=".22"/><stop offset="1" stop-color="${CYAN}" stop-opacity="0"/></linearGradient></defs>`
+<stop offset="0" stop-color="${CYAN}" stop-opacity=".22"/><stop offset="1" stop-color="${CYAN}" stop-opacity="0"/></linearGradient>${fillDefs}</defs>`
                 + this._gridSvg(g, prof.total)
-                + `<path d="${area}" fill="url(#rs-grad)"/>` + curve + marks
+                + fillPath + curve + marks
                 + `<rect id="rs-range-rect" y="${g.pt}" height="${g.ph}" fill="rgba(255,235,59,.14)" stroke="#ffeb3b" stroke-width="1" visibility="hidden"/>`
                 + `<line id="rs-scrub-line" y1="${g.pt}" y2="${H - g.pb}" stroke="#fff" stroke-width="1.2" stroke-dasharray="3 2" visibility="hidden"/>`
                 + `<circle id="rs-scrub-dot" r="4.5" fill="${CYAN}" stroke="#fff" stroke-width="2" visibility="hidden"/>`;
@@ -988,35 +1449,80 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
 
         // ---------------------------------------------------------------- subidas destacadas
         _getClimbs(prof) {
-            if (!prof._climbs) prof._climbs = this._findClimbs(prof);
+            if (!prof._climbs) prof._climbs = this._findClimbs(prof, 1);
             return prof._climbs;
         }
 
-        // Recorre la altitud con una máquina de estados: una subida se cierra cuando se baja CLIMB_DROP m desde la cima
-        // (así las pequeñas bajadas dentro de una subida no la parten). Solo se conservan las que cuentan.
-        _findClimbs(prof) {
-            const { ele, dist, slope, n } = prof;
+        // Subidas destacadas como waypoints para exportar (GPX/KML/KMZ), sin abrir el análisis: las mismas que el analizador de
+        // Orux (nombre corto y datos en la descripción). Lo llama exporter.js (RouteExporter.getClimbWaypoints).
+        getClimbWaypoints() {
+            try {
+                const rd = this.planner && this.planner.currentRouteData;
+                const coords = rd && rd.coordinates;
+                if (!Array.isArray(coords) || coords.length < 2) return [];
+                const prof = this._getProfile(coords);
+                if (!prof || !prof.hasEle) return [];
+                const climbs = this._getClimbs(prof);
+                return climbs.map((c, i) => {
+                    const pt = prof.coords[c.a];
+                    if (!pt) return null;
+                    // La primera línea resume todo: OruxMaps solo enseña el principio de la descripción en la lista.
+                    const lines = [
+                        `Km ${comma((c.d0 / 1000).toFixed(1))}-${comma((c.d1 / 1000).toFixed(1))} · ${fmtKm(c.len)} · ${fmtPct(c.avg, true)}`,
+                        `Subida ${i + 1} de ${climbs.length}`,
+                        `Desnivel +${Math.round(c.gain)} m (de ${Math.round(c.z0)} a ${Math.round(c.z1)} m)`,
+                        `Pendiente media ${fmtPct(c.avg, true)} · máxima ${fmtPct(c.max, true)}`
+                    ];
+                    return { name: `Subida ${i + 1} · +${Math.round(c.gain)} m · ${Math.round(c.avg)} %`, description: lines.join('\n'),
+                        lat: pt[1], lon: pt[0], ele: c.z0, type: 'Subida', group: 'climbs' };
+                }).filter(Boolean);
+            } catch (e) { return []; }
+        }
+
+        _getDescents(prof) {
+            if (!prof._descents) prof._descents = this._findClimbs(prof, -1);
+            return prof._descents;
+        }
+
+        // Umbrales adaptados a la propia ruta: con 200 m de desnivel total una subida "destacada" es de ~16 m, no de 40 m.
+        // Mínimo 10 m (por debajo es ruido del MDT) y máximo 40 m (rutas de montaña).
+        _runParams(total) {
+            const minGain = Math.max(10, Math.min(CLIMB_MIN_GAIN, total * 0.08));
+            const t = (minGain - 10) / (CLIMB_MIN_GAIN - 10);       // 0 (ruta llana) … 1 (ruta de montaña)
+            return { minGain, minAvg: 1.5 + t * (CLIMB_MIN_AVG - 1.5), drop: Math.max(4, Math.min(CLIMB_DROP, minGain * 0.375)),
+                     trim: Math.max(1, Math.min(3, minGain * 0.075)) };
+        }
+
+        // Recorre la altitud con una máquina de estados: una subida se cierra cuando se baja `drop` m desde la cima
+        // (así las pequeñas bajadas dentro de una subida no la parten). dir = -1 hace lo mismo con las bajadas
+        // (altitud y pendiente invertidas; gain/avg/max salen en positivo).
+        _findClimbs(prof, dir) {
+            dir = dir === -1 ? -1 : 1;
+            const { dist, n } = prof;
+            const ele = dir === 1 ? prof.ele : Array.from(prof.ele, (v) => -v);
+            const slope = dir === 1 ? prof.slope : Array.from(prof.slope, (v) => -v);
+            const P = this._runParams(dir === 1 ? prof.gain : prof.loss);
             const out = [];
             let start = 0, peak = 0;
             const finish = (a, b) => {
-                // Recorta el llano previo (hasta 3 m sobre el punto más bajo): si no, un falso llano largo diluye la media.
+                // Recorta el llano previo: si no, un falso llano largo diluye la media.
                 let a2 = a;
-                for (let k = a; k < b; k++) { if (ele[k] <= ele[a] + 3) a2 = k; else break; }
+                for (let k = a; k < b; k++) { if (ele[k] <= ele[a] + P.trim) a2 = k; else break; }
                 a = a2;
                 const len = dist[b] - dist[a], gain = ele[b] - ele[a];
                 if (b <= a || len <= 0) return;
                 const avg = (gain / len) * 100;
-                if (gain < CLIMB_MIN_GAIN || avg < CLIMB_MIN_AVG) return;
+                if (gain < P.minGain || avg < P.minAvg) return;
                 let mx = -Infinity;
                 for (let k = a; k <= b; k++) if (slope[k] > mx) mx = slope[k];
                 // El filtro y la pendiente media usan el desnivel neto; el que se muestra es el acumulado
                 // (mismo criterio y umbral que el modo Medir, para que las cifras coincidan).
                 const acc = this._gainLoss(ele, a, b, 2).up;
-                out.push({ a, b, d0: dist[a], d1: dist[b], len, gain: Math.max(acc, gain), avg, max: mx, z0: ele[a], z1: ele[b] });
+                out.push({ a, b, d0: dist[a], d1: dist[b], len, gain: Math.max(acc, gain), avg, max: mx, z0: prof.ele[a], z1: prof.ele[b] });
             };
             for (let k = 1; k < n; k++) {
                 if (ele[k] > ele[peak]) peak = k;
-                else if (ele[peak] - ele[k] >= CLIMB_DROP) { finish(start, peak); start = peak = k; }
+                else if (ele[peak] - ele[k] >= P.drop) { finish(start, peak); start = peak = k; }
                 else if (ele[k] < ele[start]) { start = peak = k; }
             }
             finish(start, peak);
@@ -1105,20 +1611,87 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 html += this._noEleMessage();
             }
 
-            const climbs = e ? this._getClimbs(prof) : [];
-            if (climbs.length) {
-                html += `<div class="rs-h">Subidas destacadas</div>` + climbs.map((c, i) => `<div class="rs-seg" data-climb="${i}">
-<span class="badge" style="background:${BANDS[bandOf(c.avg)].color}">${i + 1}</span>
-<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${fmtPct(c.avg, true)} · máx ${fmtPct(c.max, true)}</small></div>
-<div class="n"><span style="color:#81c784">+${Math.round(c.gain)} m</span><small>${Math.round(c.z0)} → ${Math.round(c.z1)} m</small></div></div>`).join('')
-                    + `<div class="rs-note">Pulsa una subida para verla en el mapa.</div>`;
+            body.innerHTML = html;
+
+            body.querySelectorAll('.rs-chip[data-kmh]').forEach((c) => c.addEventListener('click', () => {
+                this._paceKmh = parseFloat(c.dataset.kmh);
+                const st = body.scrollTop;
+                this._render();
+                this._body.scrollTop = st;
+            }));
+        }
+
+        // ---------------------------------------------------------------- pestaña Subidas: subidas, bajadas y parciales por km
+        _kmStepAuto(total) { return total < 3000 ? 500 : total <= 40000 ? 1000 : total <= 100000 ? 5000 : 10000; }
+
+        _kmSplits(prof, step) {
+            const { dist, ele, n } = prof, out = [];
+            const idxAt = (d) => { let lo = 0, hi = n - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (dist[m] < d) lo = m + 1; else hi = m; } return lo; };
+            for (let d0 = 0; d0 < prof.total - 1; d0 += step) {
+                const d1 = Math.min(d0 + step, prof.total);
+                const a = idxAt(d0), b = idxAt(d1);
+                if (b <= a) continue;
+                const len = dist[b] - dist[a];
+                const gl = prof.hasEle ? this._gainLoss(ele, a, b, 2) : { up: 0, down: 0 };
+                out.push({ a, b, d0: dist[a], d1: dist[b], len, up: gl.up, down: gl.down, avg: prof.hasEle && len > 0 ? ((ele[b] - ele[a]) / len) * 100 : 0,
+                    partial: d1 - d0 < step * 0.98 });
+            }
+            return out;
+        }
+
+        _renderClimbsTab(body) {
+            const prof = this._prof;
+            const mode = (this._runMode === 'km' || prof.hasEle) ? this._runMode : 'km';
+            const tabs = [['climbs', 'Subidas'], ['descents', 'Bajadas'], ['km', 'Parciales km']];
+            let html = `<div class="rs-chips">${tabs.map(([k, l]) => `<button type="button" class="rs-chip${mode === k ? ' active' : ''}" data-run="${k}">${l}</button>`).join('')}</div>`;
+            let items = [];
+            if (mode === 'km') {
+                const auto = this._kmStepAuto(prof.total);
+                const step = this._kmStep || auto;
+                const steps = [500, 1000, 5000, 10000].filter((x) => x < prof.total * 1.001 || x === auto);
+                html += `<div class="rs-chips" style="margin-top:6px">${steps.map((x) => `<button type="button" class="rs-chip${x === step ? ' active' : ''}" data-step="${x}">${x < 1000 ? x + ' m' : (x / 1000) + ' km'}</button>`).join('')}</div>`;
+                items = this._kmSplits(prof, step);
+                html += '<div style="margin-top:8px"></div>' + items.map((c, i) => {
+                    const colr = prof.hasEle ? BANDS[bandOf(c.avg)].color : '#555';
+                    return `<div class="rs-seg" data-item="${i}"><span class="badge" style="background:${colr}">${i + 1}</span>
+<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)}${prof.hasEle ? ' · media ' + fmtPct(c.avg, true) : ''}${c.partial ? ' (último tramo)' : ''}</small></div>
+<div class="n">${prof.hasEle ? `<span style="color:#81c784">+${Math.round(c.up)} m</span><small style="color:#ff8a65">−${Math.round(c.down)} m</small>` : ''}</div></div>`;
+                }).join('') + `<div class="rs-note">Parciales cada ${step < 1000 ? step + ' m' : (step / 1000) + ' km'}. Pulsa uno para verlo en el mapa.</div>`;
+            } else {
+                if (!prof.hasEle) { body.innerHTML = this._noEleMessage(); return; }
+                const down = mode === 'descents';
+                items = down ? this._getDescents(prof) : this._getClimbs(prof);
+                const P = this._runParams(down ? prof.loss : prof.gain);
+                if (!items.length) {
+                    html += `<div class="rs-note" style="margin:18px 4px;font-size:.82rem;color:#bbb">Esta ruta no tiene ${down ? 'bajadas' : 'subidas'} destacadas `
+                        + `(se buscan de al menos ${Math.round(P.minGain)} m de desnivel y ${comma(P.minAvg.toFixed(1))} % de pendiente media, ajustado al desnivel de la ruta).</div>`;
+                } else {
+                    const sum = items.reduce((t, c) => t + c.gain, 0), tot = down ? prof.loss : prof.gain;
+                    const share = tot > 0 ? Math.min(100, Math.round((sum / tot) * 100)) : 0;
+                    const sgn = down ? '−' : '+';
+                    html += `<div class="rs-legend" style="padding-top:8px">${BANDS.map((bd) => `<span><i style="background:${bd.color}"></i>${bd.short}</span>`).join('')}</div>`
+                        + `<div class="rs-note" style="margin:0 0 8px">${items.length} ${down ? (items.length === 1 ? 'bajada destacada' : 'bajadas destacadas') : (items.length === 1 ? 'subida destacada' : 'subidas destacadas')}: `
+                        + `<b style="color:#fff">${sgn}${fmtM(sum)}</b>${share ? ` (${share} % del desnivel ${down ? 'negativo' : 'positivo'})` : ''}.</div>`
+                        + items.map((c, i) => `<div class="rs-seg" data-item="${i}">
+<span class="badge" style="background:${BANDS[bandOf(down ? -c.avg : c.avg)].color}">${i + 1}</span>
+<div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)} · media ${down ? '−' : ''}${fmtPct(c.avg, true).replace(/^\+/, '')} · máx ${down ? '−' : ''}${fmtPct(c.max, true).replace(/^\+/, '')}</small></div>
+<div class="n"><span style="color:${down ? '#ff8a65' : '#81c784'}">${sgn}${Math.round(c.gain)} m</span><small>${Math.round(c.z0)} → ${Math.round(c.z1)} m</small></div></div>`).join('')
+                        + `<div class="rs-note">Pulsa una fila para verla en el mapa; púlsala de nuevo para quitar el resalte. El color indica la pendiente media.</div>`;
+                }
             }
             body.innerHTML = html;
 
-            body.querySelectorAll('[data-climb]').forEach((el) => el.addEventListener('click', () => {
-                const i = parseInt(el.dataset.climb, 10), c = climbs[i];
+            const reset = () => { this._selectedClimb = null; this._removeHighlight(); this.fitRoute(); };
+            body.querySelectorAll('[data-run]').forEach((el) => el.addEventListener('click', () => {
+                this._runMode = el.dataset.run; reset(); this._renderClimbsTab(body);
+            }));
+            body.querySelectorAll('[data-step]').forEach((el) => el.addEventListener('click', () => {
+                this._kmStep = parseInt(el.dataset.step, 10); reset(); this._renderClimbsTab(body);
+            }));
+            body.querySelectorAll('[data-item]').forEach((el) => el.addEventListener('click', () => {
+                const i = parseInt(el.dataset.item, 10), c = items[i];
                 if (this._selectedClimb === i) {
-                    this._selectedClimb = null; this._removeHighlight(); this.fitRoute();
+                    reset();
                 } else {
                     const slice = prof.coords.slice(c.a, c.b + 1);
                     if (slice.length < 2) return;
@@ -1126,14 +1699,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                     this._setHighlight(slice);
                     this._fitCoords(slice);
                 }
-                body.querySelectorAll('[data-climb]').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.climb, 10) === this._selectedClimb));
-            }));
-
-            body.querySelectorAll('.rs-chip').forEach((c) => c.addEventListener('click', () => {
-                this._paceKmh = parseFloat(c.dataset.kmh);
-                const st = body.scrollTop;
-                this._render();
-                this._body.scrollTop = st;
+                body.querySelectorAll('[data-item]').forEach((x) => x.classList.toggle('active', parseInt(x.dataset.item, 10) === this._selectedClimb));
             }));
         }
 
@@ -1217,7 +1783,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 });
             } else {
                 const gl = this._gainLoss(prof.ele, 0, prof.n - 1, 3);
-                rows.push({ label: 'Ruta', color: CYAN, profile: 'Ruta completa', dist: prof.total, up: gl.up, down: gl.down, a: 0, b: prof.n - 1 });
+                rows.push({ label: 'Ruta', color: CYAN, profile: 'Ruta completa', whole: true, dist: prof.total, up: gl.up, down: gl.down, a: 0, b: prof.n - 1 });
             }
             return rows;
         }
@@ -1259,11 +1825,14 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             this._setPdfBtn();
             try {
                 const jsPDF = await this._loadJsPdf();
+                await this._loadPdfLogo();
                 const mapImg = await this._captureMapImage();
-                const doc = this._buildPdf(jsPDF, mapImg);
+                const lang = this._resolvePdfLang();
+                const L = PDF_I18N[lang] || PDF_I18N.es;
+                const doc = this._buildPdf(jsPDF, mapImg, lang);
                 const d = new Date(), z = (n) => String(n).padStart(2, '0');
-                const name = `OtroMundo-analisis-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}.pdf`;
-                this._showPdfBar('PDF listo' + (mapImg ? '' : ' (sin foto del mapa: croquis de la ruta)'), doc.output('blob'), name);
+                const name = `${this._fileBase(L.pdfPrefix)}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}.pdf`;
+                this._showPdfBar('PDF listo' + (mapImg ? '' : ' (sin foto del mapa: croquis de la ruta)'), doc.output('blob'), name, jsPDF, mapImg);
             } catch (e) {
                 console.error('RouteStats PDF:', e);
                 this._showPdfBar('No se pudo crear el PDF: ' + ((e && e.message) || e));
@@ -1275,7 +1844,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
         // API para exporter.js ("Informe PDF" del modal de descarga): devuelve { blob, hasMapImage }.
         // Si el análisis no está abierto lo abre unos segundos (para encuadrar y fotografiar el mapa) y lo cierra al terminar.
-        async buildPdfBlob() {
+        async buildPdfBlob(langOverride) {
             if (this._pdfBusy) throw new Error('ya se está generando un PDF');
             const map = window.map;
             const wasOpen = this.isOpen;
@@ -1295,14 +1864,45 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     await once('idle', 5000);
                 }
                 const jsPDF = await this._loadJsPdf();
+                await this._loadPdfLogo();
                 const mapImg = await this._captureMapImage();
-                const doc = this._buildPdf(jsPDF, mapImg);
+                const lang = langOverride ? detectPdfLang(langOverride) : this._resolvePdfLang();
+                const doc = this._buildPdf(jsPDF, mapImg, lang);
                 return { blob: doc.output('blob'), hasMapImage: !!mapImg };
             } finally {
                 this._pdfBusy = false;
                 if (!wasOpen && this.isOpen) this.close();
                 this._setPdfBtn();
             }
+        }
+
+        _resolvePdfLang() {
+            let saved = 'auto';
+            try { const v = localStorage.getItem(PDF_LANG_KEY); if (v && (v === 'auto' || PDF_I18N[v])) saved = v; } catch (_) { /* sin almacenamiento */ }
+            return detectPdfLang(saved);
+        }
+
+        // Logo de la cabecera del PDF (ui-icons/otromundoazul.png). Si no carga, la cabecera usa el título de texto.
+        _loadPdfLogo() {
+            if (this._pdfLogo !== undefined) return Promise.resolve(this._pdfLogo);
+            return new Promise((resolve) => {
+                const done = (v) => { this._pdfLogo = v; resolve(v); };
+                try {
+                    const img = new Image();
+                    const to = setTimeout(() => done(null), 4000);
+                    img.onload = () => {
+                        clearTimeout(to);
+                        try {
+                            const c = document.createElement('canvas');
+                            c.width = img.naturalWidth; c.height = img.naturalHeight;
+                            c.getContext('2d').drawImage(img, 0, 0);
+                            done(c.width && c.height ? { data: c.toDataURL('image/png'), w: c.width, h: c.height } : null);
+                        } catch (_) { done(null); }
+                    };
+                    img.onerror = () => { clearTimeout(to); done(null); };
+                    img.src = PDF_LOGO_URL;
+                } catch (_) { done(null); }
+            });
         }
 
         _setPdfBtn() {
@@ -1323,7 +1923,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             });
         }
 
-        _showPdfBar(msg, blob, name) {
+        _showPdfBar(msg, blob, name, jsPDF, mapImg) {
             this._closePdfBar();
             const bar = document.createElement('div');
             bar.id = 'rs-pdf-bar';
@@ -1338,14 +1938,17 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 bar.appendChild(b);
             };
             if (blob) {
-                const url = URL.createObjectURL(blob);
+                let curBlob = blob;
+                let url = URL.createObjectURL(curBlob);
                 this._pdfUrl = url;
                 // Nombre editable: se lee en el momento de pulsar Compartir / Descargar.
-                const base = String(name || 'OtroMundo-analisis.pdf').replace(/\.pdf$/i, '');
+                let base = String(name || 'OtroMundo-analisis.pdf').replace(/\.pdf$/i, '');
+                let touched = false;   // si el usuario cambia el nombre, un cambio de idioma ya no lo pisa
                 const nm = document.createElement('label');
                 nm.className = 'nm';
                 nm.innerHTML = '<input type="text" id="rs-pdf-name" maxlength="80" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Nombre del archivo"><span>.pdf</span>';
                 nm.firstChild.value = base;
+                nm.firstChild.addEventListener('input', () => { touched = true; });
                 bar.appendChild(nm);
                 const getName = () => {
                     let n = String(nm.firstChild.value || '').replace(/\.pdf$/i, '')
@@ -1354,87 +1957,56 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     nm.firstChild.value = n;
                     return n + '.pdf';
                 };
-                const mkFile = (n, type = 'application/pdf', data = blob) => { try { return new File([data], n, { type }); } catch (_) { return null; } };
-                const msgEl = bar.querySelector('.msg');
-                const baseMsg = msgEl.textContent;
+                const mkFile = (n) => { try { return new File([curBlob], n, { type: 'application/pdf' }); } catch (_) { return null; } };
 
-                // Ruta adjunta (GPX / KML / KMZ) reutilizando RouteExporter y sus ajustes guardados (giros, POIs, nombres de carpetas).
-                const EX = window.RouteExporter;
-                const TRACK_MIME = { gpx: 'application/gpx+xml', kml: 'application/vnd.google-earth.kml+xml', kmz: 'application/vnd.google-earth.kmz' };
-                let extra = null; // { fmt, name, promise, file }
-                const canTrack = !!(EX && typeof EX.buildGpx === 'function' && this.planner);
-                const sel = document.createElement('select');
-                sel.id = 'rs-pdf-extra';
-                sel.setAttribute('aria-label', 'Adjuntar la ruta');
-                [['', 'Solo el PDF'], ['gpx', 'PDF + ruta GPX'], ['kml', 'PDF + ruta KML'], ['kmz', 'PDF + ruta KMZ']].forEach(([v, l]) => {
-                    const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o);
-                });
-                try { const sv = localStorage.getItem('otromundo_stats_pdf_track'); if (sv && TRACK_MIME[sv]) sel.value = sv; } catch (_) { /* sin almacenamiento */ }
-                if (canTrack) {
-                    const ex = document.createElement('label');
-                    ex.className = 'ex';
-                    ex.append('Adjuntar', sel);
-                    bar.appendChild(ex);
-                }
-                const buildTrack = async (fmt, fname) => {
-                    EX._turnSel = null; // todas las rutas con sus giros, según los ajustes del exportador
-                    try {
-                        let payload;
-                        if (fmt === 'kmz') payload = await EX.buildKmzBlob(fname, this.planner);
-                        else if (fmt === 'kml') payload = EX.buildKmlHierarchical(fname, this.planner, false);
-                        else payload = EX.buildGpx(fname, this.planner);
-                        return mkFile(fname, TRACK_MIME[fmt], payload);
-                    } finally { EX._turnSel = null; }
-                };
-                // Se prepara en cuanto se elige (o cambia el nombre) para que Compartir/Descargar respondan en el mismo toque.
-                const prepare = () => {
-                    const fmt = canTrack ? sel.value : '';
-                    if (!fmt) { extra = null; msgEl.textContent = baseMsg; return null; }
-                    const fname = EX.sanitizeFilename(getName().replace(/\.pdf$/i, ''), fmt);
-                    if (extra && extra.fmt === fmt && extra.name === fname) return extra.promise;
-                    const cur = extra = { fmt, name: fname, file: null, err: null };
-                    cur.promise = buildTrack(fmt, fname).then((f) => { cur.file = f; return f; })
-                        .catch((e) => { console.error('RouteStats track:', e); cur.err = e; return null; })
-                        .then((f) => { if (extra === cur) msgEl.textContent = f ? baseMsg : baseMsg + ' · no se pudo preparar la ruta ' + fmt.toUpperCase(); return f; });
-                    return cur.promise;
-                };
-                sel.addEventListener('change', () => {
-                    try { localStorage.setItem('otromundo_stats_pdf_track', sel.value); } catch (_) { /* sin almacenamiento */ }
-                    prepare();
-                });
-                nm.firstChild.addEventListener('change', () => prepare());
-                prepare();
-
-                const probe = mkFile(base + '.pdf');
-                if (probe && navigator.canShare && navigator.canShare({ files: [probe] })) {
-                    addBtn('Compartir', async () => {
-                        const n = getName(), f = mkFile(n);
-                        if (!f) return;
-                        const tf = await prepare();
-                        let files = [f];
-                        if (tf) {
-                            if (navigator.canShare({ files: [f, tf] })) files = [f, tf];
-                            else msgEl.textContent = 'Este dispositivo no permite compartir ese tipo de archivo junto al PDF: se comparte solo el PDF (usa Descargar para ambos).';
-                        }
-                        navigator.share({ files, title: n }).catch(() => {});
+                // Idioma del PDF (Auto: traducción del navegador o idioma del sistema). Al cambiarlo se vuelve a maquetar.
+                if (jsPDF) {
+                    const langSel = document.createElement('select');
+                    langSel.id = 'rs-pdf-lang';
+                    langSel.setAttribute('aria-label', 'Idioma del PDF');
+                    Object.keys(PDF_LANG_NAMES).forEach((code) => {
+                        const o = document.createElement('option');
+                        o.value = code;
+                        o.textContent = code === 'auto' ? `Auto (${detectPdfLang('auto').toUpperCase()})` : PDF_LANG_NAMES[code];
+                        langSel.appendChild(o);
+                    });
+                    try { const sv = localStorage.getItem(PDF_LANG_KEY); if (sv && PDF_LANG_NAMES[sv]) langSel.value = sv; } catch (_) { /* sin almacenamiento */ }
+                    const langRow = document.createElement('label');
+                    langRow.className = 'ex';
+                    langRow.append('Idioma PDF', langSel);
+                    bar.appendChild(langRow);
+                    langSel.addEventListener('change', () => {
+                        try { localStorage.setItem(PDF_LANG_KEY, langSel.value); } catch (_) { /* sin almacenamiento */ }
+                        try {
+                            const chosen = detectPdfLang(langSel.value);
+                            const doc = this._buildPdf(jsPDF, mapImg, chosen);
+                            curBlob = doc.output('blob');
+                            if (this._pdfUrl) URL.revokeObjectURL(this._pdfUrl);
+                            url = URL.createObjectURL(curBlob);
+                            this._pdfUrl = url;
+                            if (!touched) {
+                                const d = new Date(), z = (n) => String(n).padStart(2, '0');
+                                base = `${this._fileBase((PDF_I18N[chosen] || PDF_I18N.es).pdfPrefix)}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}`;
+                                nm.firstChild.value = base;
+                            }
+                        } catch (e) { console.error('RouteStats PDF idioma:', e); bar.querySelector('.msg').textContent = 'No se pudo cambiar el idioma: ' + ((e && e.message) || e); }
                     });
                 }
-                addBtn('Descargar', async () => {
+
+                // iOS exige un gesto reciente: el archivo se crea antes del toque y navigator.share se llama de forma síncrona.
+                const probe = mkFile(base + '.pdf');
+                if (probe && navigator.canShare && navigator.canShare({ files: [probe] })) {
+                    addBtn('Compartir', () => {
+                        const n = getName(), f = mkFile(n);
+                        if (!f) return;
+                        navigator.share({ files: [f], title: n }).catch(() => {});
+                    });
+                }
+                addBtn('Descargar', () => {
                     const n = getName();
-                    const save = (href, name) => {
-                        const a = document.createElement('a');
-                        a.href = href; a.download = name;
-                        document.body.appendChild(a); a.click(); a.remove();
-                    };
-                    save(url, n);
-                    const tf = await prepare();
-                    if (tf) {
-                        setTimeout(() => {
-                            const u = URL.createObjectURL(tf);
-                            save(u, tf.name);
-                            setTimeout(() => URL.revokeObjectURL(u), 10000);
-                        }, 400);
-                    }
+                    const a = document.createElement('a');
+                    a.href = url; a.download = n;
+                    document.body.appendChild(a); a.click(); a.remove();
                 });
             }
             addBtn('✕', () => this._closePdfBar());
@@ -1448,7 +2020,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         }
 
         // Texto de atribución de los mapas base cargados (campo 'attribution' de las fuentes del estilo).
-        _mapAttribution() {
+        _mapAttribution(L) {
+            const t = L || PDF_I18N.es;
             try {
                 const srcs = window.map.getStyle().sources || {};
                 const list = [];
@@ -1456,9 +2029,9 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     const a = srcs[k] && srcs[k].attribution;
                     if (a) { const t = String(a).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); if (t && !list.includes(t)) list.push(t); }
                 });
-                if (list.length) return 'Mapa: ' + list.join(' · ');
+                if (list.length) return t.mapAttrPrefix + list.join(' · ');
             } catch (_) { /* sin estilo */ }
-            return 'Mapa: © colaboradores de los proveedores de mapas (ver Atribuciones en OtroMundo)';
+            return t.mapAttrFallback;
         }
 
         // Foto de la parte visible del mapa (entre la barra superior y el panel) con los puntos numerados encima.
@@ -1467,7 +2040,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         async _captureMapImage() {
             const map = window.map;
             if (!map || typeof map.getCanvas !== 'function') return null;
-            const temp = ['rs-hl-line', 'rs-hl-casing', 'rs-trail-line', 'rs-trail-casing'].filter((id) => map.getLayer(id));
+            const temp = ['rs-hl-line', 'rs-hl-casing', 'rs-trail-line', 'rs-trail-casing', 'rs-slope-line'].filter((id) => map.getLayer(id));
             try {
                 temp.forEach((id) => map.setLayoutProperty(id, 'visibility', 'none'));
                 const grab = new Promise((resolve) => {
@@ -1528,8 +2101,746 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             return { url: off.toDataURL('image/jpeg', 0.85), w, h };
         }
 
+        // ================================================================ TARJETA PARA COMPARTIR
+        // Imagen (JPG/PNG) con el mapa a pantalla completa, la ruta dibujada encima y los datos clave. Todo en un <canvas> propio.
+        // El mapa se captura reencuadrando la ruta con margen arriba/abajo para los textos; la ruta se dibuja desde cero (así se
+        // pueden recortar el inicio y el final) y la atribución del mapa va siempre en el pie.
+        _loadCardPrefs() {
+            const def = { tpl: 'basic-profile', fmt: '4:5', type: 'jpg', priv: true };
+            try {
+                const s = JSON.parse(localStorage.getItem(CARD_KEY) || '{}');
+                if (s && typeof s === 'object') {
+                    if (['basic-profile', 'basic'].includes(s.tpl)) def.tpl = s.tpl;
+                    if (CARD_FORMATS[s.fmt]) def.fmt = s.fmt;
+                    if (s.type === 'png') def.type = 'png';
+                    if (s.priv === false) def.priv = false;
+                }
+            } catch (_) { /* sin almacenamiento */ }
+            return def;
+        }
+
+        _saveCardPrefs() { try { localStorage.setItem(CARD_KEY, JSON.stringify(this._cardSt)); } catch (_) { /* sin almacenamiento */ } }
+
+        async openShareCard() {
+            if (!this.isOpen || this._cardOpen || !this._prof) return;
+            this._stopPlay();
+            this._cardOpen = true;
+            this._cardTok = (this._cardTok || 0) + 1;
+            this._cardMaps = {};
+            this._cardFile = null;
+            this._cardSt = this._loadCardPrefs();
+            this._buildCardModal();
+            try { await this._loadPdfLogo(); this._wmImg = await this._logoImage(); } catch (_) { this._wmImg = null; }
+            this._syncCardControls();
+            await this._cardRefresh();
+        }
+
+        _closeShareCard() {
+            try { this._closeShareVideo(); } catch (_) { /* sin vídeo */ }
+            this._cardTok = (this._cardTok || 0) + 1;
+            this._cardOpen = false;
+            this._cardFile = null;
+            this._cardMaps = null;
+            const m = document.getElementById('rs-card-modal');
+            if (m) m.remove();
+        }
+
+        _logoImage() {
+            if (this._wmImg !== undefined) return Promise.resolve(this._wmImg);
+            const lg = this._pdfLogo;
+            if (!lg || !lg.data) return Promise.resolve((this._wmImg = null));
+            return new Promise((resolve) => {
+                const im = new Image();
+                im.onload = () => { this._wmImg = im; resolve(im); };
+                im.onerror = () => { this._wmImg = null; resolve(null); };
+                im.src = lg.data;
+            });
+        }
+
+        _buildCardModal() {
+            const old = document.getElementById('rs-card-modal');
+            if (old) old.remove();
+            const m = document.createElement('div');
+            m.id = 'rs-card-modal';
+            m.className = 'rs-card-modal';
+            const chips = (g, arr) => `<div class="rs-chips" data-g="${g}">${arr.map(([k, l]) => `<button type="button" class="rs-chip" data-k="${k}">${l}</button>`).join('')}</div>`;
+            m.innerHTML = `<div class="rs-cm-box">
+<div class="rs-cm-head"><b>Tarjeta para compartir</b><button type="button" id="rs-cm-x" aria-label="Cerrar">✕</button></div>
+<div class="rs-cm-body">
+  <div class="rs-cm-prev"><canvas id="rs-cm-cv" width="1080" height="1350"></canvas><div class="rs-cm-busy" id="rs-cm-busy">Preparando el mapa…</div></div>
+  <div class="rs-cm-ctl">
+    <div class="rs-cm-row"><span>Plantilla</span>${chips('tpl', [['basic-profile', 'Básica + perfil'], ['basic', 'Básica']])}</div>
+    <div class="rs-cm-row"><span>Formato</span>${chips('fmt', [['4:5', '4:5 (1080×1350)'], ['1:1', '1:1 (1080×1080)']])}</div>
+    <div class="rs-cm-row"><span>Imagen</span>${chips('type', [['jpg', 'JPG'], ['png', 'PNG']])}</div>
+    <label class="rs-cm-sw"><input type="checkbox" id="rs-cm-priv"> Ocultar el inicio y el final de la ruta (${CARD_PRIVACY_M} m)</label>
+    <div class="rs-note" id="rs-cm-note"></div>
+    <div class="rs-cm-act"><button type="button" class="rs-primary rs-has-ic" id="rs-cm-share" disabled>Compartir</button><button type="button" id="rs-cm-dl" disabled>Descargar</button><button type="button" id="rs-cm-vid">Vídeo (15 s)</button></div>
+  </div>
+</div></div>`;
+            document.body.appendChild(m);
+            m.querySelector('#rs-cm-x').addEventListener('click', () => this._closeShareCard());
+            m.addEventListener('click', (e) => { if (e.target === m) this._closeShareCard(); });
+            m.querySelectorAll('.rs-chips').forEach((box) => box.addEventListener('click', (e) => {
+                const b = e.target.closest('.rs-chip');
+                if (!b || b.disabled) return;
+                const g = box.dataset.g;
+                if (this._cardSt[g] === b.dataset.k) return;
+                this._cardSt[g] = b.dataset.k;
+                this._saveCardPrefs();
+                this._syncCardControls();
+                this._cardRefresh();
+            }));
+            m.querySelector('#rs-cm-priv').addEventListener('change', (e) => { this._cardSt.priv = e.target.checked; this._saveCardPrefs(); this._cardRefresh(); });
+            // Compartir: se llama a navigator.share de forma síncrona dentro del toque (iOS exige que no haya esperas antes);
+            // por eso el archivo ya está preparado de antemano en this._cardFile.
+            m.querySelector('#rs-cm-share').addEventListener('click', () => {
+                const f = this._cardFile;
+                if (!f) return;
+                let p;
+                try { p = navigator.share({ files: [f], title: f.name.replace(/\.[a-z]+$/i, '') }); } catch (err) { p = Promise.reject(err); }
+                p.catch((err) => { if (!(err && err.name === 'AbortError')) this._cardDownload(); });
+            });
+            m.querySelector('#rs-cm-dl').addEventListener('click', () => this._cardDownload());
+            m.querySelector('#rs-cm-vid').addEventListener('click', () => this._openShareVideo());
+        }
+
+        _syncCardControls() {
+            const m = document.getElementById('rs-card-modal');
+            if (!m) return;
+            const st = this._cardSt;
+            m.querySelectorAll('.rs-chips').forEach((box) => box.querySelectorAll('.rs-chip').forEach((b) => {
+                b.classList.toggle('active', st[box.dataset.g] === b.dataset.k);
+            }));
+            m.querySelector('#rs-cm-priv').checked = !!st.priv;
+        }
+
+        _cardBusy(msg) {
+            const b = document.getElementById('rs-cm-busy');
+            if (!b) return;
+            b.textContent = msg || '';
+            b.style.display = msg ? 'flex' : 'none';
+        }
+
+        _cardNote(msg) {
+            const n = document.getElementById('rs-cm-note');
+            if (n) n.textContent = msg || '';
+        }
+
+        // Tramo del track que se dibuja: con privacidad se quitan los primeros y últimos 200 m (o el 20 % en rutas cortas).
+        _cardRange(priv) {
+            const prof = this._prof;
+            let i0 = 0, i1 = prof.n - 1;
+            if (priv && prof.total >= 100) {
+                const t = Math.min(CARD_PRIVACY_M, prof.total * 0.2);
+                while (i0 < prof.n - 1 && prof.dist[i0] < t) i0++;
+                while (i1 > i0 && prof.dist[i1] > prof.total - t) i1--;
+                if (i1 - i0 < 2) { i0 = 0; i1 = prof.n - 1; }
+            }
+            return { i0, i1 };
+        }
+
+        _cardSampleIdx(i0, i1) {
+            const step = Math.max(1, Math.floor((i1 - i0) / 800));
+            const idx = [];
+            for (let i = i0; i < i1; i += step) idx.push(i);
+            idx.push(i1);
+            return idx;
+        }
+
+        // Captura el mapa (reencuadrado, sin nuestras capas de ruta) ya recortado y escalado al tamaño de la tarjeta, y proyecta la ruta
+        // a coordenadas de la tarjeta. Devuelve null si no se puede (mapa base que bloquea la captura, captura en blanco, etc.).
+        async _captureCardMap(fmtKey, priv, opt) {
+            const map = window.map, F = (opt && opt.F) || CARD_FORMATS[fmtKey], prof = this._prof;
+            if (!map || !F || typeof map.getCanvas !== 'function' || typeof map.fitBounds !== 'function') return null;
+            const canvas = map.getCanvas();
+            const cwCss = canvas.clientWidth, chCss = canvas.clientHeight;
+            if (!cwCss || !chCss) return null;
+            const A = F.w / F.h;
+            const cw = Math.min(cwCss, chCss * A), ch = cw / A;
+            const cx0 = (cwCss - cw) / 2, cy0 = (chCss - ch) / 2;
+            const k = F.w / cw;
+            const { i0, i1 } = (opt && opt.range) || this._cardRange(priv);
+            const idx = this._cardSampleIdx(i0, i1);
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const i of idx) { const c = prof.coords[i]; if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1]; }
+            const cam = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+            let pad0 = null;
+            try { if (typeof map.getPadding === 'function') pad0 = map.getPadding(); } catch (_) {}
+            const hide = this._cardHideIds(map);
+            try {
+                hide.forEach((id) => map.setLayoutProperty(id, 'visibility', 'none'));
+                map.stop();
+                const sideM = cw * 0.07;
+                map.fitBounds([[minX, minY], [maxX, maxY]], {
+                    padding: { top: cy0 + ch * F.top, bottom: (chCss - cy0 - ch) + ch * F.bottom, left: cx0 + sideM, right: (cwCss - cx0 - cw) + sideM },
+                    maxZoom: (opt && opt.maxZoom) || 16.5, duration: 0, bearing: 0, pitch: 0 });
+                await new Promise((res) => {
+                    const to = setTimeout(res, 5000);
+                    const done = () => { clearTimeout(to); res(); };
+                    if (typeof map.loaded === 'function' && map.loaded() && !(map.isMoving && map.isMoving())) requestAnimationFrame(() => setTimeout(done, 150));
+                    else map.once('idle', done);
+                });
+                return await new Promise((resolve) => {
+                    const to = setTimeout(() => resolve(null), 4000);
+                    map.once('render', () => {
+                        clearTimeout(to);
+                        try {
+                            const rx = canvas.width / canvas.clientWidth, ry = canvas.height / canvas.clientHeight;
+                            const cv = document.createElement('canvas');
+                            cv.width = F.w; cv.height = F.h;
+                            const g = cv.getContext('2d');
+                            g.fillStyle = '#e9ecef'; g.fillRect(0, 0, F.w, F.h);
+                            g.drawImage(canvas, cx0 * rx, cy0 * ry, cw * rx, ch * ry, 0, 0, F.w, F.h);
+                            // getImageData falla con SecurityError si el mapa base ha "contaminado" el canvas (teselas sin CORS): entonces no hay mapa.
+                            let first = null, varied = false;
+                            for (let a = 0; a < 8 && !varied; a++) for (let b = 0; b < 8; b++) {
+                                const d = g.getImageData(Math.floor((a + 0.5) * F.w / 8), Math.floor((b + 0.5) * F.h / 8), 1, 1).data;
+                                const key = d[0] + ',' + d[1] + ',' + d[2];
+                                if (first === null) first = key; else if (key !== first) { varied = true; break; }
+                            }
+                            if (!varied) return resolve(null);
+                            const proj = (i) => { const q = map.project([prof.coords[i][0], prof.coords[i][1]]); return [(q.x - cx0) * k, (q.y - cy0) * k]; };
+                            resolve({ cv, pts: idx.map(proj), a: proj(i0), b: proj(i1), all: opt && opt.all ? this._cardSampleIdx(0, prof.n - 1).map(proj) : null });
+                        } catch (e) { console.warn('RouteStats: captura del mapa para la tarjeta', e); resolve(null); }
+                    });
+                    map.triggerRepaint();
+                });
+            } catch (e) {
+                console.warn('RouteStats: tarjeta, reencuadre', e);
+                return null;
+            } finally {
+                hide.forEach((id) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible'); } catch (_) {} });
+                try { map.easeTo({ ...cam, ...(pad0 ? { padding: pad0 } : {}), duration: 300 }); } catch (_) {}
+            }
+        }
+
+        // Sin mapa: la ruta se dibuja sola, ajustada a la zona libre de la tarjeta.
+        _cardSketch(fmtKey, priv) {
+            const F = CARD_FORMATS[fmtKey], prof = this._prof;
+            const { i0, i1 } = this._cardRange(priv), idx = this._cardSampleIdx(i0, i1);
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const i of idx) { const c = prof.coords[i]; if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1]; }
+            const kx = Math.cos(((minY + maxY) / 2) * Math.PI / 180);
+            const spanX = Math.max(1e-9, (maxX - minX) * kx), spanY = Math.max(1e-9, maxY - minY);
+            const bx = F.w * 0.07, by0 = F.h * F.top, by1 = F.h * (1 - F.bottom);
+            const sc = Math.min((F.w - 2 * bx) / spanX, (by1 - by0) / spanY);
+            const ox = (F.w - spanX * sc) / 2, oy = by0 + ((by1 - by0) - spanY * sc) / 2;
+            const proj = (i) => [ox + (prof.coords[i][0] - minX) * kx * sc, oy + (maxY - prof.coords[i][1]) * sc];
+            return { cv: null, pts: idx.map(proj), a: proj(i0), b: proj(i1) };
+        }
+
+        // Pendiente suavizada para el relleno de color del mini perfil: ventana ≈ 1 % de la ruta (mín. 80 m).
+        _fillSlopes(prof, s) {
+            const w = Math.max(80, prof.total / 100) / 2;
+            return s.map((i) => {
+                const d = prof.dist[i];
+                const a = floorIdx(prof.dist, Math.max(0, d - w)), b = floorIdx(prof.dist, Math.min(prof.total, d + w));
+                const len = prof.dist[b] - prof.dist[a];
+                return len > 10 ? ((prof.ele[b] - prof.ele[a]) / len) * 100 : 0;
+            });
+        }
+
+        // Capas de nuestra ruta y de la ruta del planificador (GeoJSON de línea): se ocultan al fotografiar el mapa porque la ruta se
+        // vuelve a dibujar en la tarjeta (con la privacidad activada, el inicio y el final recortados no deben verse).
+        _cardHideIds(map) {
+            try {
+                const st = map.getStyle(), srcs = (st && st.sources) || {};
+                return ((st && st.layers) || []).filter((l) => {
+                    let vis = true;
+                    try { vis = map.getLayoutProperty(l.id, 'visibility') !== 'none'; } catch (_) { /* sin dato */ }
+                    if (!vis) return false;
+                    if (String(l.id).indexOf('rs-') === 0) return true;
+                    const src = srcs[l.source];
+                    if (!src || src.type !== 'geojson') return false;
+                    return l.type === 'line' || (l.type === 'symbol' && l.layout && l.layout['symbol-placement'] === 'line');
+                }).map((l) => l.id);
+            } catch (_) { return []; }
+        }
+
+        // Nombre de la ruta para tarjeta, vídeo y PDF: el que se escribe en Acciones (planner.routeName), o el del track / ruta activa.
+        _routeTitle() {
+            const p = this.planner || {}, r = this._activeRoute && this._activeRoute();
+            return String(p.routeName || p.trackName || (r && r.name) || '').replace(/[\u0000-\u001f\u007f-\u009f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+        }
+
+        // Nombre de archivo (sin extensión) a partir del nombre de la ruta: sin caracteres ilegales.
+        _fileBase(fallback) {
+            const n = this._routeTitle().replace(/[\\/:*?"<>|]/g, '-').replace(/^[\s.\-]+|[\s.\-]+$/g, '').slice(0, 60);
+            return n || fallback;
+        }
+
+        _cardData(L, T) {
+            const p = this.planner, prof = this._prof, sd = this._summaryData(), r = this._activeRoute();
+            const name = this._routeTitle();
+            const labels = [];
+            (p.segments || []).forEach((sg) => { if (sg && sg.profile && typeof p.getProfileLabel === 'function') { const l = p.getProfileLabel(sg.profile); if (l && !labels.includes(l)) labels.push(l); } });
+            const num = (v) => (Math.round(v) || 0).toLocaleString(L.locale);
+            const base = [{ l: T.dist, v: fmtKm(prof.total) }];
+            if (prof.hasEle) base.push({ l: T.gain, v: '+' + num(sd.gain) + ' m' }, { l: T.loss, v: '−' + num(sd.loss) + ' m' });
+            if (sd.time && sd.time !== '—') base.push({ l: T.est, v: sd.time });
+            return { title: name || T.route, sub: labels.join('  ·  '), base, all: base };
+        }
+
+        _cardCompose(cv, st, mapRes, lang) {
+            const F = CARD_FORMATS[st.fmt], W = F.w, H = F.h;
+            cv.width = W; cv.height = H;
+            const g = cv.getContext('2d');
+            const L = PDF_I18N[lang] || PDF_I18N.es, T = CARD_I18N[lang] || CARD_I18N.es;
+            const prof = this._prof, data = this._cardData(L, T);
+            const route = mapRes || this._cardSketch(st.fmt, st.priv);
+
+            // fondo
+            if (mapRes && mapRes.cv) g.drawImage(mapRes.cv, 0, 0);
+            else {
+                g.fillStyle = '#1d2126'; g.fillRect(0, 0, W, H);
+                g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 2;
+                for (let x = 0; x <= W; x += 90) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+                for (let y = 0; y <= H; y += 90) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+            }
+
+            // disposición de datos según plantilla
+            const hasProf = prof.hasEle && st.tpl === 'basic-profile';
+            const items = data.base;
+            let cols, rowH, valSz, labSz;
+            if (st.tpl === 'basic-profile') { cols = Math.max(1, Math.min(4, items.length)); rowH = 120; valSz = 58; labSz = 25; }
+            else { cols = items.length <= 1 ? 1 : 2; rowH = 138; valSz = 78; labSz = 28; }
+            const rows = Math.max(1, Math.ceil(items.length / cols));
+            const footBase = H - 28;                      // base del pie (atribución + marca de agua)
+            const statsBottom = H - 104;                  // línea base de la etiqueta de la última fila
+            const statsTop = statsBottom - (rows - 1) * rowH - labSz - 10 - valSz * 0.75;
+            const profH = st.fmt === '4:5' ? 140 : 112;
+            const profBottom = statsTop - 52, profTop = profBottom - profH;
+            const panelTop = (hasProf ? profTop - 26 : statsTop - 30);
+
+            // degradados superior e inferior para que el texto se lea sobre cualquier mapa
+            const gt = g.createLinearGradient(0, 0, 0, H * 0.26);
+            gt.addColorStop(0, 'rgba(12,13,15,.88)'); gt.addColorStop(1, 'rgba(12,13,15,0)');
+            g.fillStyle = gt; g.fillRect(0, 0, W, H * 0.26);
+            const gb = g.createLinearGradient(0, panelTop - 150, 0, panelTop + 20);
+            gb.addColorStop(0, 'rgba(12,13,15,0)'); gb.addColorStop(1, 'rgba(12,13,15,.9)');
+            g.fillStyle = gb; g.fillRect(0, panelTop - 150, W, 170);
+
+            // ruta
+            const path = () => { g.beginPath(); route.pts.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); };
+            g.lineJoin = 'round'; g.lineCap = 'round';
+            g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 14; path(); g.lineWidth = 19; g.strokeStyle = 'rgba(255,255,255,.96)'; g.stroke(); g.restore();
+            path(); g.lineWidth = 10; g.strokeStyle = CYAN; g.stroke();
+            if (!st.priv) {   // con la privacidad activada no se marcan el inicio ni el final
+                const dot = (q, c) => { g.beginPath(); g.arc(q[0], q[1], 15, 0, Math.PI * 2); g.fillStyle = c; g.fill(); g.lineWidth = 5; g.strokeStyle = '#fff'; g.stroke(); };
+                dot(route.a, '#2e9e4f'); dot(route.b, '#121212');
+            }
+
+            g.fillStyle = 'rgba(12,13,15,.9)'; g.fillRect(0, panelTop + 20, W, H - panelTop);
+
+            // utilidades de texto
+            const fitText = (txt, maxW, size, min, weight) => {
+                let s = size;
+                g.font = `${weight} ${s}px ${CARD_FONT}`;
+                while (g.measureText(txt).width > maxW && s > min) { s -= 2; g.font = `${weight} ${s}px ${CARD_FONT}`; }
+                if (g.measureText(txt).width <= maxW) return txt;
+                let t = txt;
+                while (t.length > 1 && g.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+                return t + '…';
+            };
+            const wrap = (txt, maxW, maxLines) => {
+                const words = String(txt).split(/\s+/), lines = [];
+                let cur = '';
+                words.forEach((w) => {
+                    const t = cur ? cur + ' ' + w : w;
+                    if (g.measureText(t).width <= maxW || !cur) cur = t; else { lines.push(cur); cur = w; }
+                });
+                if (cur) lines.push(cur);
+                if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/\s*\S*$/, '') + '…'; }
+                return lines;
+            };
+
+            // título
+            g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+            g.fillStyle = CYAN; g.beginPath(); g.roundRect ? g.roundRect(60, 52, 9, data.sub ? 108 : 62, 4) : g.rect(60, 52, 9, data.sub ? 108 : 62); g.fill();
+            g.fillStyle = '#fff';
+            const title = fitText(data.title, W - 150, 68, 38, 'bold');
+            g.fillText(title, 88, 104);
+            if (data.sub) {
+                g.font = `500 33px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.82)';
+                g.fillText(fitText(data.sub, W - 150, 33, 24, '500'), 88, 152);
+            }
+
+            // mini perfil con el relleno de pendientes
+            if (hasProf) {
+                const px = 60, pw = W - 120;
+                const s = this._samples(prof);
+                let lo = prof.min, hi = prof.max;
+                if (hi - lo < 20) { const m = (hi + lo) / 2; lo = m - 10; hi = m + 10; }
+                const xOf = (d) => (prof.total > 0 ? d / prof.total : 0) * pw;
+                const yOf = (e) => profH - 6 - ((e - lo) / (hi - lo)) * (profH - 18);
+                const tc = document.createElement('canvas');
+                tc.width = Math.round(pw); tc.height = Math.round(profH);
+                const tg = tc.getContext('2d');
+                const hg = tg.createLinearGradient(0, 0, pw, 0), fs = this._fillSlopes(prof, s);
+                s.forEach((i, kx) => hg.addColorStop(clamp(prof.dist[i] / prof.total, 0, 1), BANDS[bandOf(fs[kx])].color));
+                tg.fillStyle = hg;
+                tg.beginPath(); tg.moveTo(0, profH);
+                s.forEach((i) => tg.lineTo(xOf(prof.dist[i]), yOf(prof.ele[i])));
+                tg.lineTo(pw, profH); tg.closePath(); tg.fill();
+                tg.globalCompositeOperation = 'destination-in';
+                const vg = tg.createLinearGradient(0, 0, 0, profH);
+                vg.addColorStop(0, 'rgba(0,0,0,.95)'); vg.addColorStop(1, 'rgba(0,0,0,.28)');
+                tg.fillStyle = vg; tg.fillRect(0, 0, pw, profH);
+                g.drawImage(tc, px, profTop);
+                g.beginPath();
+                s.forEach((i, kx) => (kx ? g.lineTo(px + xOf(prof.dist[i]), profTop + yOf(prof.ele[i])) : g.moveTo(px + xOf(prof.dist[i]), profTop + yOf(prof.ele[i]))));
+                g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+                g.font = `500 22px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.62)';
+                g.textAlign = 'left'; g.fillText('0 km', px, profBottom + 28);
+                g.textAlign = 'right'; g.fillText(fmtKm(prof.total), px + pw, profBottom + 28);
+                g.textAlign = 'left'; g.fillText(`${(Math.round(prof.max) || 0).toLocaleString(L.locale)} m`, px, profTop + 20);
+            }
+
+            // datos
+            const x0 = 60, colW = (W - 120) / cols;
+            items.forEach((it, i) => {
+                const r = Math.floor(i / cols), c = i % cols;
+                const x = x0 + c * colW, yl = statsBottom - (rows - 1 - r) * rowH;
+                g.textAlign = 'left';
+                g.fillStyle = '#fff';
+                const v = fitText(it.v, colW - 18, valSz, 30, 'bold');
+                g.fillText(v, x, yl - labSz - 10);
+                g.font = `500 ${labSz}px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.62)';
+                g.fillText(fitText(it.l, colW - 18, labSz, 18, '500'), x, yl);
+            });
+
+            // pie: atribución del mapa (obligatoria) + marca de agua semitransparente
+            const wm = this._wmImg || null;   // el logo va siempre, opaco
+            let wmW = 0;
+            if (wm) {
+                const wh = 64; wmW = Math.min(340, wh * wm.naturalWidth / wm.naturalHeight);
+                const wH = wmW * wm.naturalHeight / wm.naturalWidth;
+                g.drawImage(wm, W - 60 - wmW, footBase - wH, wmW, wH);
+            }
+            g.font = `400 17px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.72)'; g.textAlign = 'left';
+            const attr = mapRes && mapRes.cv ? this._mapAttribution(L) : '';
+            wrap(attr, W - 120 - (wmW ? wmW + 24 : 0), 2).forEach((ln, i, arr) => g.fillText(ln, 60, footBase - (arr.length - 1 - i) * 22));
+        }
+
+        // Compone la tarjeta (capturando antes el mapa si hace falta) y prepara el archivo para compartir/descargar.
+        async _cardRefresh() {
+            if (!this._cardOpen) return;
+            const tok = this._cardTok, my = this._cardJob = (this._cardJob || 0) + 1;
+            const st = this._cardSt, key = st.fmt + '|' + (st.priv ? 1 : 0);
+            const stale = () => !this._cardOpen || tok !== this._cardTok || my !== this._cardJob;
+            this._cardFile = null;
+            this._cardEnable();
+            if (!(key in this._cardMaps)) {
+                this._cardBusy('Preparando el mapa…');
+                const maps = this._cardMaps;
+                const run = (this._cardQ || Promise.resolve()).then(() => (!this._cardOpen || tok !== this._cardTok || (key in maps) ? undefined : this._captureCardMap(st.fmt, st.priv)));
+                this._cardQ = run.catch(() => {});
+                const res = await run;
+                if (res !== undefined) maps[key] = res;
+                if (stale()) return;
+                if (!(key in maps)) maps[key] = null;
+                this._cardBusy('');
+            }
+            const lang = this._resolvePdfLang();
+            const cv = document.getElementById('rs-cm-cv');
+            if (!cv) return;
+            this._cardCompose(cv, st, this._cardMaps[key], lang);
+            this._cardNote(this._cardMaps[key] ? `Idioma de la tarjeta: ${lang.toUpperCase()} (el mismo que el PDF).` : 'No se ha podido usar el mapa (el mapa base no permite capturarlo): la tarjeta lleva solo la ruta sobre fondo liso.');
+            const mime = st.type === 'png' ? 'image/png' : 'image/jpeg';
+            const done = (blob) => {
+                if (stale()) return;
+                if (!blob) {
+                    if (this._cardMaps[key]) { this._cardMaps[key] = null; this._cardRefresh(); }   // canvas contaminado: reintento sin mapa
+                    return;
+                }
+                const base = this._fileBase('OtroMundo-ruta');
+                try { this._cardFile = new File([blob], `${base}.${st.type === 'png' ? 'png' : 'jpg'}`, { type: mime }); } catch (_) { this._cardFile = null; }
+                this._cardEnable();
+            };
+            try { cv.toBlob(done, mime, 0.9); } catch (e) { console.warn('RouteStats: toBlob de la tarjeta', e); done(null); }
+        }
+
+        _cardEnable() {
+            const f = this._cardFile, sh = document.getElementById('rs-cm-share'), dl = document.getElementById('rs-cm-dl');
+            if (dl) dl.disabled = !f;
+            if (sh) {
+                let can = false;
+                try { can = !!(f && navigator.share && navigator.canShare && navigator.canShare({ files: [f] })); } catch (_) { can = false; }
+                sh.disabled = !can;
+                sh.style.display = (navigator.share && navigator.canShare) ? '' : 'none';
+            }
+        }
+
+        _cardDownload() {
+            const f = this._cardFile;
+            if (!f) return;
+            const url = URL.createObjectURL(f);
+            const a = document.createElement('a');
+            a.href = url; a.download = f.name;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+        }
+
+
+        // ---- Vídeo de la ruta (15 s): línea que avanza sobre el mapa + perfil de altitud abajo. Se graba en tiempo real con MediaRecorder. ----
+        _videoSupport() {
+            if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) return null;
+            const list = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+            for (const m of list) { try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (_) { /* siguiente */ } }
+            return '';
+        }
+
+        _closeShareVideo() {
+            this._vidOpen = false; this._vidTok = (this._vidTok || 0) + 1;
+            try { if (this._vidRec && this._vidRec.state !== 'inactive') this._vidRec.stop(); } catch (_) {}
+            this._vidRec = null;
+            if (this._vidUrl) { try { URL.revokeObjectURL(this._vidUrl); } catch (_) {} this._vidUrl = null; }
+            const m = document.getElementById('rs-vid-modal'); if (m) m.remove();
+        }
+
+        async _openShareVideo() {
+            const mime = this._videoSupport();
+            const old = document.getElementById('rs-vid-modal'); if (old) old.remove();
+            this._vidOpen = true; const tok = this._vidTok = (this._vidTok || 0) + 1;
+            this._vidFile = null; this._vidUrl = null;
+            const m = document.createElement('div');
+            m.id = 'rs-vid-modal'; m.className = 'rs-vid-modal';
+            m.innerHTML = `<div class="rs-vm-head"><b>Vídeo de la ruta</b><button type="button" id="rs-vm-x" aria-label="Cerrar">✕</button></div>
+<div class="rs-vm-stage" id="rs-vm-stage"><canvas id="rs-vm-cv" width="720" height="900"></canvas></div>
+<div class="rs-vm-mode" id="rs-vm-mode"><button type="button" data-m="fit" class="on">Ruta completa</button><button type="button" data-m="follow" disabled>Seguir (experimental)</button></div>
+<div class="rs-vm-msg" id="rs-vm-msg">Preparando el mapa…</div>
+<div class="rs-vm-act"><button type="button" class="rs-primary" id="rs-vm-rec" disabled>Grabar vídeo</button><button type="button" class="rs-has-ic" id="rs-vm-share" style="display:none">Compartir</button><button type="button" id="rs-vm-dl" style="display:none">Descargar</button></div>`;
+            document.body.appendChild(m);
+            const $ = (id) => m.querySelector(id), msg = (t) => { $('#rs-vm-msg').textContent = t; };
+            $('#rs-vm-x').addEventListener('click', () => this._closeShareVideo());
+            if (mime === null) { msg('Este navegador no permite grabar vídeo desde la página.'); return; }
+            const priv = !!(this._cardSt && this._cardSt.priv), prof = this._prof;
+            const F = { w: 720, h: 900, top: 0.09, bottom: 0.36 };
+            try { await this._logoImage(); } catch (_) { /* sin logo */ }
+            let mapRes = null;
+            try { mapRes = await this._captureCardMap('4:5', priv, { F }); } catch (_) { mapRes = null; }
+            if (!this._vidOpen || tok !== this._vidTok) return;
+            const { i0, i1 } = this._cardRange(priv), s = this._cardSampleIdx(i0, i1), W = F.w, H = F.h;
+            let pts, bg = null;
+            if (mapRes && mapRes.cv) { pts = mapRes.pts; bg = mapRes.cv; }
+            else {
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                s.forEach((i) => { const q = prof.coords[i]; minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]); minY = Math.min(minY, q[1]); maxY = Math.max(maxY, q[1]); });
+                const kx = Math.cos(((minY + maxY) / 2) * Math.PI / 180), sx = Math.max(1e-9, (maxX - minX) * kx), sy = Math.max(1e-9, maxY - minY);
+                const by0 = H * F.top, by1 = H * (1 - F.bottom), bx = W * 0.07, sc = Math.min((W - 2 * bx) / sx, (by1 - by0) / sy);
+                const ox = (W - sx * sc) / 2, oy = by0 + ((by1 - by0) - sy * sc) / 2;
+                pts = s.map((i) => [ox + (prof.coords[i][0] - minX) * kx * sc, oy + (maxY - prof.coords[i][1]) * sc]);
+            }
+            // geometría del perfil (panel inferior)
+            const px = 40, pw = W - 80, pTop = 648, ph = 150, d0 = prof.dist[i0], span = Math.max(1, prof.dist[i1] - d0);
+            let lo = Infinity, hi = -Infinity;
+            if (prof.hasEle) s.forEach((i) => { lo = Math.min(lo, prof.ele[i]); hi = Math.max(hi, prof.ele[i]); });
+            if (!(hi - lo >= 10)) { const mid = Number.isFinite(lo) ? (lo + hi) / 2 : 0; lo = mid - 5; hi = mid + 5; }
+            const sd = s.map((i) => prof.dist[i] - d0);
+            const X = (d) => px + (d / span) * pw, Y = (e) => pTop + ph - 6 - ((e - lo) / (hi - lo)) * (ph - 24);
+            // perfil con el relleno de pendientes, dibujado una sola vez
+            const pc = document.createElement('canvas'); pc.width = W; pc.height = H;
+            if (prof.hasEle) {
+                const tg = pc.getContext('2d'), sl = this._fillSlopes(prof, s);
+                const hg = tg.createLinearGradient(px, 0, px + pw, 0);
+                s.forEach((i, k) => hg.addColorStop(clamp(sd[k] / span, 0, 1), BANDS[bandOf(sl[k])].color));
+                tg.fillStyle = hg; tg.beginPath(); tg.moveTo(px, pTop + ph);
+                s.forEach((i, k) => tg.lineTo(X(sd[k]), Y(prof.ele[i])));
+                tg.lineTo(px + pw, pTop + ph); tg.closePath(); tg.fill();
+                tg.globalCompositeOperation = 'destination-in';
+                const vg = tg.createLinearGradient(0, pTop, 0, pTop + ph);
+                vg.addColorStop(0, 'rgba(0,0,0,.95)'); vg.addColorStop(1, 'rgba(0,0,0,.30)');
+                tg.fillStyle = vg; tg.fillRect(0, pTop, W, ph);
+            }
+            const wm = this._wmImg || null;
+            const L = PDF_I18N[this._resolvePdfLang ? this._resolvePdfLang() : 'es'] || PDF_I18N.es;
+            const attr = bg ? this._mapAttribution(L) : '';
+            const routeName = this._routeTitle();
+            const cv = $('#rs-vm-cv'), g = cv.getContext('2d');
+            const T_INTRO = 0.4, T_END = 2.0, kmTot = prof.total / 1000;
+            let mode = 'fit', T_MOVE = 12.6, T_ALL = T_INTRO + T_MOVE + T_END;
+            let P = pts, followCap = null;   // P: puntos proyectados del fotograma actual; followCap: dibuja el mapa en vivo (modo seguir)
+            const ease = (t) => { const u = clamp((t - T_INTRO) / T_MOVE, 0, 1); return t <= T_INTRO ? 0 : u; };   // velocidad constante sobre la ruta
+            const fmtD = (m) => comma((m / 1000).toFixed(1)) + ' km';
+            const draw = (t) => {
+                const f = ease(t), target = f * span;
+                let k = 0; while (k < sd.length - 2 && sd[k + 1] < target) k++;
+                const seg = Math.max(1e-9, sd[k + 1] - sd[k]), u = clamp((target - sd[k]) / seg, 0, 1);
+                if (followCap) P = followCap();
+                const hx = P[k][0] + (P[k + 1][0] - P[k][0]) * u, hy = P[k][1] + (P[k + 1][1] - P[k][1]) * u;
+                const hd = target, he = prof.hasEle ? prof.ele[s[k]] + (prof.ele[s[k + 1]] - prof.ele[s[k]]) * u : 0;
+                if (followCap) { /* el mapa en vivo ya se ha dibujado en followCap */ }
+                else if (bg) g.drawImage(bg, 0, 0);
+                else {
+                    g.fillStyle = '#1d2126'; g.fillRect(0, 0, W, H);
+                    g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 2;
+                    for (let x = 0; x <= W; x += 60) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+                    for (let y = 0; y <= H; y += 60) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+                }
+                const line = (n, w, col) => { g.beginPath(); for (let q = 0; q <= n; q++) { const pp = q === n ? [hx, hy] : P[q]; if (q) g.lineTo(pp[0], pp[1]); else g.moveTo(pp[0], pp[1]); } g.lineWidth = w; g.strokeStyle = col; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); };
+                g.beginPath(); P.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); g.lineWidth = 6; g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke();
+                if (k > 0 || u > 0) { line(k, 11, '#fff'); line(k, 7, CYAN); }
+                // cabecera
+                const gt = g.createLinearGradient(0, 0, 0, 130); gt.addColorStop(0, 'rgba(10,12,15,.88)'); gt.addColorStop(1, 'rgba(10,12,15,0)');
+                g.fillStyle = gt; g.fillRect(0, 0, W, 130);
+                g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.fillStyle = CYAN; g.fillRect(36, 30, 6, 44);
+                g.fillStyle = '#fff'; let fs = 34; g.font = `bold ${fs}px ${CARD_FONT}`;
+                while (fs > 20 && g.measureText(routeName || 'Ruta').width > W - 90) { fs -= 2; g.font = `bold ${fs}px ${CARD_FONT}`; }
+                g.fillText(routeName || 'Ruta', 54, 64);
+                // cabeza (punto)
+                g.beginPath(); g.arc(hx, hy, 15, 0, 6.2832); g.fillStyle = '#fff'; g.fill(); g.beginPath(); g.arc(hx, hy, 9.5, 0, 6.2832); g.fillStyle = CYAN; g.fill();
+                // panel inferior
+                const gp = g.createLinearGradient(0, pTop - 70, 0, pTop - 10); gp.addColorStop(0, 'rgba(21,24,28,0)'); gp.addColorStop(1, 'rgba(21,24,28,1)');
+                g.fillStyle = gp; g.fillRect(0, pTop - 70, W, 60); g.fillStyle = '#15181c'; g.fillRect(0, pTop - 10, W, H - pTop + 10);
+                g.fillStyle = '#fff'; g.font = `bold 34px ${CARD_FONT}`; g.textAlign = 'left'; g.fillText(fmtD(hd), px, pTop + 2);
+                g.textAlign = 'right'; g.font = `500 28px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.85)';
+                if (prof.hasEle) g.fillText(`${Math.round(he)} m`, px + pw, pTop + 2);
+                if (prof.hasEle) {
+                    g.globalAlpha = 0.30; g.drawImage(pc, 0, 0); g.globalAlpha = 1;
+                    g.save(); g.beginPath(); g.rect(0, 0, X(hd) , H); g.clip(); g.drawImage(pc, 0, 0); g.restore();
+                    g.beginPath(); s.forEach((i, q) => (q ? g.lineTo(X(sd[q]), Y(prof.ele[i])) : g.moveTo(X(sd[q]), Y(prof.ele[i])))); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.35)'; g.stroke();
+                    g.beginPath(); for (let q = 0; q <= k; q++) { const xx = X(sd[q]), yy = Y(prof.ele[s[q]]); if (q) g.lineTo(xx, yy); else g.moveTo(xx, yy); } g.lineTo(X(hd), Y(he)); g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke();
+                    g.beginPath(); g.moveTo(X(hd), pTop + 14); g.lineTo(X(hd), pTop + ph); g.lineWidth = 2; g.strokeStyle = 'rgba(255,255,255,.7)'; g.stroke();
+                    g.beginPath(); g.arc(X(hd), Y(he), 8, 0, 6.2832); g.fillStyle = '#fff'; g.fill();
+                }
+                // pie: logo (siempre, opaco) y atribución
+                let wmW = 0;
+                if (wm) { wmW = Math.min(250, 52 * wm.naturalWidth / wm.naturalHeight); const wH = wmW * wm.naturalHeight / wm.naturalWidth; g.drawImage(wm, W - 36 - wmW, H - 24 - wH, wmW, wH); }
+                if (attr) {
+                    g.font = `400 14px ${CARD_FONT}`; g.fillStyle = 'rgba(255,255,255,.72)'; g.textAlign = 'left';
+                    const maxW = W - 72 - (wmW ? wmW + 20 : 0); let ln = attr; while (ln.length > 4 && g.measureText(ln).width > maxW) ln = ln.slice(0, -2);
+                    g.fillText(ln === attr ? attr : ln.trimEnd() + '…', 36, H - 28);
+                }
+            };
+            draw(0);
+            msg(`Se grabará en tiempo real (${T_ALL.toFixed(0)} s). Deja la pantalla encendida y esta ventana visible hasta que termine.`);
+            const rec = $('#rs-vm-rec'); rec.disabled = false;
+            const modeBox = $('#rs-vm-mode'), fbtn = modeBox.querySelector('[data-m="follow"]');
+            fbtn.disabled = !bg;   // sin mapa base capturable no hay cámara que seguir
+            const setMode = (mm) => {
+                mode = mm; T_MOVE = mm === 'follow' ? clamp(10 + kmTot * 0.5, 12, 24) : 12.6; T_ALL = T_INTRO + T_MOVE + T_END;
+                modeBox.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.m === mm));
+                msg(`Se grabará en tiempo real (${T_ALL.toFixed(0)} s). Deja la pantalla encendida y esta ventana visible hasta que termine.${mm === 'follow' ? ' Antes se recorre la ruta para cargar el mapa.' : ''}`);
+            };
+            modeBox.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && !b.disabled && !rec.disabled) setMode(b.dataset.m); });
+            rec.addEventListener('click', async () => {
+                rec.disabled = true; modeBox.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+                // Modo "seguir": la cámara real del mapa va tras el punto; antes se recorre la ruta para que carguen las teselas.
+                let follow = null;
+                if (mode === 'follow') {
+                    const map = window.map, canvas = map.getCanvas(), cwCss = canvas.clientWidth, chCss = canvas.clientHeight, A = W / H;
+                    const cw = Math.min(cwCss, chCss * A), ch = cw / A, cx0 = (cwCss - cw) / 2, cy0 = (chCss - ch) / 2, kk = W / cw;
+                    const rx = canvas.width / canvas.clientWidth, ry = canvas.height / canvas.clientHeight;
+                    const widthM = clamp(prof.total * 0.12, 600, 6000);
+                    const latM = prof.coords[s[Math.floor(s.length / 2)]][1];
+                    const zoom = clamp(Math.log2(78271.517 * Math.cos(latM * Math.PI / 180) * cw / widthM), 11, 17);
+                    const sideM = cw * 0.07;
+                    const pad = { top: cy0 + ch * F.top, bottom: (chCss - cy0 - ch) + ch * F.bottom, left: cx0 + sideM, right: (cwCss - cx0 - cw) + sideM };
+                    const cam = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+                    let pad0 = null; try { if (typeof map.getPadding === 'function') pad0 = map.getPadding(); } catch (_) {}
+                    const hide = this._cardHideIds(map);
+                    hide.forEach((id) => map.setLayoutProperty(id, 'visibility', 'none'));
+                    const headLL = (f) => {
+                        const target = f * span; let k = 0; while (k < sd.length - 2 && sd[k + 1] < target) k++;
+                        const u = clamp((target - sd[k]) / Math.max(1e-9, sd[k + 1] - sd[k]), 0, 1), a = prof.coords[s[k]], b2 = prof.coords[s[k + 1]];
+                        return [a[0] + (b2[0] - a[0]) * u, a[1] + (b2[1] - a[1]) * u];
+                    };
+                    const idle = () => new Promise((res) => { const to = setTimeout(res, 2200); map.once('idle', () => { clearTimeout(to); res(); }); map.triggerRepaint(); });
+                    // pase previo: una parada cada ~medio ancho de pantalla
+                    const nStops = clamp(Math.round(prof.total / (widthM * 0.5)), 2, 60);
+                    for (let q = 0; q <= nStops && this._vidOpen && tok === this._vidTok; q++) {
+                        msg(`Preparando el mapa… ${Math.round((q / nStops) * 100)} %`);
+                        map.jumpTo({ center: headLL(q / nStops), zoom, padding: pad, bearing: 0, pitch: 0 });
+                        await idle();
+                    }
+                    if (!this._vidOpen || tok !== this._vidTok) { hide.forEach((id) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible'); } catch (_) {} }); try { map.easeTo({ ...cam, ...(pad0 ? { padding: pad0 } : {}), duration: 0 }); } catch (_) {} return; }
+                    follow = {
+                        restore: () => { hide.forEach((id) => { try { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'visible'); } catch (_) {} }); try { map.easeTo({ ...cam, ...(pad0 ? { padding: pad0 } : {}), duration: 300 }); } catch (_) {} },
+                        frame: (tt) => new Promise((res) => {
+                            let fin = false;
+                            const go = () => {
+                                if (fin) return; fin = true; clearTimeout(to);
+                                followCap = () => {
+                                    g.fillStyle = '#e9ecef'; g.fillRect(0, 0, W, H);
+                                    try { g.drawImage(canvas, cx0 * rx, cy0 * ry, cw * rx, ch * ry, 0, 0, W, H); } catch (_) { /* mapa no copiable */ }
+                                    return s.map((i) => { const q = map.project([prof.coords[i][0], prof.coords[i][1]]); return [(q.x - cx0) * kk, (q.y - cy0) * kk]; });
+                                };
+                                draw(tt); res();
+                            };
+                            const to = setTimeout(go, 600);
+                            map.once('render', go);
+                            map.jumpTo({ center: headLL(ease(tt)), zoom, padding: pad, bearing: 0, pitch: 0 });
+                            map.triggerRepaint();
+                        })
+                    };
+                }
+                msg('Grabando…');
+                const stream = cv.captureStream(30);
+                let mr;
+                try { mr = mime ? new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2500000 }) : new MediaRecorder(stream, { videoBitsPerSecond: 2500000 }); }
+                catch (e) { msg('No se ha podido iniciar la grabación en este navegador.'); rec.disabled = false; return; }
+                this._vidRec = mr;
+                const chunks = [];
+                mr.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+                const done = new Promise((res) => { mr.onstop = res; });
+                mr.start();
+                const t0 = performance.now();
+                if (follow) {
+                    try {
+                        for (;;) {
+                            if (!this._vidOpen || tok !== this._vidTok) break;
+                            const t = (performance.now() - t0) / 1000;
+                            await follow.frame(Math.min(t, T_ALL));
+                            $('#rs-vm-msg').textContent = `Grabando… ${Math.max(0, Math.ceil(T_ALL - t))} s`;
+                            if (t >= T_ALL) break;
+                            await new Promise((r) => requestAnimationFrame(r));
+                        }
+                    } finally { followCap = null; follow.restore(); }
+                } else await new Promise((res) => {
+                    const tick = () => {
+                        if (!this._vidOpen || tok !== this._vidTok) return res();
+                        const t = (performance.now() - t0) / 1000;
+                        draw(Math.min(t, T_ALL));
+                        $('#rs-vm-msg').textContent = `Grabando… ${Math.max(0, Math.ceil(T_ALL - t))} s`;
+                        if (t >= T_ALL) return res();
+                        requestAnimationFrame(tick);
+                    };
+                    tick();
+                });
+                try { if (mr.state !== 'inactive') mr.stop(); } catch (_) {}
+                await done;
+                if (!this._vidOpen || tok !== this._vidTok) return;
+                const type = (mr.mimeType || mime || 'video/webm').split(';')[0];
+                const ext = /mp4/.test(type) ? 'mp4' : 'webm';
+                const blob = new Blob(chunks, { type });
+                const base = (routeName || 'ruta').replace(/[^\p{L}\p{N} ._-]+/gu, '').trim().slice(0, 60) || 'ruta';
+                const file = new File([blob], `${base} video.${ext}`, { type });
+                this._vidFile = file; this._vidUrl = URL.createObjectURL(blob);
+                const stage = $('#rs-vm-stage');
+                stage.innerHTML = `<video id="rs-vm-v" src="${this._vidUrl}" controls playsinline muted loop></video>`;
+                const v = stage.firstChild; try { v.play(); } catch (_) {}
+                msg(ext === 'webm' ? 'Vídeo en formato WebM: algunas apps de mensajería no lo aceptan. En iPhone sale en MP4.' : `Vídeo listo (${(blob.size / 1048576).toFixed(1)} MB).`);
+                rec.style.display = 'none';
+                const dl = $('#rs-vm-dl'), sh = $('#rs-vm-share'); dl.style.display = '';
+                dl.addEventListener('click', () => { const a = document.createElement('a'); a.href = this._vidUrl; a.download = file.name; document.body.appendChild(a); a.click(); a.remove(); });
+                let can = false; try { can = !!(navigator.share && navigator.canShare && navigator.canShare({ files: [file] })); } catch (_) { can = false; }
+                if (can) {
+                    sh.style.display = '';
+                    sh.addEventListener('click', () => {
+                        let pr; try { pr = navigator.share({ files: [file], title: base }); } catch (err) { pr = Promise.reject(err); }
+                        pr.catch((err) => { if (!(err && err.name === 'AbortError')) dl.click(); });
+                    });
+                }
+                const again = document.createElement('button'); again.type = 'button'; again.textContent = 'Grabar de nuevo';
+                again.addEventListener('click', () => this._openShareVideo());
+                modeBox.style.display = 'none';
+                $('.rs-vm-act').appendChild(again);
+            });
+        }
+
         // ---------------------------------------------------------------- maquetación del PDF
-        _buildPdf(jsPDF, mapImg) {
+        _buildPdf(jsPDF, mapImg, lang) {
+            const L = PDF_I18N[lang] || PDF_I18N.es;
             const p = this.planner, prof = this._prof;
             const sd = this._summaryData();
             const doc = new jsPDF({ unit: 'mm', format: 'a4' });
@@ -1537,6 +2848,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const DARK = [30, 34, 38], GRAY = [120, 128, 134], ACC = [0, 140, 160], LINE = [220, 226, 229];
             let y = 0;
 
+            const bandRangeOf = (i) => (i === 0 ? '< -3 %' : i === 4 ? '> +12 %' : L.bandRange[i - 1]);
             const col = (hex, fb) => (/^#[0-9a-f]{6}$/i.test(hex || '') ? rgb(hex) : (fb || [90, 100, 110]));
             const fill = (c) => doc.setFillColor(c[0], c[1], c[2]);
             const stroke = (c) => doc.setDrawColor(c[0], c[1], c[2]);
@@ -1621,15 +2933,23 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
             // ---------- cabecera ----------
             fill([18, 18, 20]); doc.rect(0, 0, PW, 22, 'F');
-            font(16, true); ink([255, 255, 255]); text('OtroMundo', M, 11);
-            font(9, false); ink([0, 229, 255]); text('Análisis de ruta', M, 17);
+            const lg = this._pdfLogo;
+            if (lg && lg.w && lg.h) {   // logo en lugar del título de texto (alto 11 mm, ancho máx. 80 mm)
+                let lh = 11, lw = lh * lg.w / lg.h;
+                if (lw > 80) { lw = 80; lh = lw * lg.h / lg.w; }
+                try { doc.addImage(lg.data, 'PNG', M, 4 + (11 - lh) / 2, lw, lh); }
+                catch (_) { font(16, true); ink([255, 255, 255]); text('OtroMundo', M, 11); }
+            } else { font(16, true); ink([255, 255, 255]); text('OtroMundo', M, 11); }
+            font(9, false); ink([0, 229, 255]); text(L.headerSub, M, 17);
             font(8.5, false); ink([200, 205, 208]);
-            text(new Date().toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' }), M + CW, 11, { align: 'right' });
+            text(new Date().toLocaleDateString(L.locale, { day: 'numeric', month: 'long', year: 'numeric' }), M + CW, 11, { align: 'right' });
             y = 29;
+            const routeTitle = this._routeTitle();
+            if (routeTitle) { font(13, true); ink(DARK); text(fit(routeTitle, CW), M, y); y += 6; }
             const labels = [];
             (p.segments || []).forEach((s) => { if (s && s.profile) { const l = p.getProfileLabel(s.profile); if (!labels.includes(l)) labels.push(l); } });
             font(8.5, false); ink(GRAY);
-            text(`${labels.length ? 'Perfil: ' + labels.join(', ') + '  ·  ' : ''}${(p.points || []).length} puntos  ·  ${fmtKm(prof.total)}`, M, y);
+            text(`${labels.length ? L.profileLbl + labels.join(', ') + '  ·  ' : ''}${fmtTpl(L.pts, { n: (p.points || []).length })}  ·  ${fmtKm(prof.total)}`, M, y);
             y += 4;
 
             // ---------- mapa o croquis ----------
@@ -1642,10 +2962,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 stroke([190, 196, 200]); doc.setLineWidth(0.2); doc.rect(x, y, w, h, 'S');
                 y += h + 2.5;
                 font(6, false); ink(GRAY);
-                doc.splitTextToSize(pdfText(this._mapAttribution()), CW).forEach((ln) => { doc.text(ln, M, y); y += 2.7; });
+                doc.splitTextToSize(pdfText(this._mapAttribution(L)), CW).forEach((ln) => { doc.text(ln, M, y); y += 2.7; });
                 y += 1;
             } else {
-                this._pdfSketch(doc, M, y, CW, 62, prof, { fill, stroke, ink, font, text, col, ACC, GRAY });
+                this._pdfSketch(doc, M, y, CW, 62, prof, { fill, stroke, ink, font, text, col, ACC, GRAY }, L);
                 y += 64;
             }
 
@@ -1654,13 +2974,14 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             sd.cards.forEach(([label, value], i) => {
                 const cx = M + (i % 5) * (cw5 + 2), cy = y + Math.floor(i / 5) * (ch + 2);
                 fill([244, 247, 248]); stroke(LINE); doc.setLineWidth(0.2); doc.roundedRect(cx, cy, cw5, ch, 1.5, 1.5, 'FD');
-                font(6.3, false); ink(GRAY); text(fit(label, cw5 - 4), cx + 2, cy + 4.6);
+                font(6.3, false); ink(GRAY); text(fit(L.cards[label] || label, cw5 - 4), cx + 2, cy + 4.6);
                 font(10, true); ink(DARK); text(fit(value, cw5 - 4), cx + 2, cy + 11);
             });
             y += 2 * ch + 4;
             if (sd.isOriginal) {
                 font(7, false); ink(GRAY);
-                text(`Tiempo estimado a ${sd.pace.kmh} km/h` + (sd.climbSec > 0 ? `, incluidos ${fmtTime(sd.climbSec)} por desnivel (+1 h cada ${sd.pace.climb} m de subida)` : '') + '. Estimación orientativa.', M, y);
+                const climbPart = sd.climbSec > 0 ? fmtTpl(L.estClimbPart, { time: fmtTime(sd.climbSec), climb: sd.pace.climb }) : '';
+                text(fmtTpl(L.estTimeNote, { kmh: sd.pace.kmh, climb: climbPart }), M, y);
                 y += 4;
             }
 
@@ -1668,7 +2989,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             if (prof.hasEle) {
                 const H = 52;
                 ensure(H + 22);
-                section('Perfil de elevación');
+                section(L.secElevation);
                 const cx = M + 9, cw = CW - 11;
                 const f = frame(cx, y, cw, H, prof.total, prof.min, prof.max);
                 const s = this._samples(prof);
@@ -1703,29 +3024,29 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 // leyenda
                 let lx = M + 9;
                 font(6.5, false);
-                BANDS.forEach((b) => {
+                BANDS.forEach((b, i) => {
                     fill(rgb(b.color)); doc.rect(lx, y - 1.8, 4, 1.6, 'F');
-                    ink(GRAY); text(b.range, lx + 5, y - 0.4);
-                    lx += 5 + doc.getTextWidth(pdfText(b.range)) + 4;
+                    ink(GRAY); text(bandRangeOf(i), lx + 5, y - 0.4);
+                    lx += 5 + doc.getTextWidth(pdfText(bandRangeOf(i))) + 4;
                 });
                 y += 3;
 
                 ensure(52);   // el reparto de pendientes no se parte entre páginas
-                section('Reparto de pendientes');
+                section(L.secSlopes);
                 bars(BANDS.map((b, i) => {
                     const pct = prof.total > 0 ? (prof.bandM[i] / prof.total) * 100 : 0;
-                    return { name: b.name, sub: b.range, color: rgb(b.color), pct, right: `${fmtKm(prof.bandM[i])}  ·  ${Math.round(pct)} %` };
+                    return { name: L.bands[i], sub: bandRangeOf(i), color: rgb(b.color), pct, right: `${fmtKm(prof.bandM[i])}  ·  ${Math.round(pct)} %` };
                 }));
             } else {
                 font(8.5, false); ink(GRAY);
-                text('Esta ruta no incluye datos de altitud: no hay perfil ni pendientes.', M, y + 4);
+                text(L.noEleNote, M, y + 4);
                 y += 8;
             }
 
             // ---------- reparto por perfil ----------
             const mixed = this._profileBreakdown();
             if (mixed) {
-                section('Reparto por perfil');
+                section(L.secProfile);
                 const tot = mixed.reduce((a, x) => a + x.len, 0) || 1;
                 bars(mixed.map((x) => ({
                     name: fit(p.getProfileLabel(x.key), 38), color: col(x.color, [0, 160, 180]), pct: (x.len / tot) * 100,
@@ -1733,16 +3054,24 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 })));
             }
 
-            // ---------- subidas destacadas ----------
-            const climbs = prof.hasEle ? this._getClimbs(prof) : [];
-            if (climbs.length) {
-                section('Subidas destacadas');
+            // ---------- subidas y bajadas destacadas ----------
+            const runTable = (items, title, down) => {
+                if (!items.length) return;
+                section(title);
+                const cc = L.climbCols.slice();
+                if (down) cc[3] = L.descGain;
+                const sg = down ? '-' : '+';
+                const pc = (v) => (down ? '-' : '') + fmtPct(v, true).replace(/^\+/, '');
                 table(
-                    [{ h: '#', w: 9 }, { h: 'Tramo (km)', w: 36 }, { h: 'Longitud', w: 24, a: 'right' }, { h: 'Desnivel +', w: 26, a: 'right' },
-                     { h: 'Pend. media', w: 28, a: 'right' }, { h: 'Pend. máx.', w: 28, a: 'right' }, { h: 'Cotas (m)', w: CW - 151, a: 'right' }],
-                    climbs.map((c, i) => [String(i + 1), `${comma((c.d0 / 1000).toFixed(1))} a ${comma((c.d1 / 1000).toFixed(1))}`, fmtKm(c.len),
-                        '+' + Math.round(c.gain) + ' m', fmtPct(c.avg, true), fmtPct(c.max, true), `${Math.round(c.z0)} a ${Math.round(c.z1)}`])
+                    [{ h: cc[0], w: 9 }, { h: cc[1], w: 36 }, { h: cc[2], w: 24, a: 'right' }, { h: cc[3], w: 26, a: 'right' },
+                     { h: cc[4], w: 28, a: 'right' }, { h: cc[5], w: 28, a: 'right' }, { h: cc[6], w: CW - 151, a: 'right' }],
+                    items.map((c, i) => [String(i + 1), fmtTpl(L.rangeTo, { a: comma((c.d0 / 1000).toFixed(1)), b: comma((c.d1 / 1000).toFixed(1)) }), fmtKm(c.len),
+                        sg + Math.round(c.gain) + ' m', pc(c.avg), pc(c.max), fmtTpl(L.rangeTo, { a: Math.round(c.z0), b: Math.round(c.z1) })])
                 );
+            };
+            if (prof.hasEle) {
+                runTable(this._getClimbs(prof), L.secClimbs, false);
+                runTable(this._getDescents(prof), L.secDescents, true);
             }
 
             // ---------- comparativa de rutas o tramos ----------
@@ -1754,7 +3083,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const asc = (rt, pr) => (Number.isFinite(rt.ascent) ? rt.ascent : Math.round(pr.gain));
                 const dsc = (rt, pr) => (Number.isFinite(rt.descent) ? rt.descent : Math.round(pr.loss));
                 if (profs.every((x) => x.hasEle)) {
-                    section('Comparativa de rutas');
+                    section(L.secCompareChart);
                     ensure(52);
                     let yMin = Infinity, yMax = -Infinity, tot = 0;
                     profs.forEach((pr) => { yMin = Math.min(yMin, pr.min); yMax = Math.max(yMax, pr.max); tot = Math.max(tot, pr.total); });
@@ -1771,30 +3100,30 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     draw(Ap, act);
                     y = f.bottom + 8;
                 }
-                section('Rutas comparadas (diferencias respecto a la activa)');
+                section(L.secCompareTable);
                 const sg = (v, fmt) => (v === 0 ? '0' : (v > 0 ? '+' : '-') + fmt(Math.abs(v)));
                 table(
-                    [{ h: 'Ruta', w: 34 }, { h: 'Distancia', w: 26, a: 'right' }, { h: 'Desn. +', w: 22, a: 'right' }, { h: 'Desn. -', w: 22, a: 'right' },
-                     { h: 'Tiempo', w: 24, a: 'right' }, { h: 'Dif. dist.', w: 26, a: 'right' }, { h: 'Dif. tiempo', w: CW - 154, a: 'right' }],
+                    [{ h: L.cmpCols[0], w: 34 }, { h: L.cmpCols[1], w: 26, a: 'right' }, { h: L.cmpCols[2], w: 22, a: 'right' }, { h: L.cmpCols[3], w: 22, a: 'right' },
+                     { h: L.cmpCols[4], w: 24, a: 'right' }, { h: L.cmpCols[5], w: 26, a: 'right' }, { h: L.cmpCols[6], w: CW - 154, a: 'right' }],
                     routes.map((rt, i) => {
                         const pr = profs[i], isAct = i === act;
                         const dKm = Math.round((pr.total - Ap.total) / 10) / 100, dT = timeToMin(rt.timeStr) - timeToMin(A.timeStr);
-                        return [{ t: `Ruta ${i + 1}${isAct ? ' (activa)' : ''}`, swatch: isAct ? '#00a0b4' : ALT_COLORS[(i - 1) % ALT_COLORS.length] },
+                        return [{ t: fmtTpl(L.routeLabel, { n: i + 1 }) + (isAct ? L.routeActive : ''), swatch: isAct ? '#00a0b4' : ALT_COLORS[(i - 1) % ALT_COLORS.length] },
                             fmtKm(pr.total), asc(rt, pr) + ' m', dsc(rt, pr) + ' m', rt.timeStr || '-',
                             isAct ? '-' : sg(dKm, (v) => comma(v.toFixed(2)) + ' km'), isAct || !isFinite(dT) ? '-' : pdfText(fmtMinDelta(dT))];
                     })
                 );
             } else {
                 const rows = this._segmentRows();
-                section('Tramos');
+                section(L.secSegments);
                 table(
-                    [{ h: 'Tramo', w: 30 }, { h: 'Perfil', w: 46 }, { h: 'Distancia', w: 28, a: 'right' }, { h: 'Tiempo', w: 26, a: 'right' },
-                     { h: 'Desnivel +', w: 26, a: 'right' }, { h: 'Desnivel -', w: CW - 156, a: 'right' }],
-                    rows.map((r) => [{ t: r.label + (r.locked ? ' (unido)' : ''), swatch: r.color }, r.profile, fmtKm(r.dist), r.time > 0 ? fmtTime(r.time) : '-',
+                    [{ h: L.segCols[0], w: 30 }, { h: L.segCols[1], w: 46 }, { h: L.segCols[2], w: 28, a: 'right' }, { h: L.segCols[3], w: 26, a: 'right' },
+                     { h: L.segCols[4], w: 26, a: 'right' }, { h: L.segCols[5], w: CW - 156, a: 'right' }],
+                    rows.map((r) => [{ t: (r.whole ? L.segRoute : r.label) + (r.locked ? L.joined : ''), swatch: r.color }, r.whole ? L.segWhole : r.profile, fmtKm(r.dist), r.time > 0 ? fmtTime(r.time) : '-',
                         prof.hasEle ? '+' + Math.round(r.up) + ' m' : '-', prof.hasEle ? '-' + Math.round(r.down) + ' m' : '-'])
                 );
                 font(6.5, false); ink(GRAY);
-                if (prof.hasEle) text('Los desniveles por tramo son aproximados.', M, y + 1);
+                if (prof.hasEle) text(L.segNote, M, y + 1);
                 y += 3;
             }
 
@@ -1803,13 +3132,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             for (let i = 1; i <= n; i++) {
                 doc.setPage(i);
                 font(7, false); ink(GRAY);
-                text(`Generado con OtroMundo  ·  Página ${i} de ${n}`, PW / 2, 291, { align: 'center' });
+                text(fmtTpl(L.footer, { i, n }), PW / 2, 291, { align: 'center' });
             }
             return doc;
         }
 
         // Croquis vectorial de la ruta cuando no hay foto del mapa.
-        _pdfSketch(doc, x, y, w, h, prof, u) {
+        _pdfSketch(doc, x, y, w, h, prof, u, L) {
             u.fill([244, 246, 247]); u.stroke([190, 196, 200]); doc.setLineWidth(0.2); doc.rect(x, y, w, h, 'FD');
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
             for (const c of prof.coords) { if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minY) minY = c[1]; if (c[1] > maxY) maxY = c[1]; }
@@ -1825,7 +3154,96 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             u.fill([60, 170, 90]); doc.circle(px(a), py(a), 1.5, 'F');
             u.fill([220, 70, 60]); doc.circle(px(b), py(b), 1.5, 'F');
             u.font(6.5, false); u.ink(u.GRAY);
-            u.text('Croquis de la ruta (no se pudo capturar el mapa)', x + 3, y + h - 2.5);
+            u.text(L.sketchNote, x + 3, y + h - 2.5);
+        }
+
+        // ---------------------------------------------------------------- ruta coloreada por pendiente (solo dentro del análisis)
+        // Tramos de la ruta por banda de pendiente (los de < 50 m se funden con el anterior para que no parpadee).
+        _slopeData() {
+            const prof = this._prof;
+            if (!prof || !prof.hasEle) return null;
+            if (prof._slopeFC) return prof._slopeFC;
+            const runs = [];
+            let cur = null;
+            for (let i = 0; i < prof.n - 1; i++) {
+                const b = bandOf((prof.slope[i] + prof.slope[i + 1]) / 2), len = prof.dist[i + 1] - prof.dist[i];
+                if (!cur || cur.band !== b) { cur = { band: b, idx: [i, i + 1], len }; runs.push(cur); }
+                else { cur.idx.push(i + 1); cur.len += len; }
+            }
+            const merged = [];
+            runs.forEach((r) => {
+                const last = merged[merged.length - 1];
+                if (last && r.len < 50) { last.idx.push(...r.idx.slice(1)); last.len += r.len; }
+                else merged.push(r);
+            });
+            prof._slopeFC = { type: 'FeatureCollection', features: merged.map((r) => ({
+                type: 'Feature', properties: { color: BANDS[r.band].color },
+                geometry: { type: 'LineString', coordinates: r.idx.map((i) => [prof.coords[i][0], prof.coords[i][1]]) } })) };
+            return prof._slopeFC;
+        }
+
+               _mountSlopeBtn() {
+            let b = document.getElementById('rs-slope-btn');
+            if (!b) {
+                b = document.createElement('button');
+                b.id = 'rs-slope-btn'; b.type = 'button';
+                b.addEventListener('click', () => this.setSlopeColor(!this._slopeOn));
+                document.body.appendChild(b);
+            }
+            b.style.top = ((this._topbar ? this._topbar.offsetHeight : 48) + 31) + 'px';
+            b.className = this._slopeOn ? 'active' : '';
+            b.textContent = this._slopeOn ? '● Pendiente' : '○ Pendiente';
+            b.style.display = this._prof && this._prof.hasEle ? '' : 'none';
+
+            // Misma altura que el botón (i) de atribuciones (attributions-manager.js): se centra la pastilla sobre él.
+            const at = document.getElementById('otromundo-map-attribution-pill');
+            if (at && b.style.display !== 'none') {
+                const r = at.getBoundingClientRect();
+                if (r.height > 0) b.style.top = Math.round(r.top + r.height / 2 - b.offsetHeight / 2) + 'px';
+            }
+        }
+        setSlopeColor(on) {
+            this._slopeOn = !!on && !!(this._prof && this._prof.hasEle);
+            try { localStorage.setItem(SLOPE_PREF_KEY, on ? '1' : '0'); } catch (_) { /* sin almacenamiento */ }
+            this.refreshSlopeLayer();
+        }
+
+        refreshSlopeLayer() {
+            const map = window.map;
+            this._mountSlopeBtn();
+            const data = this.isOpen && this._slopeOn ? this._slopeData() : null;
+            try {
+                if (map && data) {
+                    const src = map.getSource('rs-slope-src');
+                    if (src) src.setData(data); else map.addSource('rs-slope-src', { type: 'geojson', data });
+                    if (!map.getLayer('rs-slope-line')) {
+                        // Debajo del resalte y de la estela, para que sigan viéndose encima.
+                        const before = ['rs-hl-casing', 'rs-trail-casing'].find((id) => map.getLayer(id));
+                        map.addLayer({ id: 'rs-slope-line', type: 'line', source: 'rs-slope-src',
+                            layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5 } }, before);
+                    }
+                } else if (map) {
+                    if (map.getLayer('rs-slope-line')) map.removeLayer('rs-slope-line');
+                    if (map.getSource('rs-slope-src')) map.removeSource('rs-slope-src');
+                }
+            } catch (e) { /* el estilo puede estar recargándose: se reintenta en el siguiente styledata */ }
+            let lg = document.getElementById('rs-slope-legend');
+            if (data && this._panel) {
+                if (!lg) { lg = document.createElement('div'); lg.id = 'rs-slope-legend'; document.body.appendChild(lg); }
+                lg.innerHTML = BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('');
+                lg.style.bottom = (this._panel.offsetHeight + 10) + 'px';
+            } else if (lg) lg.remove();
+        }
+
+        _removeSlopeUi() {
+            const map = window.map;
+            try {
+                if (map) {
+                    if (map.getLayer('rs-slope-line')) map.removeLayer('rs-slope-line');
+                    if (map.getSource('rs-slope-src')) map.removeSource('rs-slope-src');
+                }
+            } catch (_) { /* estilo recargándose */ }
+            ['rs-slope-btn', 'rs-slope-legend'].forEach((id) => { const el = document.getElementById(id); if (el) el.remove(); });
         }
 
         // ---------------------------------------------------------------- resalte de tramo en el mapa

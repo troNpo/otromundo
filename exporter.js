@@ -9,6 +9,10 @@
 // genera el PDF de análisis de route-stats-manager.js (mapa, perfil y estadísticas). Para fotografiar el mapa se abre la
 // vista de análisis unos segundos y se vuelve a cerrar; después un cuadro "Archivos listos" permite Descargar ambos o
 // Compartir (el toque nuevo es necesario: iOS no deja compartir tras una espera larga).
+// Nombre de ruta: si el usuario escribió uno en la pestaña Acciones (planner.routeName), es el nombre de archivo por
+// defecto del modal (y, al estar "Título del documento"/"Ruta principal" en automático, también el <name> de GPX/KML/KMZ).
+// Subidas destacadas: con el interruptor "Subidas destacadas" se añaden como waypoints (tipo "Subida", carpeta propia en
+// KML/KMZ) los de planner.statsManager.getClimbWaypoints() (route-stats-manager.js), igual que el analizador de Orux.
 // Colores, grosores y borrado de puntos NO se tocan aquí (se gestionan en otros paneles de la app).
 // Los POIs (y cualquier otro módulo con waypoints) se registran con RouteExporter.registerWaypointProvider(fn, opts):
 // fn() devuelve [{ name, description, lat, lon, type, icon }] y el exportador los escribe en GPX/KML/KMZ (carpeta
@@ -56,9 +60,20 @@ const RouteExporter = {
         return () => { this._wpProviders = this._wpProviders.filter(e => e !== entry); };
     },
 
+    // Subidas destacadas (las mismas que el analizador de Orux) como waypoints: las calcula route-stats-manager.js
+    // sobre la ruta activa, sin abrir el análisis. Se exportan si el interruptor "Subidas destacadas" está activo.
+    getClimbWaypoints(planner) {
+        const pl = planner || window.RoutePlanner || (typeof RoutePlanner !== "undefined" ? RoutePlanner : null);
+        const sm = pl && pl.statsManager;
+        if (!sm || typeof sm.getClimbWaypoints !== "function") return [];
+        if (pl.routeStale) return [];   // ruta desfasada: las subidas no corresponden a los puntos actuales
+        try { return sm.getClimbWaypoints() || []; } catch (e) { return []; }
+    },
+
     collectWaypoints() {
-        if (!this.includePois()) return [];
         const out = [];
+        if (this.includeClimbs()) out.push(...this.getClimbWaypoints());
+        if (!this.includePois()) return out;
         this._wpProviders.forEach(entry => {
             try {
                 (entry.fn() || []).forEach(w => {
@@ -111,8 +126,10 @@ const RouteExporter = {
             const href = isKmz ? `files/${path}` : (w._iconUrl ? w._iconUrl(path, false) : path);
             styles += `  <Style id="${id}">\n    <IconStyle>\n      <scale>1.1</scale>\n      <Icon>\n        <href>${href}</href>\n      </Icon>\n      <hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/>\n    </IconStyle>\n  </Style>\n`;
         });
-        let folder = `  <Folder>\n    <name>${this.cdata(this.name("folderPois"))}</name>\n`;
-        wps.forEach(w => {
+        const folderOf = (list, key) => {
+        if (!list.length) return "";
+        let folder = `  <Folder>\n    <name>${this.cdata(this.name(key))}</name>\n`;
+        list.forEach(w => {
             folder += `    <Placemark>\n      <name>${this.cdata(w.name)}</name>\n`;
             if (styleIds[iconOf(w)]) folder += `      <styleUrl>#${styleIds[iconOf(w)]}</styleUrl>\n`;
             if (w.description) folder += `      <description>${this.cdata(this.descriptionToHtml(w.description))}</description>\n`;
@@ -120,7 +137,11 @@ const RouteExporter = {
             folder += `      <Point>\n        <coordinates>${w.lon},${w.lat},${Number.isFinite(w.ele) ? w.ele : 0}</coordinates>\n      </Point>\n    </Placemark>\n`;
         });
         folder += `  </Folder>\n`;
-        return styles + folder;
+        return folder;
+        };
+        const climbs = wps.filter(w => w.group === "climbs");
+        const others = wps.filter(w => w.group !== "climbs");
+        return styles + folderOf(climbs, "folderClimbs") + folderOf(others, "folderPois");
     },
 
     sanitizeFilename(rawName, format) {
@@ -141,7 +162,8 @@ const RouteExporter = {
         folderWaypoints: "Waypoints de Ruta",
         folderTurns: "Indicadores de Dirección",
         folderAlts: "Rutas Alternativas",
-        folderPois: "Puntos de Interés (POIs)"
+        folderPois: "Puntos de Interés (POIs)",
+        folderClimbs: "Subidas destacadas"
     },
     _names: null,
     _override: null,   // { format, filename, turnSel, pdf } elegidos en el modal; getExportParams los consume una vez
@@ -149,7 +171,7 @@ const RouteExporter = {
 
     // Opciones (formato y qué contenido se incluye): también se recuerdan
     OPTS_KEY: "otromundo_export_opts_v1",
-    DEFAULT_OPTS: { format: "kml", includeTurns: true, includePois: true, includePdf: false },
+    DEFAULT_OPTS: { format: "kml", includeTurns: true, includePois: true, includeClimbs: true, includePdf: false },
     _opts: null,
 
     getOpts() {
@@ -162,6 +184,7 @@ const RouteExporter = {
                 if (["kml", "kmz", "gpx"].includes(saved.format)) o.format = saved.format;
                 if (typeof saved.includeTurns === "boolean") o.includeTurns = saved.includeTurns;
                 if (typeof saved.includePois === "boolean") o.includePois = saved.includePois;
+                if (typeof saved.includeClimbs === "boolean") o.includeClimbs = saved.includeClimbs;
                 if (typeof saved.includePdf === "boolean") o.includePdf = saved.includePdf;
             }
         } catch (e) {}
@@ -174,6 +197,7 @@ const RouteExporter = {
         if (["kml", "kmz", "gpx"].includes(partial.format)) o.format = partial.format;
         if (typeof partial.includeTurns === "boolean") o.includeTurns = partial.includeTurns;
         if (typeof partial.includePois === "boolean") o.includePois = partial.includePois;
+        if (typeof partial.includeClimbs === "boolean") o.includeClimbs = partial.includeClimbs;
         if (typeof partial.includePdf === "boolean") o.includePdf = partial.includePdf;
         this._opts = o;
         try { window.localStorage && localStorage.setItem(this.OPTS_KEY, JSON.stringify(o)); } catch (e) {}
@@ -182,6 +206,17 @@ const RouteExporter = {
     // ¿Se exportan los POIs guardados? (lo consulta también poi-manager.js en su hook)
     includePois() {
         return this.getOpts().includePois;
+    },
+
+    // ¿Se exportan las subidas destacadas como waypoints?
+    includeClimbs() {
+        return this.getOpts().includeClimbs;
+    },
+
+    // Nombre base del archivo por defecto: el nombre de la ruta (pestaña Acciones) si lo hay; si no, el de siempre.
+    defaultFileBase(planner) {
+        const n = this.cleanName(planner && planner.routeName);
+        return n || "otromundo_ruta";
     },
 
     // Texto seguro para nombres: sin < >, sin caracteres de control, espacios normalizados y longitud limitada
@@ -301,7 +336,7 @@ const RouteExporter = {
         }
 
         // Formato y nombre: los elegidos en el modal (se usan una sola vez); si se llama sin modal, los últimos usados
-        const chosen = this._override || { format: this.getOpts().format, filename: "otromundo_ruta" };
+        const chosen = this._override || { format: this.getOpts().format, filename: this.defaultFileBase(planner) };
         this._override = null;
         const turnSel = chosen.turnSel || null;
         const format = chosen.format;
@@ -538,7 +573,8 @@ const RouteExporter = {
             routes,
             originalTrack,
             alts: this.getAltRoutes(planner).length,
-            pois: poiMgr && Array.isArray(poiMgr.pois) ? poiMgr.pois.length : 0
+            pois: poiMgr && Array.isArray(poiMgr.pois) ? poiMgr.pois.length : 0,
+            climbs: this.getClimbWaypoints(planner).length
         };
     },
 
@@ -640,7 +676,7 @@ const RouteExporter = {
         const formatSel = h("select", { style: inputCss, onchange: () => refresh() },
             ...[["kmz", "KMZ · OruxMaps y Google Earth (con iconos)"], ["kml", "KML · carpetas, sin iconos empaquetados"], ["gpx", "GPX · máxima compatibilidad"]]
                 .map(([v, l]) => { const o = h("option", { value: v, text: l }); if (v === opts.format) o.selected = true; return o; }));
-        const fileInput = h("input", { type: "text", maxlength: "80", value: "otromundo_ruta", style: inputCss + " flex:1; min-width:0;", autocomplete: "off", spellcheck: "false" });
+        const fileInput = h("input", { type: "text", maxlength: "80", value: this.defaultFileBase(planner), style: inputCss + " flex:1; min-width:0;", autocomplete: "off", spellcheck: "false" });
         const extLabel = h("span", { style: "color:#00e5ff; font-weight:bold; font-size:0.85rem;" });
 
         // Interruptores deslizantes de contenido. El <input type=checkbox> real cubre todo el interruptor (invisible),
@@ -660,10 +696,12 @@ const RouteExporter = {
         };
         const turnsSw = mkSwitch(opts.includeTurns);
         const poisSw = mkSwitch(opts.includePois);
+        const climbsSw = mkSwitch(opts.includeClimbs);
         const pdfOk = this.canExportPdf(planner);
         const pdfSw = mkSwitch(pdfOk && opts.includePdf);
         const turnsCheck = turnsSw.input;
         const poisCheck = poisSw.input;
+        const climbsCheck = climbsSw.input;
         const pdfCheck = pdfSw.input;
         const rowCss = "display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; padding:9px 11px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:10px; cursor:pointer;";
         const mkRow = (sw, titleEl, hint) => h("label", { style: rowCss },
@@ -671,8 +709,10 @@ const RouteExporter = {
             sw.track);
         const turnsTitle = h("span", { style: "font-size:0.85rem; color:#eee; font-weight:bold;" });
         const poisTitle = h("span", { style: "font-size:0.85rem; color:#eee; font-weight:bold;" });
+        const climbsTitle = h("span", { style: "font-size:0.85rem; color:#eee; font-weight:bold;" });
         const turnsRow = mkRow(turnsSw, turnsTitle, "Giros de BRouter con su icono");
         const poisRow = mkRow(poisSw, poisTitle, "Tus POIs como marcas con icono");
+        const climbsRow = mkRow(climbsSw, climbsTitle, "Inicio de cada subida con sus datos (como en OruxMaps)");
         const pdfTitle = h("span", { style: "font-size:0.85rem; color:#eee; font-weight:bold;", text: "Informe PDF" });
         const pdfRow = mkRow(pdfSw, pdfTitle, "Mapa, perfil de altitud y estadísticas (2 páginas A4)");
         const pdfNote = h("div", { style: "margin:8px 0 0; padding:8px 10px; font-size:0.72rem; line-height:1.4; color:#cfd8dc; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:8px;",
@@ -690,7 +730,8 @@ const RouteExporter = {
             addField("folderWaypoints", "Puntos de ruta", this.DEFAULT_NAMES.folderWaypoints),
             addField("folderTurns", "Indicaciones de giro", this.DEFAULT_NAMES.folderTurns),
             addField("folderAlts", "Rutas alternativas", this.DEFAULT_NAMES.folderAlts),
-            addField("folderPois", "POIs guardados", this.DEFAULT_NAMES.folderPois));
+            addField("folderPois", "POIs guardados", this.DEFAULT_NAMES.folderPois),
+            addField("folderClimbs", "Subidas destacadas", this.DEFAULT_NAMES.folderClimbs));
         // Giros por ruta (solo si hay 2 o más rutas con giros): un interruptor por ruta
         const routeSwitches = sum.routes.length >= 2 ? sum.routes.map(r => ({ ...r, sw: mkSwitch(true) })) : [];
         const routeTitles = routeSwitches.map(r => h("span", { style: "font-size:0.8rem; color:#ddd; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;", text: `${r.label} (${r.count})` }));
@@ -702,7 +743,7 @@ const RouteExporter = {
             text: "GPX no permite agrupar los giros por ruta: se ven todos juntos en el mapa (los de cada alternativa llevan su nombre delante). Para tenerlos separados por ruta, usa KMZ o KML." });
         const originalNote = h("div", { style: "margin:10px 0 0; padding:8px 10px; font-size:0.72rem; line-height:1.4; color:#cfd8dc; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:8px;",
             text: "Track original: no incluye indicaciones de giro, porque el trazado sigue la geometría de tu archivo y no la de BRouter." });
-        const contenidoSec = h("div", {}, sectionTitle("Contenido"), turnsRow, turnRoutesBox, gpxNote, originalNote, poisRow, pdfRow, pdfNote);
+        const contenidoSec = h("div", {}, sectionTitle("Contenido"), turnsRow, turnRoutesBox, gpxNote, originalNote, poisRow, climbsRow, pdfRow, pdfNote);
         let lastFormat = null; // para fijar el valor por defecto de los interruptores solo al cambiar de formato
         const applyRouteDefaults = (f) => routeSwitches.forEach(r => { r.sw.input.checked = r.key === "main" || f !== "gpx"; });
 
@@ -719,6 +760,7 @@ const RouteExporter = {
             show(turnRoutesBox, turnsOn && routeSwitches.length >= 2);
             show(gpxNote, isGpx && turnsOn && sum.routes.some(r => r.key !== "main"));
             const poisOn = poisCheck.checked && sum.pois > 0;
+            const climbsOn = climbsCheck.checked && sum.climbs > 0;
             // Puntos de ruta que irán como waypoint: los que no son POI (si los POIs se exportan)
             const wp = poisOn ? this.countPureWaypoints(planner) : sum.pointsAll;
             extLabel.textContent = "." + f;
@@ -731,22 +773,26 @@ const RouteExporter = {
             show(fields.folderTurns.row, turnsSelCount > 0);
             show(fields.folderAlts.row, sum.alts > 0);
             show(fields.folderPois.row, poisOn);
-            show(carpetasSec, !isGpx && (sum.track || wp > 0 || turnsSelCount > 0 || sum.alts > 0 || poisOn));
+            show(fields.folderClimbs.row, climbsOn);
+            show(carpetasSec, !isGpx && (sum.track || wp > 0 || turnsSelCount > 0 || sum.alts > 0 || poisOn || climbsOn));
             show(turnsRow, sum.turns > 0, "flex");
             show(poisRow, sum.pois > 0, "flex");
-            turnsSw.sync(); poisSw.sync(); pdfSw.sync();
+            turnsSw.sync(); poisSw.sync(); climbsSw.sync(); pdfSw.sync();
+            show(climbsRow, sum.climbs > 0, "flex");
             show(pdfRow, pdfOk, "flex");
             show(pdfNote, pdfOk && pdfCheck.checked);
             show(originalNote, sum.originalTrack);
-            show(contenidoSec, sum.turns > 0 || sum.pois > 0 || sum.originalTrack || pdfOk);
+            show(contenidoSec, sum.turns > 0 || sum.pois > 0 || sum.climbs > 0 || sum.originalTrack || pdfOk);
             turnsTitle.textContent = `Indicaciones de giro (${sum.turns})`;
             poisTitle.textContent = `POIs guardados (${sum.pois})`;
+            climbsTitle.textContent = `Subidas destacadas (${sum.climbs})`;
             const parts = [];
             if (sum.track) parts.push("1 ruta");
             if (wp) parts.push(`${wp} punto${wp === 1 ? "" : "s"} de ruta`);
             if (turnsSelCount) parts.push(`${turnsSelCount} giros`);
             if (sum.alts) parts.push(`${sum.alts} alternativa${sum.alts === 1 ? "" : "s"}`);
             if (poisOn) parts.push(`${sum.pois} POI${sum.pois === 1 ? "" : "s"}`);
+            if (climbsOn) parts.push(`${sum.climbs} subida${sum.climbs === 1 ? "" : "s"}`);
             if (pdfOk && pdfCheck.checked) parts.push("informe PDF");
             summaryEl.textContent = `Se generará ${this.sanitizeFilename(fileInput.value, f)}: ` + (parts.length ? parts.join(" · ") : "sin contenido");
         };
@@ -759,7 +805,7 @@ const RouteExporter = {
             Object.keys(fields).forEach(k => { partial[k] = fields[k].input.value; });
             this.setNames(partial);
             const f = formatSel.value;
-            this.setOpts({ format: f, includeTurns: turnsCheck.checked, includePois: poisCheck.checked, includePdf: pdfCheck.checked });
+            this.setOpts({ format: f, includeTurns: turnsCheck.checked, includePois: poisCheck.checked, includeClimbs: climbsCheck.checked, includePdf: pdfCheck.checked });
             // Selección de rutas con giros (null = todas); no se recuerda entre sesiones, siempre empieza con todas marcadas
             let turnSel = null;
             if (routeSwitches.length >= 2) {
@@ -785,8 +831,8 @@ const RouteExporter = {
             h("div", { style: "display:flex; gap:8px;" },
                 btn("Restablecer", () => {
                     Object.keys(fields).forEach(k => { fields[k].input.value = ""; });
-                    fileInput.value = "otromundo_ruta";
-                    turnsCheck.checked = true; poisCheck.checked = true; pdfCheck.checked = false;
+                    fileInput.value = this.defaultFileBase(planner);
+                    turnsCheck.checked = true; poisCheck.checked = true; climbsCheck.checked = true; pdfCheck.checked = false;
                     applyRouteDefaults(formatSel.value);
                     refresh();
                 }, secCss),

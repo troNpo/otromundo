@@ -19,7 +19,9 @@
 //          Ramer-Douglas-Peucker (simplifyTrack / rdp) y delega el enrutado a BRouter.
 //   2b. Tramos unidos con "Unir tramos" (app-planner.js, 'Tramos unidos y fijados'): este hook los respeta igual
 //        que el cálculo normal (realignLockedSegments + isSegmentLocked), también al mezclarlos con tramos originales.
-//   3. En ambos modos:
+//   3. En ambos modos: el nombre de la ruta (<name> del archivo o, si falta, el nombre del archivo) se pasa a
+//        planner.setAutoRouteName() para que la exportación lo use por defecto.
+//   4. En ambos modos (continuación):
 //        - Dibuja una línea de referencia violeta semitransparente ('otromundo-imported-track-ref-layer')
 //          debajo de la ruta para comparar cualquier modificación con el track original.
 //        - Extrae los waypoints (<wpt> en GPX o <Point> en KML) y los pinta como pines ámbar (#ffab00)
@@ -605,56 +607,61 @@ const TrackImporter = {
     },
 
     // Lee el archivo seleccionado (.gpx o .kml), extrae traza y waypoints y ejecuta el modo elegido.
-    async processFile(file) {
-        try {
-            const text = await file.text();
-            const extension = file.name.split('.').pop().toLowerCase();
-
-            let parsed = { coordinates: [], waypoints: [] };
-
-            if (extension === 'gpx') {
-                parsed = this.parseGPX(text);
-            } else if (extension === 'kml') {
-                parsed = this.parseKML(text);
-            } else {
-                alert("Por favor, selecciona un archivo formato .gpx o .kml válido.");
-                return;
-            }
-
-            const rawCoordinates = parsed.coordinates || [];
-            const waypoints = parsed.waypoints || [];
-
-            if (rawCoordinates.length < 2) {
-                alert("No se han encontrado suficientes coordenadas en el archivo seleccionado.");
-                return;
-            }
-
-            const refCoords = rawCoordinates.map(pt => [pt.lon, pt.lat]);
-
-            const profileSelect = document.getElementById('import-profile-select');
-            const selectedMode = profileSelect ? profileSelect.value : 'original-track';
-
-            if (selectedMode === 'original-track') {
-                await this.injectOriginalTrackEditable(rawCoordinates, refCoords, waypoints);
-            } else {
-                const targetPoints = 10;
-                const simplifiedPoints = this.simplifyTrack(rawCoordinates, targetPoints);
-                await this.injectIntoPlanner(simplifiedPoints, selectedMode, refCoords, waypoints);
-            }
-
-        } catch (err) {
-            console.error("Error al procesar el archivo de ruta:", err);
-            alert("Hubo un error al leer el archivo.");
+   async processFile(file) {
+    try {
+        const text = await file.text();
+        const extension = file.name.split('.').pop().toLowerCase();
+        
+        let parsed = { coordinates: [], waypoints: [] };
+        
+        if (extension === 'gpx') {
+            parsed = this.parseGPX(text);
+        } else if (extension === 'kml') {
+            parsed = this.parseKML(text);
+        } else {
+            alert("Por favor, selecciona un archivo formato .gpx o .kml válido.");
+            return;
         }
-    },
+        
+        const rawCoordinates = parsed.coordinates || [];
+        const waypoints = parsed.waypoints || [];
+        
+        if (rawCoordinates.length < 2) {
+            alert("No se han encontrado suficientes coordenadas en el archivo seleccionado.");
+            return;
+        }
+        
+        const refCoords = rawCoordinates.map(pt => [pt.lon, pt.lat]);
 
+        // Nombre de la ruta: el del propio archivo (<name>) o, si no lo trae, el nombre del archivo sin extensión
+        const routeTitle = (this.isGenericTitle(parsed.name) ? "" : this.cleanRouteTitle(parsed.name)) || this.cleanRouteTitle(file.name.replace(/\.(gpx|kml)$/i, ''));
+        
+        const profileSelect = document.getElementById('import-profile-select');
+        const isWmtRaw = window.__WMT_RAW_TRACE__ === true;
+        const selectedMode = isWmtRaw ? 'original-track' : (profileSelect ? profileSelect.value : 'original-track');
+        
+        if (selectedMode === 'original-track') {
+            await this.injectOriginalTrackEditable(rawCoordinates, refCoords, waypoints, routeTitle);
+        } else {
+            const targetPoints = 10;
+            const simplifiedPoints = this.simplifyTrack(rawCoordinates, targetPoints);
+            await this.injectIntoPlanner(simplifiedPoints, selectedMode, refCoords, waypoints, routeTitle);
+        }
+        
+    } catch (err) {
+        console.error("Error al procesar el archivo de ruta:", err);
+        alert("Hubo un error al leer el archivo.");
+    }
+},
     // Carga el track original exacto (sin modificar su geometría) y crea hasta 8 nodos editables sobre él,
     // repartiendo los puntos intermedios en segmentos de tipo 'original-track'.
-    async injectOriginalTrackEditable(rawCoordinates, refCoords = null, waypoints = []) {
+    async injectOriginalTrackEditable(rawCoordinates, refCoords = null, waypoints = [], routeTitle = "") {
         if (typeof window.RoutePlanner === 'undefined') return;
         const planner = window.RoutePlanner;
 
         planner.clearAllPoints();
+        // Nombre de la ruta (pestaña Acciones / exportación). Va después de clearAllPoints, que reinicia el nombre anterior.
+        if (routeTitle && typeof planner.setAutoRouteName === 'function') planner.setAutoRouteName(routeTitle);
         if (Array.isArray(refCoords) && refCoords.length >= 2) {
             this.renderReferenceLayer(refCoords);
         }
@@ -773,7 +780,22 @@ const TrackImporter = {
             });
         });
 
-        return { coordinates, waypoints };
+        // Nombre de la ruta: <trk><name> (o <rte><name>); si no hay, <metadata><name>.
+        const gpxName = (trkList.length > 0
+            ? trkList[0].querySelector(':scope > name')?.textContent
+            : xmlDoc.querySelector('rte > name')?.textContent)
+            || xmlDoc.querySelector('metadata > name')?.textContent;
+        return { coordinates, waypoints, name: this.cleanRouteTitle(gpxName) };
+    },
+
+    // Nombre de ruta seguro para el planificador: sin caracteres de control ni < >, espacios normalizados, máx. 80.
+    cleanRouteTitle(value) {
+        return String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 80);
+    },
+
+    // Nombres genéricos de tramo/track ("Tramo 1", "Track 2") no sirven de título: se usa el nombre del archivo.
+    isGenericTitle(t) {
+        return /^(tramo( original)?|segment|segmento|track|traza|trkseg)\s*\d*$/i.test(String(t || "").trim());
     },
 
     // Analiza XML KML extrayendo líneas ('LineString coordinates') y puntos de interés ('Placemark > Point'),
@@ -868,7 +890,13 @@ const TrackImporter = {
             waypoints.push({ lat, lon, ele, name, desc });
         });
 
-        return { coordinates, waypoints };
+        // Nombre de la ruta: <Document><name> (en un KML de OtroMundo es el título; el <Placemark> de la línea es "Tramo N");
+        // si el documento no lo trae, el <name> del Placemark de la línea principal.
+        const linePlacemark = Array.from(xmlDoc.querySelectorAll('Placemark'))
+            .find(pm => pm.querySelector('LineString') && (pm.querySelector(':scope > styleUrl')?.textContent?.trim() || "") !== '#alt_route_style');
+        const kmlName = xmlDoc.querySelector('Document > name')?.textContent
+            || linePlacemark?.querySelector(':scope > name')?.textContent;
+        return { coordinates, waypoints, name: this.cleanRouteTitle(kmlName) };
     },
 
     // Calcula la distancia perpendicular (en grados) de un punto 'p' al segmento 'p1-p2' para RDP.
@@ -960,11 +988,13 @@ const TrackImporter = {
 
     // Carga los puntos simplificados en RoutePlanner bajo el perfil BRouter seleccionado
     // y lanza el recálculo manteniendo visible la capa de referencia violeta y los waypoints.
-    async injectIntoPlanner(waypoints, profile, refCoords = null, importedWaypoints = []) {
+    async injectIntoPlanner(waypoints, profile, refCoords = null, importedWaypoints = [], routeTitle = "") {
         if (typeof window.RoutePlanner === 'undefined') return;
 
         const planner = window.RoutePlanner;
         planner.clearAllPoints();
+        // Nombre de la ruta (pestaña Acciones / exportación). Va después de clearAllPoints, que reinicia el nombre anterior.
+        if (routeTitle && typeof planner.setAutoRouteName === 'function') planner.setAutoRouteName(routeTitle);
         if (Array.isArray(refCoords) && refCoords.length >= 2) {
             this.renderReferenceLayer(refCoords);
         }
