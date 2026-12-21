@@ -593,6 +593,55 @@
     }
 
     // ==========================================================================
+    // ---- Altitud desde un modelo digital del terreno (DEM): teselas Terrarium de Mapterhorn ----------------
+    const DEM_URL = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
+    const DEM_MAXTILES = 64;
+    async function sampleDem(coords, onProgress) {
+        const n = coords.length, TS = 512;
+        const tileOf = (z, lng, lat) => {
+            const k = Math.pow(2, z), r = lat * Math.PI / 180;
+            return [(lng + 180) / 360 * k, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * k];
+        };
+        let z = 12, tiles;
+        for (; z >= 6; z--) {
+            tiles = new Map();
+            for (let i = 0; i < n; i++) {
+                const [fx, fy] = tileOf(z, coords[i][0], coords[i][1]);
+                const key = Math.floor(fx) + '/' + Math.floor(fy);
+                if (!tiles.has(key)) tiles.set(key, null);
+            }
+            if (tiles.size <= DEM_MAXTILES) break;
+        }
+        const keys = Array.from(tiles.keys());
+        let done = 0, next = 0;
+        const worker = async () => {
+            while (next < keys.length) {
+                const key = keys[next++], [x, y] = key.split('/');
+                const res = await fetch(DEM_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y));
+                if (!res.ok) throw new Error('El servicio de altitudes no responde (' + res.status + ')');
+                const bmp = await createImageBitmap(await res.blob());
+                const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+                const cx = cv.getContext('2d', { willReadFrequently: true });
+                cx.drawImage(bmp, 0, 0);
+                tiles.set(key, { d: cx.getImageData(0, 0, bmp.width, bmp.height).data, w: bmp.width, h: bmp.height });
+                done++; if (onProgress) onProgress(done, keys.length);
+            }
+        };
+        await Promise.all([worker(), worker(), worker(), worker()]);
+        const out = new Array(n);
+        for (let i = 0; i < n; i++) {
+            const [fx, fy] = tileOf(z, coords[i][0], coords[i][1]);
+            const t = tiles.get(Math.floor(fx) + '/' + Math.floor(fy));
+            const px = (fx - Math.floor(fx)) * t.w - 0.5, py = (fy - Math.floor(fy)) * t.h - 0.5;
+            const x0 = Math.max(0, Math.min(t.w - 1, Math.floor(px))), y0 = Math.max(0, Math.min(t.h - 1, Math.floor(py)));
+            const x1 = Math.min(t.w - 1, x0 + 1), y1 = Math.min(t.h - 1, y0 + 1);
+            const ax = Math.max(0, Math.min(1, px - x0)), ay = Math.max(0, Math.min(1, py - y0));
+            const h = (xx, yy) => { const o = (yy * t.w + xx) * 4; return t.d[o] * 256 + t.d[o + 1] + t.d[o + 2] / 256 - 32768; };
+            out[i] = (h(x0, y0) * (1 - ax) + h(x1, y0) * ax) * (1 - ay) + (h(x0, y1) * (1 - ax) + h(x1, y1) * ax) * ay;
+        }
+        return out;
+    }
+
     class OruxAnalyzerEngine {
         constructor(planner) {
             this.planner = planner;
@@ -986,6 +1035,122 @@
             };
         }
 
+        // ---------------------------------------------------------------- calidad de los datos
+        _quality() {
+            const prof = this._prof; if (!prof) return null;
+            if (prof._q) return prof._q;
+            const pl = this.planner, c = prof.coords, n = prof.n, t = pl.times, hr = pl.hr;
+            const q = { jumps: 0, back: 0, gaps: 0, spikes: 0, noEle: 0, hrBad: 0, flat: false, noisy: false };
+            const hasT = Array.isArray(t) && t.length === n;
+            for (let i = 1; i < n; i++) {
+                const d = prof.dist[i] - prof.dist[i - 1];
+                if (hasT && Number.isFinite(t[i]) && Number.isFinite(t[i - 1])) {
+                    const dt = (t[i] - t[i - 1]) / 1000;
+                    if (dt < 0) q.back++;
+                    else if (dt > 0 && d > 150 && d / dt > 40) q.jumps++;
+                    else if (dt >= 60 && d >= 300) q.gaps++;
+                } else if (d > 500) q.jumps++;
+            }
+            for (let i = 0; i < n; i++) if (!Number.isFinite(c[i][2])) q.noEle++;
+            if (prof.hasEle) {
+                const e = prof.ele;
+                for (let i = 1; i < n - 1; i++) {
+                    const a = e[i] - e[i - 1], b = e[i] - e[i + 1];
+                    if ((a >= 20 && b >= 20) || (a <= -20 && b <= -20)) q.spikes++;
+                }
+                if (prof.max - prof.min < 0.5) q.flat = true;
+                const fine = this._gainLoss(e, 0, n - 1, 0.5).up;
+                if (fine > 20 && fine / Math.max(prof.gain, 1) > 1.5) q.noisy = true;
+            }
+            if (Array.isArray(hr) && hr.length === n) {
+                for (let i = 0; i < n; i++) {
+                    const v = hr[i]; if (!Number.isFinite(v) || v <= 0) continue;
+                    if (v < 30 || v > 230) q.hrBad++;
+                    else if (i > 0 && i < n - 1 && Number.isFinite(hr[i - 1]) && Number.isFinite(hr[i + 1])
+                        && Math.abs(v - hr[i - 1]) >= 40 && Math.abs(v - hr[i + 1]) >= 40) q.hrBad++;
+                }
+            }
+            return (prof._q = q);
+        }
+
+        _qualityHtml() {
+            const prof = this._prof, q = this._quality(); if (!q) return '';
+            const items = [];
+            if (q.jumps) items.push(`${q.jumps} ${q.jumps === 1 ? 'salto' : 'saltos'} de posición GPS (distancia imposible entre dos puntos)`);
+            if (q.back) items.push(`${q.back} ${q.back === 1 ? 'punto con hora anterior' : 'puntos con hora anterior'} al previo`);
+            if (q.gaps) items.push(`${q.gaps} ${q.gaps === 1 ? 'corte' : 'cortes'} de señal (≥ 1 min sin puntos)`);
+            if (q.spikes) items.push(`${q.spikes} ${q.spikes === 1 ? 'pico aislado' : 'picos aislados'} de altitud (≥ 20 m)`);
+            if (q.noEle && prof.hasEle) items.push(`${q.noEle} puntos sin altitud (se interpolan)`);
+            if (q.flat) items.push('la altitud es constante: no hay datos útiles de desnivel');
+            else if (q.noisy) items.push('la altitud parece ruidosa (el desnivel puede estar inflado)');
+            if (q.hrBad) items.push(`${q.hrBad} ${q.hrBad === 1 ? 'valor de pulso sospechoso' : 'valores de pulso sospechosos'}`);
+            const ok = !items.length;
+            let h = `<div class="ox-q ${ok ? 'ok' : 'warn'}"><div class="qh">Calidad de los datos${ok ? ': sin incidencias' : ''}</div>`;
+            if (!ok) h += `<ul>${items.map((x) => `<li>${x}</li>`).join('')}</ul><div class="ox-note" style="margin:2px 0">Solo es un aviso: no se descarta ningún punto.</div>`;
+            h += `<div class="ox-note" style="margin:6px 0 2px">OruxMaps puede haber corregido o suavizado ya la altitud (incluido con modelo de terreno, DEM). Si es tu caso, el track ya viene corregido y no necesitas hacerlo aquí.</div>`;
+            if (prof.hasEle || q.flat) {
+                const dem = this._dem;   // { gain, loss, ele, applied }
+                const ref = this._elevBase ? this._getProfile(this._elevBase) : prof;
+                h += `<div class="ox-note" style="margin:6px 0 2px">Desnivel del track: <b style="color:#fff">+${Math.round(ref.gain)} m / −${Math.round(ref.loss)} m</b>`
+                    + (dem ? ` · con DEM: <b style="color:#fff">+${Math.round(dem.gain)} m / −${Math.round(dem.loss)} m</b>` : '') + '</div>';
+                h += '<div class="qd">';
+                if (!dem) h += `<button type="button" id="ox-dem-calc"${this._demBusy ? ' disabled' : ''}>${this._demBusy ? esc(this._demBusy) : 'Calcular con altitud DEM (opcional)'}</button>`;
+                else if (!dem.applied) h += '<button type="button" class="pri" id="ox-dem-use">Usar altitud DEM</button>';
+                else h += '<button type="button" id="ox-dem-back">Volver a la altitud del track</button>';
+                h += '</div>';
+                if (dem && dem.applied) h += '<div class="ox-note" style="margin:6px 0 0">Usando altitud DEM (Mapterhorn). Perfil, pendientes, subidas, PDF y KMZ la reflejan.</div>';
+                else if (!dem) h += '<div class="ox-note" style="margin:6px 0 0">Necesita conexión: descarga teselas de terreno y no cambia nada hasta que elijas usarla.</div>';
+            }
+            return h + '</div>';
+        }
+
+        _bindQuality(body) {
+            const calc = body.querySelector('#ox-dem-calc'), use = body.querySelector('#ox-dem-use'), back = body.querySelector('#ox-dem-back');
+            const keep = () => { const st = body.scrollTop; this._render(); this._body.scrollTop = st; };
+            if (calc) calc.addEventListener('click', async () => {
+                const base = this._elevBase || this.planner.currentRouteData.coordinates;
+                this._demBusy = 'Descargando terreno…'; calc.disabled = true; calc.textContent = this._demBusy;
+                try {
+                    const ele = await sampleDem(base, (d, t) => { calc.textContent = `Descargando terreno… ${d}/${t}`; });
+                    const g = this._gainLoss(ele, 0, ele.length - 1, 3);
+                    this._dem = { ele, gain: g.up, loss: g.down, applied: false };
+                } catch (err) {
+                    this.planner.showToast('No se pudo obtener la altitud DEM: ' + (err && err.message ? err.message : 'sin conexión'));
+                }
+                this._demBusy = '';
+                if (this.isOpen) keep();
+            });
+            if (use) use.addEventListener('click', () => { this._applyElev(true); keep(); });
+            if (back) back.addEventListener('click', () => { this._applyElev(false); keep(); });
+        }
+
+        // Cambia entre la altitud del track y la del DEM (mismos puntos: sensores y segmentos no se alteran).
+        _applyElev(useDem) {
+            const pl = this.planner;
+            if (useDem) {
+                if (!this._dem) return;
+                const base = this._elevBase || pl.currentRouteData.coordinates;
+                this._elevBase = base;
+                const nc = base.map((c, i) => [c[0], c[1], this._dem.ele[i]].concat(c.slice(3)));
+                this._setCoords(nc); this._dem.applied = true;
+            } else if (this._elevBase) {
+                this._setCoords(this._elevBase); this._elevBase = null;
+                if (this._dem) this._dem.applied = false;
+            }
+            this._geo = null; this._hrFC = null; this._selectedClimb = null;
+            this._refreshData();
+            try { this.refreshSlopeLayer(); } catch (_) { /* sin mapa */ }
+            const txt = document.getElementById('ox-mini-txt'), prof = this._prof;
+            if (txt && !txt.dataset.live && prof) txt.textContent = `${fmtKm(prof.total)}` + (prof.hasEle ? ` · +${Math.round(prof.gain)} m / -${Math.round(prof.loss)} m` : '');
+        }
+
+        _setCoords(nc) {
+            const pl = this.planner;
+            pl.currentRouteData.coordinates = nc;
+            if (pl.routesList && pl.routesList[0]) pl.routesList[0].coordinates = nc;
+            if (pl.segments && pl.segments[0]) pl.segments[0].coordinates = nc;
+        }
+
         // Desnivel acumulado con histéresis (ignora oscilaciones menores que 'thr' metros).
         _gainLoss(ele, i0, i1, thr) {
             let up = 0, down = 0, ref = ele[i0];
@@ -1148,6 +1313,14 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-seg .m{flex:1;min-width:0}.ox-seg .m small{display:block;color:#999;font-size:.66rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ox-seg .n{text-align:right;white-space:nowrap}.ox-seg .n small{display:block;color:#aaa;font-size:.68rem}
 .ox-note{font-size:.7rem;color:#888;margin:6px 0}
+.ox-q{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 10px;margin:8px 0;font-size:.76rem;color:#ddd}
+.ox-q ul{margin:4px 0 4px 16px;padding:0}.ox-q li{margin:2px 0}
+.ox-q.ok{border-color:rgba(129,199,132,.45)}.ox-q.warn{border-color:rgba(255,183,77,.5)}
+.ox-q .qh{font-weight:700;margin-bottom:2px}.ox-q.ok .qh{color:#81c784}.ox-q.warn .qh{color:#ffb74d}
+.ox-q .qd{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center}
+.ox-q button{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:6px 10px;font-size:.74rem;cursor:pointer}
+.ox-q button.pri{border-color:#ff3b30;background:rgba(255,59,48,.18)}
+.ox-q button:disabled{opacity:.5}
 .ox-hrmax{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:.74rem;color:#ccc;margin:0 0 8px}
 .ox-hrmax input{width:64px;background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:5px 7px;font-size:16px;text-align:center}
 .ox-hrmax small{color:#999;font-size:.66rem}
@@ -2843,6 +3016,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
 
             let html = `<div class="ox-cards">${cards.map(([l, v]) =>
                 `<div class="ox-card"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
+            html += this._qualityHtml();
 
             if (ts) {
                 const validDate = new Date(ts.start).getFullYear() >= 2005 && ts.start <= Date.now() + 864e5; // fechas absurdas (reloj sin ajustar: 2000…) no se muestran
@@ -2909,6 +3083,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             }
 
             body.innerHTML = html;
+            this._bindQuality(body);
 
             const hrIn = body.querySelector('#ox-hrmax');
             if (hrIn) hrIn.addEventListener('change', () => {
@@ -4377,7 +4552,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             text(new Date().toLocaleDateString(L.locale, { day: 'numeric', month: 'long', year: 'numeric' }), M + CW, 11, { align: 'right' });
             y = 29;
             font(8.5, false); ink(GRAY);
-            text(fmtTpl(L.ptsTrack, { n: prof.n, dist: fmtKm(prof.total) }) + (p.activity ? '  ·  ' + String(p.activity).slice(0, 40) : ''), M, y);
+            text(fmtTpl(L.ptsTrack, { n: prof.n, dist: fmtKm(prof.total) }) + (p.activity ? '  ·  ' + String(p.activity).slice(0, 40) : '') + (this._elevBase ? '  ·  ' + ({ es: 'Altitud: DEM (Mapterhorn)', en: 'Elevation: DEM (Mapterhorn)' }[lang] || 'Elevation: DEM (Mapterhorn)') : ''), M, y);
             y += 4;
 
             // ---------- mapa o croquis ----------
