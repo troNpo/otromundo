@@ -1305,13 +1305,6 @@
             } catch (_) { /* estilo en recarga */ }
         }
 
-        _cmpCanvas(body, h) {
-            const cv = document.createElement('canvas'), W = Math.max(200, body.clientWidth - 24), dpr = window.devicePixelRatio || 1;
-            cv.className = 'ox-cmp-cv'; cv.style.height = h + 'px'; cv.width = W * dpr; cv.height = h * dpr;
-            const g = cv.getContext('2d'); g.scale(dpr, dpr);
-            return { cv, g, W, h };
-        }
-
         _renderRealTab(body) {
             const pl = this.planner, c = this._cmp;
             const fmtDate = (ts) => { try { return new Date(ts).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
@@ -1329,7 +1322,7 @@
                     try {
                         const tb = await pl.loadHistory(id);
                         await new Promise((r) => setTimeout(r, 20));
-                        const res = this._cmpCompute(tb); res.id = id; this._cmp = res;
+                        const res = this._cmpCompute(tb); res.id = id; this._cmp = res; this._cmpSlide = 0; this._cmpCursor = null;
                     } catch (err) { pl.showToast('No se pudo comparar: ' + (err && err.message ? err.message : err)); this._cmp = null; }
                     if (this.isOpen && this._tab === 'real') this._render();
                 }));
@@ -1363,38 +1356,117 @@
             let html = `<div class="ox-h">Comparación</div><div class="ox-cmp-row hd"><span></span><span><i style="background:${ACCENT}"></i>${nm(pl.trackName)}</span><span><i style="background:#4fc3f7"></i>${nm(c.tb.name)}</span><span style="text-align:right">Dif.</span></div>${rows.join('')}`;
             html += '<div class="ox-note">La diferencia es «este track − el comparado».</div>';
             html += `<div class="ox-h">Cobertura</div><div class="ox-note" style="color:#ddd">Con el comparado recorres el <b>${Math.round(c.covA * 100)} %</b> de este track, y este cubre el <b>${Math.round(c.covB * 100)} %</b> del comparado (a menos de 30 m de distancia).</div>`;
-            if (c.series) html += `<div class="ox-h">Perfil superpuesto</div><div id="ox-cmp-elev"></div><div class="ox-h">Diferencia de tiempo en el tramo común</div><div id="ox-cmp-dt"></div><div class="ox-note">Sube = vas más lento que el comparado. Al final del tramo común: <b style="color:#fff">${c.dtEnd >= 0 ? '+' : '−'}${fmtTime(Math.abs(c.dtEnd))}</b> (máx. ${c.dtMax > 0 ? '+' : ''}${fmtTime(Math.abs(c.dtMax))}${c.dtMax < 0 ? ' a favor' : ''}, mín. ${c.dtMin < 0 ? '−' : '+'}${fmtTime(Math.abs(c.dtMin))}).</div>`;
-            else html += '<div class="ox-h">Perfil superpuesto</div><div id="ox-cmp-elev"></div>';
+            html += `<div class="ox-h">Gráficas comparadas</div><div id="ox-cmp-car"></div>`;
             const runList = (runs, who, color) => runs.length ? runs.map((r, k) => `<div class="ox-seg" data-run="${who}:${k}"><span class="badge" style="background:${color}">${k + 1}</span><div class="m"><b>km ${comma(((who === 'a' ? pa : pb).dist[r.a] / 1000).toFixed(1))} · ${fmtKm(r.len)}</b><small>${Number.isFinite(r.max) && r.max < 600 ? 'hasta ' + Math.round(r.max) + ' m de separación' : 'más de 600 m de separación'}</small></div></div>`).join('') : '<div class="ox-note">Ningún tramo de 100 m o más fuera de la otra ruta.</div>';
             html += `<div class="ox-h">Tramos de este track fuera del comparado</div>${runList(c.runsA, 'a', ACCENT)}<div class="ox-h">Tramos del comparado que no recorres aquí</div>${runList(c.runsB, 'b', '#4fc3f7')}`;
             resEl.innerHTML = html;
-            // gráficas
-            const eEl = resEl.querySelector('#ox-cmp-elev');
-            if (eEl && pa.hasEle && pb.hasEle) {
-                const { cv, g, W, h } = this._cmpCanvas(body, 130); eEl.appendChild(cv);
-                const D = Math.max(pa.total, pb.total), lo = Math.min(pa.min, pb.min), hi = Math.max(pa.max, pb.max, lo + 10);
-                const draw = (p, col) => {
-                    const st = Math.max(1, Math.floor(p.n / 500)); g.beginPath();
-                    for (let i = 0; i < p.n; i += st) { const x = p.dist[i] / D * (W - 8) + 4, y = h - 6 - (p.ele[i] - lo) / (hi - lo) * (h - 12); i ? g.lineTo(x, y) : g.moveTo(x, y); }
-                    g.lineWidth = 2; g.strokeStyle = col; g.lineJoin = 'round'; g.stroke();
-                };
-                draw(pb, '#4fc3f7'); draw(pa, ACCENT);
-                g.fillStyle = '#999'; g.font = '10px sans-serif'; g.fillText(Math.round(hi) + ' m', 6, 11); g.fillText(Math.round(lo) + ' m', 6, h - 8);
-            } else if (eEl) eEl.innerHTML = '<div class="ox-note">Falta la altitud en alguno de los dos tracks.</div>';
-            const tEl = resEl.querySelector('#ox-cmp-dt');
-            if (tEl && c.series) {
-                const { cv, g, W, h } = this._cmpCanvas(body, 110); tEl.appendChild(cv);
-                const ser = c.series, d0 = ser[0][0], d1 = ser[ser.length - 1][0] || 1, m = Math.max(30, Math.abs(c.dtMax), Math.abs(c.dtMin));
-                const X = (d) => 4 + (d - d0) / Math.max(1, d1 - d0) * (W - 8), Y = (v) => h / 2 - v / m * (h / 2 - 8);
-                g.strokeStyle = 'rgba(255,255,255,.3)'; g.lineWidth = 1; g.beginPath(); g.moveTo(4, h / 2); g.lineTo(W - 4, h / 2); g.stroke();
-                g.beginPath(); g.moveTo(X(ser[0][0]), h / 2); ser.forEach((q) => g.lineTo(X(q[0]), Y(q[1]))); g.lineTo(X(ser[ser.length - 1][0]), h / 2); g.closePath();
-                g.globalAlpha = 0.25; g.fillStyle = '#ffb74d'; g.fill(); g.globalAlpha = 1;
-                g.beginPath(); ser.forEach((q, k) => (k ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1])))); g.lineWidth = 2; g.strokeStyle = '#ffb74d'; g.stroke();
-            }
+            this._cmpCarousel(resEl.querySelector('#ox-cmp-car'), body);
             resEl.querySelectorAll('[data-run]').forEach((el) => el.addEventListener('click', () => {
                 const [who, k] = el.dataset.run.split(':'), r = (who === 'a' ? c.runsA : c.runsB)[+k], co = who === 'a' ? pa.coords : pb.coords;
                 const slice = co.slice(r.a, r.b + 1); this._setHighlight(slice); this._fitCoords(slice);
             }));
+        }
+
+        // Gráficas comparadas en un carrusel horizontal (mismo alto), con cursor común al tocar.
+        _cmpSlides(c) {
+            const pl = this.planner, pa = this._prof, pb = c.pb, tb = c.tb;
+            const nm = (x) => String(x || 'Track').slice(0, 14);
+            const A = { name: nm(pl.trackName), col: ACCENT, p: pa, tr: { times: pl.times, hr: pl.hr, pow: pl.pow, cad: pl.cad } };
+            const B = { name: nm(tb.name), col: '#4fc3f7', p: pb, tr: tb };
+            const sample = (o, f) => {
+                if (!f) return null; const p = o.p, st = Math.max(1, Math.floor(p.n / 500)), pts = [];
+                for (let i = 0; i < p.n; i += st) { const v = f(i); if (Number.isFinite(v)) pts.push([p.dist[i], v]); }
+                return pts.length >= 2 ? { name: o.name, col: o.col, pts } : null;
+            };
+            const spd = (o) => { const p = o.p, t = o.tr.times; if (!t || t.length !== p.n || !o.tr.times || !this._cmpHasTime(c, o === A)) return null; return (i) => {
+                let a = i, b = i; while (a > 0 && !(t[i] - t[a] >= 15000)) a--; while (b < p.n - 1 && !(t[b] - t[i] >= 15000)) b++;
+                const dt = (t[b] - t[a]) / 1000; return dt > 0 ? (p.dist[b] - p.dist[a]) / dt * 3.6 : NaN; }; };
+            const sens = (o, key, ok) => { const arr = o.tr[key], n = o.p.n; if (!arr || arr.length !== n) return null; const k = Math.max(2, Math.round(n / 300));
+                return (i) => { let s = 0, q = 0; for (let j = Math.max(0, i - k); j <= Math.min(n - 1, i + k); j++) { const v = arr[j]; if (Number.isFinite(v) && ok(v)) { s += v; q++; } } return q >= k ? s / q : NaN; }; };
+            const out = [];
+            const add = (k, title, unit, fmt, f, extra) => { const ss = [sample(A, f(A)), sample(B, f(B))].filter(Boolean); if (ss.length) out.push(Object.assign({ k, title, unit, fmt, series: ss }, extra || {})); };
+            if (pa.hasEle && pb.hasEle) add('ele', 'Altitud', 'm', (v) => Math.round(v) + ' m', (o) => (i) => o.p.ele[i]);
+            if (c.series) out.push({ k: 'dt', title: 'Tiempo', unit: '', zero: true, fmt: (v) => (v >= 0 ? '+' : '−') + fmtTime(Math.abs(v)),
+                series: [{ name: 'Diferencia (' + A.name + ' − ' + B.name + ')', col: '#ffb74d', pts: c.series }],
+                note: `Sube = vas más lento que el comparado. Final del tramo común: ${c.dtEnd >= 0 ? '+' : '−'}${fmtTime(Math.abs(c.dtEnd))}.` });
+            add('spd', 'Velocidad', 'km/h', (v) => comma(v.toFixed(1)) + ' km/h', spd);
+            add('hr', 'Pulso', 'ppm', (v) => Math.round(v) + ' ppm', (o) => sens(o, 'hr', (v) => v >= 30 && v <= 230));
+            add('pow', 'Potencia', 'W', (v) => Math.round(v) + ' W', (o) => sens(o, 'pow', (v) => v >= 0));
+            add('cad', 'Cadencia', 'rpm', (v) => Math.round(v) + ' rpm', (o) => sens(o, 'cad', (v) => v >= 0));
+            return out;
+        }
+        _cmpHasTime(c, isA) { return isA ? !!c.sa.elapsed : !!c.sb.elapsed; }
+
+        _cmpDraw(sl, ctx, cursorD, D) {
+            const { g, W, h } = ctx, mL = 46, mR = 8, mT = 8, mB = 22, pw = W - mL - mR, ph = h - mT - mB;
+            g.clearRect(0, 0, W, h);
+            let lo = Infinity, hi = -Infinity;
+            sl.series.forEach((s) => s.pts.forEach((q) => { if (q[1] < lo) lo = q[1]; if (q[1] > hi) hi = q[1]; }));
+            if (sl.zero) { const m = Math.max(Math.abs(lo), Math.abs(hi), 30); lo = -m; hi = m; }
+            else { const pad = Math.max((hi - lo) * 0.08, sl.k === 'ele' ? 5 : 1); lo -= pad; hi += pad; }
+            const X = (d) => mL + d / D * pw, Y = (v) => mT + ph - (v - lo) / (hi - lo) * ph;
+            g.font = '10px sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'right';
+            for (let k = 0; k <= 4; k++) {
+                let v = lo + (hi - lo) * k / 4; if (Math.abs(v) < 1e-6) v = 0; const y = Y(v);
+                g.strokeStyle = 'rgba(255,255,255,.08)'; g.lineWidth = 1; g.beginPath(); g.moveTo(mL, y); g.lineTo(W - mR, y); g.stroke();
+                g.fillStyle = '#8a9399'; g.fillText(sl.zero ? (v === 0 ? '0' : (v > 0 ? '+' : '−') + fmtTime(Math.abs(v))) : (Math.abs(hi - lo) < 8 ? v.toFixed(1) : Math.round(v)), mL - 4, y);
+            }
+            if (sl.zero) { g.strokeStyle = 'rgba(255,255,255,.4)'; g.beginPath(); g.moveTo(mL, Y(0)); g.lineTo(W - mR, Y(0)); g.stroke(); }
+            const stepKm = [0.5, 1, 2, 5, 10, 20, 25, 50, 100].find((s) => D / 1000 / s <= 6) || 100;
+            g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+            for (let km = 0; km * 1000 <= D; km += stepKm) {
+                const x = X(km * 1000); g.strokeStyle = 'rgba(255,255,255,.06)'; g.beginPath(); g.moveTo(x, mT); g.lineTo(x, mT + ph); g.stroke();
+                g.fillStyle = '#8a9399'; g.fillText(comma(String(km)) + (km === 0 ? ' km' : ''), Math.min(Math.max(x, mL + 8), W - 12), h - 6);
+            }
+            sl.series.forEach((s) => {
+                if (sl.zero) { g.beginPath(); g.moveTo(X(s.pts[0][0]), Y(0)); s.pts.forEach((q) => g.lineTo(X(q[0]), Y(q[1]))); g.lineTo(X(s.pts[s.pts.length - 1][0]), Y(0)); g.closePath(); g.globalAlpha = .22; g.fillStyle = s.col; g.fill(); g.globalAlpha = 1; }
+                g.beginPath(); s.pts.forEach((q, k) => (k ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))));
+                g.lineWidth = 2; g.strokeStyle = s.col; g.lineJoin = 'round'; g.stroke();
+            });
+            if (cursorD != null && cursorD >= 0 && cursorD <= D) {
+                const x = X(cursorD); g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, mT); g.lineTo(x, mT + ph); g.stroke();
+                const txt = [];
+                sl.series.forEach((s) => {
+                    const pts = s.pts; let a = 0, b = pts.length - 1;
+                    if (cursorD < pts[0][0] || cursorD > pts[b][0]) return;
+                    while (b - a > 1) { const m = (a + b) >> 1; if (pts[m][0] <= cursorD) a = m; else b = m; }
+                    const q = Math.abs(pts[a][0] - cursorD) <= Math.abs(pts[b][0] - cursorD) ? pts[a] : pts[b];
+                    g.fillStyle = s.col; g.beginPath(); g.arc(X(q[0]), Y(q[1]), 3.5, 0, 6.3); g.fill();
+                    txt.push([s.col, sl.fmt(q[1])]);
+                });
+                g.font = 'bold 11px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
+                const head = 'km ' + comma((cursorD / 1000).toFixed(2)), wTot = g.measureText(head).width + txt.reduce((a, t) => a + g.measureText(t[1]).width + 16, 0) + 12;
+                const bx = x + 8 + wTot > W - 4 ? x - 8 - wTot : x + 8;
+                g.fillStyle = 'rgba(18,18,20,.92)'; g.fillRect(bx, mT + 2, wTot, 18);
+                let tx = bx + 6; g.fillStyle = '#fff'; g.fillText(head, tx, mT + 6); tx += g.measureText(head).width + 10;
+                txt.forEach((t) => { g.fillStyle = t[0]; g.fillText('●', tx, mT + 6); tx += 11; g.fillStyle = '#fff'; g.fillText(t[1], tx, mT + 6); tx += g.measureText(t[1]).width + 5; });
+            }
+        }
+
+        _cmpCarousel(host, body) {
+            const c = this._cmp, slides = this._cmpSlides(c);
+            if (!slides.length) { host.innerHTML = '<div class="ox-note">No hay datos comunes para dibujar gráficas.</div>'; return; }
+            const D = Math.max(this._prof.total, c.pb.total), H = 220;
+            host.innerHTML = `<div class="ox-car-chips">${slides.map((s, i) => `<button type="button" data-i="${i}">${s.title}</button>`).join('')}</div><div class="ox-car-track">${slides.map((s) =>
+                `<section class="ox-car-s"><div class="ox-car-lg">${s.series.map((x) => `<span><i style="background:${x.col}"></i>${esc(x.name)}</span>`).join('')}</div><div class="ox-car-c"></div>${s.note ? `<div class="ox-note">${esc(s.note)}</div>` : ''}</section>`).join('')}</div>`
+                + '<div class="ox-note">Desliza para cambiar de gráfica y toca para ver los valores en un punto.</div>';
+            const track = host.querySelector('.ox-car-track'), chips = Array.from(host.querySelectorAll('.ox-car-chips button'));
+            const ctxs = slides.map((sl, i) => {
+                const el = host.querySelectorAll('.ox-car-c')[i], cv = document.createElement('canvas'), W = Math.max(220, (track.clientWidth || body.clientWidth - 24)), dpr = window.devicePixelRatio || 1;
+                cv.className = 'ox-cmp-cv'; cv.style.height = H + 'px'; cv.width = W * dpr; cv.height = H * dpr; el.appendChild(cv);
+                const g = cv.getContext('2d'); g.scale(dpr, dpr); return { g, W, h: H, cv };
+            });
+            const redraw = () => slides.forEach((sl, i) => this._cmpDraw(sl, ctxs[i], this._cmpCursor, D));
+            redraw();
+            ctxs.forEach((cx) => cx.cv.addEventListener('click', (e) => {
+                const r = cx.cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * cx.W, d = (x - 46) / (cx.W - 54) * D;
+                this._cmpCursor = d < 0 || d > D ? null : d; redraw();
+            }));
+            const setActive = (i) => { this._cmpSlide = i; chips.forEach((b, k) => b.classList.toggle('active', k === i)); const b = chips[i]; if (b && b.scrollIntoView) { try { b.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (_) { /* sin scroll */ } } };
+            chips.forEach((b, i) => b.addEventListener('click', () => { track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' }); }));
+            let tmr; track.addEventListener('scroll', () => { clearTimeout(tmr); tmr = setTimeout(() => setActive(Math.round(track.scrollLeft / Math.max(1, track.clientWidth))), 60); });
+            const i0 = Math.min(this._cmpSlide || 0, slides.length - 1);
+            setActive(i0); track.scrollLeft = i0 * (track.clientWidth || 0);
         }
 
         // Desnivel acumulado con histéresis (ignora oscilaciones menores que 'thr' metros).
@@ -1562,7 +1634,13 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-cmp-row{display:grid;grid-template-columns:1.25fr 1fr 1fr .9fr;gap:4px;font-size:.74rem;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.07);align-items:baseline}
 .ox-cmp-row.hd{font-weight:700;border-bottom:1px solid rgba(255,255,255,.25)}.ox-cmp-row .l{color:#9aa}.ox-cmp-row .d{color:#ffb74d;text-align:right}
 .ox-cmp-row .v{color:#fff}.ox-cmp-row.hd i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
-.ox-cmp-cv{width:100%;display:block;margin:6px 0;border-radius:8px;background:rgba(255,255,255,.04)}
+.ox-cmp-cv{width:100%;display:block;border-radius:8px;background:rgba(255,255,255,.04)}
+.ox-car-chips{display:flex;gap:6px;overflow-x:auto;margin:0 0 6px;scrollbar-width:none}.ox-car-chips::-webkit-scrollbar{display:none}
+.ox-car-chips button{flex:0 0 auto;background:rgba(255,255,255,.06);color:#ccc;border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:4px 11px;font-size:.74rem;cursor:pointer}
+.ox-car-chips button.active{background:rgba(255,59,48,.2);border-color:#ff3b30;color:#fff}
+.ox-car-track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}.ox-car-track::-webkit-scrollbar{display:none}
+.ox-car-s{flex:0 0 100%;scroll-snap-align:center;scroll-snap-stop:always;min-width:0}
+.ox-car-lg{display:flex;gap:12px;font-size:.72rem;color:#ccc;margin:0 0 4px;flex-wrap:wrap}.ox-car-lg i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:4px;vertical-align:middle}
 .ox-q{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 10px;margin:8px 0;font-size:.76rem;color:#ddd}
 .ox-q ul{margin:4px 0 4px 16px;padding:0}.ox-q li{margin:2px 0}
 .ox-q.ok{border-color:rgba(129,199,132,.45)}.ox-q.warn{border-color:rgba(255,183,77,.5)}
@@ -2388,7 +2466,7 @@ ${lines}
                         const sz = `${this._body.clientWidth}x${this._body.clientHeight}`;
                         if (sz === this._lastSize) return;
                         this._lastSize = sz;
-                        if (this.isOpen && (this._tab === 'profile' || this._tab === 'cad' || this._tab === 'pow' || this._tab === 'temp' || (this._tab === 'segments' && this.planner.routesList.length > 1))) {
+                        if (this.isOpen && (this._tab === 'profile' || this._tab === 'cad' || this._tab === 'pow' || this._tab === 'temp' || (this._tab === 'real' && this._cmp) || (this._tab === 'segments' && this.planner.routesList.length > 1))) {
                             const st = this._body.scrollTop;
                             this._render();
                             this._body.scrollTop = st;
