@@ -504,6 +504,7 @@
     const SENSOR_KMZ = [['heartrate', 'hr', 'int'], ['cadence', 'cad', 'int'], ['power', 'pow', 'int'], ['temperature', 'temp', 'float']];
     const HR_ZONE_COLORS = ['#64b5f6', '#66bb6a', '#ffee58', '#ffa726', '#ef5350'];
     const HR_COLOR = '#ff4081';                 // curva de pulso sobre el perfil
+    const WEIGHT_KEY = 'otromundo_orux_weight';   // peso (kg) para la estimación de calorías
     const HR_KEY = 'otromundo_orux_hrmax';      // FC máxima elegida por el usuario
     const hrZoneOf = (v, M) => { const f = v / M; return f < 0.6 ? 0 : f < 0.7 ? 1 : f < 0.8 ? 2 : f < 0.9 ? 3 : 4; };
     const VMAX_WINDOW_S = 20;   // la velocidad máxima se mide en ventanas de ≥20 s para no contar saltos del GPS (con 20 s coincide con la de Orux: 35,54 vs 35,51 km/h)
@@ -1482,6 +1483,158 @@
             setActive(i0); track.scrollLeft = i0 * (track.clientWidth || 0);
         }
 
+        // ---------------------------------------------------------------- esfuerzo y rendimiento
+        _effort() {
+            const prof = this._prof, t = this.planner.times, ts = this._timeStats();
+            if (!prof || !ts || prof.n < 20) return null;
+            if (prof._ef !== undefined) return prof._ef;
+            const n = prof.n, d = prof.dist, cm = new Float64Array(n), mv = new Uint8Array(n - 1), dts = new Float64Array(n - 1);
+            for (let i = 0; i < n - 1; i++) {
+                const dt = (t[i + 1] - t[i]) / 1000;
+                dts[i] = Number.isFinite(dt) && dt > 0 ? dt : 0;
+                mv[i] = dts[i] > 0 && (d[i + 1] - d[i]) / dts[i] >= MOVING_MIN_MS ? 1 : 0;
+                cm[i + 1] = cm[i] + (mv[i] ? dts[i] : 0);
+            }
+            const out = { cm, mv, dts, moving: cm[n - 1], vam: null, vam5: null, gap: null, best: [], split: null, drift: null };
+            const kind = this._activityKind();
+            out.foot = kind === 'pace' || (kind === null && ts.avgMoving < 2.2);
+            // VAM media en subidas (pendiente suavizada ≥ 5 %)
+            if (prof.hasEle) {
+                let dz = 0, dt = 0;
+                for (let i = 0; i < n - 1; i++) {
+                    const sl = (prof.slope[i] + prof.slope[i + 1]) / 2;
+                    if (mv[i] && sl >= 5) { dz += sl / 100 * (d[i + 1] - d[i]); dt += dts[i]; }
+                }
+                if (dt >= 120 && dz >= 30) out.vam = { v: dz / dt * 3600, dz, dt };
+                // mejor VAM en 5 min
+                let j = 0, bv = 0, ba = 0, bb = 0;
+                for (let i = 0; i < n - 1; i++) {
+                    if (j < i) j = i;
+                    while (j < n - 1 && !(t[j] - t[i] >= 300000)) j++;
+                    if (!(t[j] - t[i] >= 300000)) break;
+                    const dzw = prof.ele[j] - prof.ele[i], len = d[j] - d[i];
+                    if (dzw > 20 && len > 0 && dzw / len >= 0.04) { const v = dzw / ((t[j] - t[i]) / 1000) * 3600; if (v > bv) { bv = v; ba = i; bb = j; } }
+                }
+                if (bv > 0) out.vam5 = { v: bv, a: ba, b: bb };
+            }
+            // ritmo ajustado a la pendiente (Minetti), solo a pie
+            if (out.foot && prof.hasEle && out.moving > 60) {
+                let eq = 0;
+                for (let i = 0; i < n - 1; i++) {
+                    if (!mv[i]) continue;
+                    const g = clamp((prof.slope[i] + prof.slope[i + 1]) / 200, -0.45, 0.45);
+                    const C = 155.4 * g ** 5 - 30.4 * g ** 4 - 43.3 * g ** 3 + 46.3 * g ** 2 + 19.5 * g + 3.6;
+                    eq += (d[i + 1] - d[i]) * clamp(C / 3.6, 0.6, 3.5);
+                }
+                out.gap = { speed: eq / out.moving, real: ts.avgMoving };
+            }
+            // mejores tramos de 1, 5 y 10 km
+            [1000, 5000, 10000].forEach((D) => {
+                if (prof.total < D * 1.02) return;
+                let j = 0, best = null;
+                for (let i = 0; i < n - 1; i++) {
+                    if (j < i + 1) j = i + 1;
+                    while (j < n - 1 && d[j] - d[i] < D) j++;
+                    if (d[j] - d[i] < D) break;
+                    if (!Number.isFinite(t[i]) || !Number.isFinite(t[j]) || !Number.isFinite(t[j - 1])) continue;
+                    const span = d[j] - d[j - 1], te = t[j - 1] + (t[j] - t[j - 1]) * (span > 0 ? (d[i] + D - d[j - 1]) / span : 1);
+                    const sec = (te - t[i]) / 1000;
+                    if (sec > 0 && (!best || sec < best.sec)) best = { D, sec, a: i, b: j };
+                }
+                if (best) out.best.push(best);
+            });
+            // parciales por mitades (tiempo en movimiento)
+            {
+                const Dh = prof.total / 2; let k = floorIdx(d, Dh); k = Math.min(k, n - 2);
+                const span = d[k + 1] - d[k], first = cm[k] + (cm[k + 1] - cm[k]) * (span > 0 ? (Dh - d[k]) / span : 0), second = out.moving - first;
+                if (first > 60 && second > 60) out.split = { first, second, v1: Dh / first, v2: Dh / second, pct: (second - first) / first * 100 };
+            }
+            // deriva de pulso (eficiencia velocidad/pulso, 1ª frente a 2ª mitad del tiempo en movimiento)
+            const hs = this._hrStats();
+            if (hs && out.moving >= 1200) {
+                const half = out.moving / 2, acc = [{ L: 0, T: 0, H: 0 }, { L: 0, T: 0, H: 0 }];
+                for (let i = 0; i < n - 1; i++) {
+                    if (!mv[i]) continue;
+                    const q = acc[cm[i] < half ? 0 : 1];
+                    q.L += d[i + 1] - d[i]; q.T += dts[i]; q.H += dts[i] * (hs.sm[i] + hs.sm[i + 1]) / 2;
+                }
+                if (acc[0].T > 300 && acc[1].T > 300) {
+                    const ef = acc.map((q) => (q.L / q.T) / (q.H / q.T));
+                    out.drift = { pct: (ef[0] - ef[1]) / ef[0] * 100, hr1: acc[0].H / acc[0].T, hr2: acc[1].H / acc[1].T };
+                }
+            }
+            return (prof._ef = out);
+        }
+
+        _weightSetting() {
+            try { const v = parseFloat(localStorage.getItem(WEIGHT_KEY)); if (v >= 30 && v <= 250) return v; } catch (_) { /* sin almacenamiento */ }
+            return 0;
+        }
+
+        // Calorías: con potencia (kJ ≈ kcal, rendimiento ~24 %) o, a pie y con el peso indicado, ecuaciones ACSM de caminar/correr.
+        _kcal(ef) {
+            const prof = this._prof, pw = this.planner.pow, n = prof.n;
+            if (pw && pw.length === n) {
+                let kj = 0, cnt = 0;
+                for (let i = 0; i < n - 1; i++) { const p = pw[i]; if (Number.isFinite(p) && p >= 0 && ef.dts[i] > 0) { kj += p * Math.min(ef.dts[i], 30) / 1000; cnt++; } }
+                if (cnt > n * 0.5) return { kcal: kj, how: 'potencia' };
+            }
+            const W = this._weightSetting();
+            if (!W || !ef.foot) return null;
+            let kcal = 0;
+            for (let i = 0; i < n - 1; i++) {
+                if (!ef.mv[i]) continue;
+                const len = prof.dist[i + 1] - prof.dist[i], dt = ef.dts[i], v = len / dt * 60, g = Math.max(0, (prof.slope[i] + prof.slope[i + 1]) / 200);
+                const vo2 = v * 0.06 > 8 ? 3.5 + 0.2 * v + 0.9 * v * g : 3.5 + 0.1 * v + 1.8 * v * g;   // ml/kg/min (v en m/min; >8 km/h = carrera)
+                kcal += vo2 * W / 1000 * 5 * (Math.min(dt, 60) / 60);
+            }
+            return { kcal, how: 'peso' };
+        }
+
+        _renderEffortTab(body) {
+            const ef = this._effort(), prof = this._prof, ts = this._timeStats();
+            if (!ef) { body.innerHTML = '<div class="ox-note">Este track no trae horas fiables: no se puede calcular el esfuerzo.</div>'; return; }
+            const spd = (v) => comma((v * 3.6).toFixed(1)) + ' km/h', pc = (v) => { const sec = Math.round(1000 / v); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0') + ' /km'; };
+            const sp = ef.foot ? pc : spd;
+            const cards = [];
+            if (ef.vam) cards.push(['VAM en subidas', `${Math.round(ef.vam.v)} m/h`]);
+            if (ef.vam5) cards.push(['Mejor VAM 5 min', `${Math.round(ef.vam5.v)} m/h`]);
+            if (ef.gap) cards.push(['Ritmo ajustado (GAP)', pc(ef.gap.speed)]);
+            if (ef.split) cards.push(['1ª mitad', sp(ef.split.v1)], ['2ª mitad', sp(ef.split.v2)]);
+            if (ef.drift) cards.push(['Deriva de pulso', `${ef.drift.pct >= 0 ? '+' : '−'}${comma(Math.abs(ef.drift.pct).toFixed(1))} %`]);
+            const kc = this._kcal(ef);
+            if (kc) cards.push(['Calorías (estimación)', `≈ ${Math.round(kc.kcal)} kcal`]);
+            let html = cards.length ? `<div class="ox-cards">${cards.map(([l, v]) => `<div class="ox-card"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>` : '';
+            const notes = [];
+            if (ef.vam) notes.push('VAM: metros de ascenso por hora en tramos con pendiente de al menos 5 %.');
+            if (ef.gap) notes.push(`GAP: ritmo equivalente en llano (modelo de Minetti): ${pc(ef.gap.real)} reales frente a ${pc(ef.gap.speed)} ajustado.`);
+            if (ef.split) notes.push(ef.split.pct > 1 ? `Segunda mitad ${comma(ef.split.pct.toFixed(1))} % más lenta (parcial positivo).` : ef.split.pct < -1 ? `Segunda mitad ${comma(Math.abs(ef.split.pct).toFixed(1))} % más rápida (parcial negativo).` : 'Mitades prácticamente iguales.');
+            if (ef.drift) notes.push(`Deriva de pulso: pérdida de eficiencia (velocidad por pulso) entre la 1ª y la 2ª mitad (${Math.round(ef.drift.hr1)} → ${Math.round(ef.drift.hr2)} ppm). Orientativa: la pendiente, el calor o el cansancio también la afectan.`);
+            if (kc) notes.push(kc.how === 'potencia' ? 'Calorías a partir de la potencia medida (1 kJ ≈ 1 kcal). Estimación orientativa.' : 'Calorías estimadas con las ecuaciones ACSM de caminar/correr (gasto bruto). Orientativas (±20–30 %).');
+            notes.forEach((x) => { html += `<div class="ox-note">${x}</div>`; });
+            if (ef.foot && !(kc && kc.how === 'potencia')) html += `<div class="ox-hrmax"><label>Peso <input type="number" id="ox-weight" inputmode="decimal" min="30" max="250" step="0.5" value="${this._weightSetting() || ''}" placeholder="kg"> kg</label><small>Para estimar las calorías (se guarda solo en este dispositivo)</small></div>`;
+            else if (!ef.foot && !kc) html += '<div class="ox-note">Calorías: en bici solo se estiman si el track trae potencia.</div>';
+            if (ef.best.length) {
+                html += '<div class="ox-h">Mejores tramos</div>' + ef.best.map((b, k) => {
+                    const v = b.D / b.sec;
+                    return `<div class="ox-seg" data-hl="${b.a}:${b.b}"><span class="badge" style="background:${ACCENT}">${b.D / 1000} km</span><div class="m"><b>${fmtTime(b.sec)} · ${sp(v)}</b><small>desde el km ${comma((prof.dist[b.a] / 1000).toFixed(1))}</small></div></div>`;
+                }).join('') + '<div class="ox-note">Toca un tramo para verlo en el mapa. Se miden con el tiempo transcurrido, paradas incluidas.</div>';
+            }
+            if (ef.vam5) html += `<div class="ox-h">Mejor subida de 5 min</div><div class="ox-seg" data-hl="${ef.vam5.a}:${ef.vam5.b}"><span class="badge" style="background:${ACCENT}">VAM</span><div class="m"><b>${Math.round(ef.vam5.v)} m/h</b><small>desde el km ${comma((prof.dist[ef.vam5.a] / 1000).toFixed(1))} · +${Math.round(prof.ele[ef.vam5.b] - prof.ele[ef.vam5.a])} m</small></div></div>`;
+            if (!html) html = '<div class="ox-note">No hay datos suficientes para calcular el esfuerzo de este track.</div>';
+            body.innerHTML = html;
+            body.querySelectorAll('[data-hl]').forEach((el) => el.addEventListener('click', () => {
+                const [a, b] = el.dataset.hl.split(':').map(Number), sl = prof.coords.slice(a, b + 1);
+                this._setHighlight(sl); this._fitCoords(sl);
+            }));
+            const wi = body.querySelector('#ox-weight');
+            if (wi) wi.addEventListener('change', () => {
+                const v = parseFloat(String(wi.value).replace(',', '.'));
+                try { if (v >= 30 && v <= 250) localStorage.setItem(WEIGHT_KEY, String(v)); else localStorage.removeItem(WEIGHT_KEY); } catch (_) { /* sin almacenamiento */ }
+                const st = body.scrollTop; this._render(); this._body.scrollTop = st;
+            });
+        }
+
         // Desnivel acumulado con histéresis (ignora oscilaciones menores que 'thr' metros).
         _gainLoss(ele, i0, i1, thr) {
             let up = 0, down = 0, ref = ele[i0];
@@ -2437,6 +2590,7 @@ ${lines}
             const multi = this.planner.routesList.length > 1;
             // Pestañas deslizables: Perfil, Desglose y Subidas siempre; las demás solo si el GPX trae esos datos.
             const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['segments', multi ? 'Comparar' : 'Subidas']];
+            if (this._effort()) tabs.push(['effort', 'Esfuerzo']);
             if (typeof this.planner.listHistory === 'function') tabs.push(['real', 'Comparar']);
             if (this._trkSegs().length > 1) tabs.push(['trksegs', 'Segmentos']);
             if (this._sensorStats('cad')) tabs.push(['cad', 'Cadencia']);
@@ -2466,6 +2620,7 @@ ${lines}
             body.className = this._tab === 'profile' ? '' : 'ox-scroll';
             if (this._tab === 'profile') this._renderProfileTab(body);
             else if (this._tab === 'summary') this._renderSummaryTab(body);
+            else if (this._tab === 'effort') this._renderEffortTab(body);
             else if (this._tab === 'real') this._renderRealTab(body);
             else if (this._tab === 'trksegs') this._renderTrackSegsTab(body);
             else if (this._tab === 'cad' || this._tab === 'pow') this._renderSensorTab(body, this._tab);
