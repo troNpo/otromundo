@@ -756,6 +756,7 @@
             try { this._extrasClose(map); } catch (e) { /* ignorar */ }
             this._clearScrubber();
             this._removeHighlight();
+            this._clearCmp(); this._cmp = null;
             document.removeEventListener('keydown', this._onKey);
             if (map) {
                 map.off('dragstart', this._onMapDrag);
@@ -1098,8 +1099,8 @@
                 else if (!dem.applied) h += '<button type="button" class="pri" id="ox-dem-use">Usar altitud DEM</button>';
                 else h += '<button type="button" id="ox-dem-back">Volver a la altitud del track</button>';
                 h += '</div>';
-                if (dem && dem.applied) h += '<div class="ox-note" style="margin:6px 0 0">Usando altitud DEM (Mapterhorn). Perfil, pendientes, subidas, PDF y KMZ la reflejan.</div>';
-                else if (!dem) h += '<div class="ox-note" style="margin:6px 0 0">Necesita conexión: descarga teselas de terreno y no cambia nada hasta que elijas usarla.</div>';
+                if (dem && dem.applied) h += '<div class="ox-note" style="margin:6px 0 0">Usando altitud DEM de Mapterhorn (mapterhorn.com). Perfil, pendientes, subidas, PDF y KMZ la reflejan.</div>';
+                else if (!dem) h += '<div class="ox-note" style="margin:6px 0 0">Fuente: modelo de terreno abierto de <a href="https://mapterhorn.com" target="_blank" rel="noopener" style="color:#ff8a80">Mapterhorn</a> (tiles.mapterhorn.com). Necesita conexión: descarga teselas de terreno de la zona y no cambia nada hasta que elijas usarla. La precisión depende del modelo (decenas de metros en horizontal y algunos metros en vertical).</div>';
             }
             return h + '</div>';
         }
@@ -1149,6 +1150,251 @@
             pl.currentRouteData.coordinates = nc;
             if (pl.routesList && pl.routesList[0]) pl.routesList[0].coordinates = nc;
             if (pl.segments && pl.segments[0]) pl.segments[0].coordinates = nc;
+        }
+
+        // ---------------------------------------------------------------- comparar con otro track recibido de OruxMaps
+        _cmpXY(coords, lat0, lng0) {
+            const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540, n = coords.length, xy = new Float64Array(n * 2);
+            for (let i = 0; i < n; i++) { xy[2 * i] = (coords[i][0] - lng0) * kx; xy[2 * i + 1] = (coords[i][1] - lat0) * ky; }
+            return xy;
+        }
+
+        // Índice espacial por celdas de 60 m sobre los segmentos de un track.
+        _cmpIndex(xy, dist) {
+            const n = dist.length, CELL = 60, cells = new Map(), key = (cx, cy) => (cx + 100000) * 200003 + (cy + 100000);
+            for (let j = 0; j < n - 1; j++) {
+                const x0 = xy[2 * j], y0 = xy[2 * j + 1], x1 = xy[2 * j + 2], y1 = xy[2 * j + 3];
+                const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 30));
+                let last = null;
+                for (let k = 0; k <= steps; k++) {
+                    const x = x0 + (x1 - x0) * k / steps, y = y0 + (y1 - y0) * k / steps;
+                    const kk = key(Math.floor(x / CELL), Math.floor(y / CELL));
+                    if (kk === last) continue; last = kk;
+                    let a = cells.get(kk); if (!a) cells.set(kk, (a = []));
+                    if (a[a.length - 1] !== j) a.push(j);
+                }
+            }
+            const stamp = new Int32Array(n); let st = 0;
+            const segDist = (px, py, j) => {
+                const x0 = xy[2 * j], y0 = xy[2 * j + 1], dx = xy[2 * j + 2] - x0, dy = xy[2 * j + 3] - y0, L2 = dx * dx + dy * dy;
+                let t = L2 > 0 ? ((px - x0) * dx + (py - y0) * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+                return { d: Math.hypot(px - (x0 + dx * t), py - (y0 + dy * t)), j, t };
+            };
+            const gather = (px, py, ring, maxD) => {
+                st++; const out = [], cx = Math.floor(px / CELL), cy = Math.floor(py / CELL);
+                for (let a = -ring; a <= ring; a++) for (let b = -ring; b <= ring; b++) {
+                    const arr = cells.get(key(cx + a, cy + b)); if (!arr) continue;
+                    for (const j of arr) { if (stamp[j] === st) continue; stamp[j] = st; const r = segDist(px, py, j); if (r.d <= maxD) out.push(r); }
+                }
+                return out;
+            };
+            return { gather };
+        }
+
+        // Empareja cada punto de 'A' con su posición en 'B' (avance monótono) y mide la separación.
+        _cmpMatch(A, B, OFF) {
+            const idx = this._cmpIndex(B.xy, B.dist), n = A.dist.length;
+            const dev = new Float64Array(n), mdb = new Float64Array(n).fill(NaN);
+            let lastDB = null, lastI = -1;
+            for (let i = 0; i < n; i++) {
+                const px = A.xy[2 * i], py = A.xy[2 * i + 1];
+                const c = idx.gather(px, py, 1, OFF);
+                if (c.length) {
+                    let best = c[0], dmin = c[0].d;
+                    for (const r of c) if (r.d < dmin) dmin = r.d;
+                    const dbOf = (r) => B.dist[r.j] + r.t * (B.dist[r.j + 1] - B.dist[r.j]);
+                    if (lastDB !== null) {
+                        const exp = lastDB + (A.dist[i] - A.dist[lastI]);
+                        let bd = Infinity; for (const r of c) { const e = Math.abs(dbOf(r) - exp); if (e < bd) { bd = e; best = r; } }
+                    } else best = c.reduce((m, r) => (r.d < m.d ? r : m), c[0]);
+                    dev[i] = dmin; mdb[i] = dbOf(best); lastDB = mdb[i]; lastI = i;
+                } else {
+                    let d = Infinity;
+                    for (const ring of [2, 4, 8]) { const f = idx.gather(px, py, ring, 600); if (f.length) { d = Math.min(...f.map((r) => r.d)); break; } }
+                    dev[i] = d;
+                }
+            }
+            return { dev, mdb };
+        }
+
+        _cmpRuns(dist, dev, OFF) {
+            const runs = []; let cur = null;
+            for (let i = 0; i < dev.length; i++) {
+                if (dev[i] > OFF) {
+                    if (cur && dist[i] - dist[cur.b] < 50) { cur.b = i; cur.max = Math.max(cur.max, dev[i]); }
+                    else { cur = { a: i, b: i, max: dev[i] }; runs.push(cur); }
+                }
+            }
+            return runs.map((r) => ({ a: Math.max(0, r.a - 1), b: Math.min(dev.length - 1, r.b + 1), max: r.max, len: dist[Math.min(dev.length - 1, r.b + 1)] - dist[Math.max(0, r.a - 1)] }))
+                .filter((r) => r.len >= 100);
+        }
+
+        _cmpStats(prof, tr) {
+            const n = prof.n, out = { dist: prof.total, gain: prof.hasEle ? prof.gain : null, loss: prof.hasEle ? prof.loss : null, max: prof.hasEle ? prof.max : null };
+            const t = tr.times;
+            if (t && t.length === n) {
+                let f = -1, l = -1, cnt = 0;
+                for (let i = 0; i < n; i++) if (Number.isFinite(t[i])) { cnt++; if (f < 0) f = i; l = i; }
+                if (cnt >= n * 0.9 && l > f && t[l] > t[f]) {
+                    const el = (t[l] - t[f]) / 1000, d = prof.dist[l] - prof.dist[f];
+                    if (d / el <= 60) {
+                        let mv = 0;
+                        for (let i = f; i < l; i++) { const dt = (t[i + 1] - t[i]) / 1000; if (dt > 0 && (prof.dist[i + 1] - prof.dist[i]) / dt >= MOVING_MIN_MS) mv += dt; }
+                        out.elapsed = el; out.moving = mv; out.avgMoving = mv > 0 ? d / mv : null; out.t0 = f;
+                    }
+                }
+            }
+            const mean = (a, ok) => { if (!a || a.length !== n) return null; let s = 0, c = 0; for (let i = 0; i < n; i++) if (Number.isFinite(a[i]) && ok(a[i])) { s += a[i]; c++; } return c >= n * 0.5 ? s / c : null; };
+            out.hr = mean(tr.hr, (v) => v >= 30 && v <= 230); out.pow = mean(tr.pow, (v) => v >= 0); out.cad = mean(tr.cad, (v) => v >= 0);
+            return out;
+        }
+
+        _cmpCompute(tb) {
+            const OFF = 30, pa = this._prof, pl = this.planner;
+            const pbf = this._getProfile(tb.coords);
+            const lat0 = pa.coords[0][1], lng0 = pa.coords[0][0];
+            const A = { dist: pa.dist, xy: this._cmpXY(pa.coords, lat0, lng0) };
+            const B = { dist: pbf.dist, xy: this._cmpXY(tb.coords, lat0, lng0) };
+            const ma = this._cmpMatch(A, B, OFF), mb = this._cmpMatch(B, A, OFF);
+            const covered = (dist, dev) => { let c = 0; for (let i = 0; i < dev.length - 1; i++) if (dev[i] <= OFF) c += dist[i + 1] - dist[i]; return dist[dist.length - 1] > 0 ? c / dist[dist.length - 1] : 0; };
+            const res = {
+                tb, pb: pbf, sa: this._cmpStats(pa, { times: pl.times, hr: pl.hr, pow: pl.pow, cad: pl.cad }), sb: this._cmpStats(pbf, tb),
+                covA: covered(pa.dist, ma.dev), covB: covered(pbf.dist, mb.dev),
+                runsA: this._cmpRuns(pa.dist, ma.dev, OFF), runsB: this._cmpRuns(pbf.dist, mb.dev, OFF), series: null
+            };
+            // diferencia de tiempo a lo largo del tramo común (referida al primer punto emparejado)
+            const ta = pl.times, tbT = tb.times;
+            if (res.sa.elapsed && res.sb.elapsed) {
+                const tBat = (d) => {
+                    const j = Math.min(floorIdx(pbf.dist, d), pbf.n - 2), a = tbT[j], b = tbT[j + 1];
+                    if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+                    const span = pbf.dist[j + 1] - pbf.dist[j];
+                    return a + (b - a) * (span > 0 ? (d - pbf.dist[j]) / span : 0);
+                };
+                let a0 = null, b0 = null; const ser = [];
+                for (let i = 0; i < pa.n; i++) {
+                    if (!Number.isFinite(ma.mdb[i]) || !Number.isFinite(ta[i])) continue;
+                    const tbv = tBat(ma.mdb[i]); if (!Number.isFinite(tbv)) continue;
+                    if (a0 === null) { a0 = ta[i]; b0 = tbv; }
+                    ser.push([pa.dist[i], ((ta[i] - a0) - (tbv - b0)) / 1000]);
+                }
+                if (ser.length >= 10) {
+                    const stp = Math.max(1, Math.floor(ser.length / 400));
+                    res.series = ser.filter((_, k) => k % stp === 0 || k === ser.length - 1);
+                    res.dtEnd = ser[ser.length - 1][1];
+                    res.dtMax = Math.max(...ser.map((q) => q[1])); res.dtMin = Math.min(...ser.map((q) => q[1]));
+                }
+            }
+            return res;
+        }
+
+        _drawCmp() {
+            const map = window.map, c = this._cmp; if (!map) return;
+            if (!c || !c.tb) { this._clearCmp(); return; }
+            const data = { type: 'Feature', geometry: { type: 'LineString', coordinates: c.tb.coords.map((p) => [p[0], p[1]]) } };
+            const src = map.getSource('ox-cmp-src');
+            if (src) src.setData(data); else map.addSource('ox-cmp-src', { type: 'geojson', data });
+            if (!map.getLayer('ox-cmp-line')) map.addLayer({ id: 'ox-cmp-line', type: 'line', source: 'ox-cmp-src',
+                layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4fc3f7', 'line-width': 3.5, 'line-opacity': 0.95 } });
+        }
+        _clearCmp() {
+            const map = window.map; if (!map) return;
+            try {
+                if (map.getLayer('ox-cmp-line')) map.removeLayer('ox-cmp-line');
+                if (map.getSource('ox-cmp-src')) map.removeSource('ox-cmp-src');
+            } catch (_) { /* estilo en recarga */ }
+        }
+
+        _cmpCanvas(body, h) {
+            const cv = document.createElement('canvas'), W = Math.max(200, body.clientWidth - 24), dpr = window.devicePixelRatio || 1;
+            cv.className = 'ox-cmp-cv'; cv.style.height = h + 'px'; cv.width = W * dpr; cv.height = h * dpr;
+            const g = cv.getContext('2d'); g.scale(dpr, dpr);
+            return { cv, g, W, h };
+        }
+
+        _renderRealTab(body) {
+            const pl = this.planner, c = this._cmp;
+            const fmtDate = (ts) => { try { return new Date(ts).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
+            body.innerHTML = '<div class="ox-note">Elige otro track que hayas enviado antes desde OruxMaps para compararlo con este. Los tracks recibidos se guardan solo en este dispositivo (los 10 últimos).</div><div id="ox-hist"><div class="ox-note">Cargando…</div></div><div id="ox-cmp-res"></div>';
+            const histEl = body.querySelector('#ox-hist'), resEl = body.querySelector('#ox-cmp-res');
+            Promise.resolve(pl.listHistory()).then((list) => {
+                if (!this.isOpen || this._tab !== 'real') return;
+                if (!list.length) { histEl.innerHTML = '<div class="ox-note">Aún no hay otros tracks guardados. Envía otro track desde OruxMaps y vuelve aquí para compararlos.</div>'; return; }
+                histEl.innerHTML = list.map((h) => `<div class="ox-seg${c && c.id === h.id ? ' active' : ''}" data-h="${esc(h.id)}"><div class="m"><b>${esc(h.name || 'Track')}</b><small>${esc(fmtDate(h.ts))}${h.km ? ' · ' + fmtKm(h.km * 1000) : ''}</small></div><div class="n"><span>${c && c.id === h.id ? 'Comparando' : 'Comparar'}</span></div></div>`).join('')
+                    + '<div class="ox-q" style="padding:6px 10px"><div class="qd" style="margin:0"><button type="button" id="ox-hist-clear">Borrar historial de este dispositivo</button></div></div>';
+                histEl.querySelectorAll('[data-h]').forEach((el) => el.addEventListener('click', async () => {
+                    const id = el.dataset.h;
+                    if (this._cmp && this._cmp.id === id) { this._cmp = null; this._clearCmp(); this._render(); return; }
+                    el.querySelector('.n span').textContent = 'Calculando…';
+                    try {
+                        const tb = await pl.loadHistory(id);
+                        await new Promise((r) => setTimeout(r, 20));
+                        const res = this._cmpCompute(tb); res.id = id; this._cmp = res;
+                    } catch (err) { pl.showToast('No se pudo comparar: ' + (err && err.message ? err.message : err)); this._cmp = null; }
+                    if (this.isOpen && this._tab === 'real') this._render();
+                }));
+                const clr = histEl.querySelector('#ox-hist-clear');
+                if (clr) clr.addEventListener('click', async () => {
+                    if (!window.confirm('¿Borrar los tracks guardados para comparar?')) return;
+                    try { await pl.clearHistory(); } catch (_) { /* ignorar */ }
+                    this._cmp = null; this._clearCmp(); if (this.isOpen) this._render();
+                });
+            }).catch(() => { histEl.innerHTML = '<div class="ox-note">No se pudo leer el historial de este dispositivo.</div>'; });
+            if (!c) { this._clearCmp(); return; }
+            this._drawCmp();
+            const sa = c.sa, sb = c.sb, pa = this._prof, pb = c.pb;
+            const sg = (v, f) => (v >= 0 ? '+' : '−') + f(Math.abs(v));
+            const rows = [];
+            const row = (l, va, vb, d) => { if (va == null || vb == null) return; rows.push(`<div class="ox-cmp-row"><span class="l">${l}</span><span class="v">${va.t}</span><span class="v">${vb.t}</span><span class="d">${d}</span></div>`); };
+            const km = (m) => ({ t: fmtKm(m), v: m }), mm = (m) => ({ t: Math.round(m) + ' m', v: m }), tm = (x) => ({ t: fmtTime(x), v: x });
+            row('Distancia', km(sa.dist), km(sb.dist), sg(sa.dist - sb.dist, (v) => fmtKm(v)));
+            row('Desnivel +', sa.gain == null ? null : mm(sa.gain), sb.gain == null ? null : mm(sb.gain), sa.gain == null || sb.gain == null ? '' : sg(sa.gain - sb.gain, (v) => Math.round(v) + ' m'));
+            row('Desnivel −', sa.loss == null ? null : mm(sa.loss), sb.loss == null ? null : mm(sb.loss), sa.loss == null || sb.loss == null ? '' : sg(sa.loss - sb.loss, (v) => Math.round(v) + ' m'));
+            row('Altitud máx.', sa.max == null ? null : mm(sa.max), sb.max == null ? null : mm(sb.max), sa.max == null || sb.max == null ? '' : sg(sa.max - sb.max, (v) => Math.round(v) + ' m'));
+            row('Tiempo', sa.elapsed ? tm(sa.elapsed) : null, sb.elapsed ? tm(sb.elapsed) : null, sa.elapsed && sb.elapsed ? sg(sa.elapsed - sb.elapsed, fmtTime) : '');
+            row('En movimiento', sa.moving ? tm(sa.moving) : null, sb.moving ? tm(sb.moving) : null, sa.moving && sb.moving ? sg(sa.moving - sb.moving, fmtTime) : '');
+            const sp = (v) => ({ t: comma((v * 3.6).toFixed(1)) + ' km/h' });
+            row('Vel. media mov.', sa.avgMoving ? sp(sa.avgMoving) : null, sb.avgMoving ? sp(sb.avgMoving) : null, sa.avgMoving && sb.avgMoving ? sg((sa.avgMoving - sb.avgMoving) * 3.6, (v) => comma(v.toFixed(1)) + ' km/h') : '');
+            const un = (v, u) => ({ t: Math.round(v) + ' ' + u });
+            row('Pulso medio', sa.hr == null ? null : un(sa.hr, 'ppm'), sb.hr == null ? null : un(sb.hr, 'ppm'), sa.hr == null || sb.hr == null ? '' : sg(sa.hr - sb.hr, (v) => Math.round(v) + ' ppm'));
+            row('Potencia media', sa.pow == null ? null : un(sa.pow, 'W'), sb.pow == null ? null : un(sb.pow, 'W'), sa.pow == null || sb.pow == null ? '' : sg(sa.pow - sb.pow, (v) => Math.round(v) + ' W'));
+            row('Cadencia media', sa.cad == null ? null : un(sa.cad, 'rpm'), sb.cad == null ? null : un(sb.cad, 'rpm'), sa.cad == null || sb.cad == null ? '' : sg(sa.cad - sb.cad, (v) => Math.round(v) + ' rpm'));
+            const nm = (x) => esc(String(x || 'Track').slice(0, 14));
+            let html = `<div class="ox-h">Comparación</div><div class="ox-cmp-row hd"><span></span><span><i style="background:${ACCENT}"></i>${nm(pl.trackName)}</span><span><i style="background:#4fc3f7"></i>${nm(c.tb.name)}</span><span style="text-align:right">Dif.</span></div>${rows.join('')}`;
+            html += '<div class="ox-note">La diferencia es «este track − el comparado».</div>';
+            html += `<div class="ox-h">Cobertura</div><div class="ox-note" style="color:#ddd">Con el comparado recorres el <b>${Math.round(c.covA * 100)} %</b> de este track, y este cubre el <b>${Math.round(c.covB * 100)} %</b> del comparado (a menos de 30 m de distancia).</div>`;
+            if (c.series) html += `<div class="ox-h">Perfil superpuesto</div><div id="ox-cmp-elev"></div><div class="ox-h">Diferencia de tiempo en el tramo común</div><div id="ox-cmp-dt"></div><div class="ox-note">Sube = vas más lento que el comparado. Al final del tramo común: <b style="color:#fff">${c.dtEnd >= 0 ? '+' : '−'}${fmtTime(Math.abs(c.dtEnd))}</b> (máx. ${c.dtMax > 0 ? '+' : ''}${fmtTime(Math.abs(c.dtMax))}${c.dtMax < 0 ? ' a favor' : ''}, mín. ${c.dtMin < 0 ? '−' : '+'}${fmtTime(Math.abs(c.dtMin))}).</div>`;
+            else html += '<div class="ox-h">Perfil superpuesto</div><div id="ox-cmp-elev"></div>';
+            const runList = (runs, who, color) => runs.length ? runs.map((r, k) => `<div class="ox-seg" data-run="${who}:${k}"><span class="badge" style="background:${color}">${k + 1}</span><div class="m"><b>km ${comma(((who === 'a' ? pa : pb).dist[r.a] / 1000).toFixed(1))} · ${fmtKm(r.len)}</b><small>${Number.isFinite(r.max) && r.max < 600 ? 'hasta ' + Math.round(r.max) + ' m de separación' : 'más de 600 m de separación'}</small></div></div>`).join('') : '<div class="ox-note">Ningún tramo de 100 m o más fuera de la otra ruta.</div>';
+            html += `<div class="ox-h">Tramos de este track fuera del comparado</div>${runList(c.runsA, 'a', ACCENT)}<div class="ox-h">Tramos del comparado que no recorres aquí</div>${runList(c.runsB, 'b', '#4fc3f7')}`;
+            resEl.innerHTML = html;
+            // gráficas
+            const eEl = resEl.querySelector('#ox-cmp-elev');
+            if (eEl && pa.hasEle && pb.hasEle) {
+                const { cv, g, W, h } = this._cmpCanvas(body, 130); eEl.appendChild(cv);
+                const D = Math.max(pa.total, pb.total), lo = Math.min(pa.min, pb.min), hi = Math.max(pa.max, pb.max, lo + 10);
+                const draw = (p, col) => {
+                    const st = Math.max(1, Math.floor(p.n / 500)); g.beginPath();
+                    for (let i = 0; i < p.n; i += st) { const x = p.dist[i] / D * (W - 8) + 4, y = h - 6 - (p.ele[i] - lo) / (hi - lo) * (h - 12); i ? g.lineTo(x, y) : g.moveTo(x, y); }
+                    g.lineWidth = 2; g.strokeStyle = col; g.lineJoin = 'round'; g.stroke();
+                };
+                draw(pb, '#4fc3f7'); draw(pa, ACCENT);
+                g.fillStyle = '#999'; g.font = '10px sans-serif'; g.fillText(Math.round(hi) + ' m', 6, 11); g.fillText(Math.round(lo) + ' m', 6, h - 8);
+            } else if (eEl) eEl.innerHTML = '<div class="ox-note">Falta la altitud en alguno de los dos tracks.</div>';
+            const tEl = resEl.querySelector('#ox-cmp-dt');
+            if (tEl && c.series) {
+                const { cv, g, W, h } = this._cmpCanvas(body, 110); tEl.appendChild(cv);
+                const ser = c.series, d0 = ser[0][0], d1 = ser[ser.length - 1][0] || 1, m = Math.max(30, Math.abs(c.dtMax), Math.abs(c.dtMin));
+                const X = (d) => 4 + (d - d0) / Math.max(1, d1 - d0) * (W - 8), Y = (v) => h / 2 - v / m * (h / 2 - 8);
+                g.strokeStyle = 'rgba(255,255,255,.3)'; g.lineWidth = 1; g.beginPath(); g.moveTo(4, h / 2); g.lineTo(W - 4, h / 2); g.stroke();
+                g.beginPath(); g.moveTo(X(ser[0][0]), h / 2); ser.forEach((q) => g.lineTo(X(q[0]), Y(q[1]))); g.lineTo(X(ser[ser.length - 1][0]), h / 2); g.closePath();
+                g.globalAlpha = 0.25; g.fillStyle = '#ffb74d'; g.fill(); g.globalAlpha = 1;
+                g.beginPath(); ser.forEach((q, k) => (k ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1])))); g.lineWidth = 2; g.strokeStyle = '#ffb74d'; g.stroke();
+            }
+            resEl.querySelectorAll('[data-run]').forEach((el) => el.addEventListener('click', () => {
+                const [who, k] = el.dataset.run.split(':'), r = (who === 'a' ? c.runsA : c.runsB)[+k], co = who === 'a' ? pa.coords : pb.coords;
+                const slice = co.slice(r.a, r.b + 1); this._setHighlight(slice); this._fitCoords(slice);
+            }));
         }
 
         // Desnivel acumulado con histéresis (ignora oscilaciones menores que 'thr' metros).
@@ -1313,6 +1559,10 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-seg .m{flex:1;min-width:0}.ox-seg .m small{display:block;color:#999;font-size:.66rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ox-seg .n{text-align:right;white-space:nowrap}.ox-seg .n small{display:block;color:#aaa;font-size:.68rem}
 .ox-note{font-size:.7rem;color:#888;margin:6px 0}
+.ox-cmp-row{display:grid;grid-template-columns:1.25fr 1fr 1fr .9fr;gap:4px;font-size:.74rem;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.07);align-items:baseline}
+.ox-cmp-row.hd{font-weight:700;border-bottom:1px solid rgba(255,255,255,.25)}.ox-cmp-row .l{color:#9aa}.ox-cmp-row .d{color:#ffb74d;text-align:right}
+.ox-cmp-row .v{color:#fff}.ox-cmp-row.hd i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
+.ox-cmp-cv{width:100%;display:block;margin:6px 0;border-radius:8px;background:rgba(255,255,255,.04)}
 .ox-q{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 10px;margin:8px 0;font-size:.76rem;color:#ddd}
 .ox-q ul{margin:4px 0 4px 16px;padding:0}.ox-q li{margin:2px 0}
 .ox-q.ok{border-color:rgba(129,199,132,.45)}.ox-q.warn{border-color:rgba(255,183,77,.5)}
@@ -2095,6 +2345,7 @@ ${lines}
             const multi = this.planner.routesList.length > 1;
             // Pestañas deslizables: Perfil, Desglose y Subidas siempre; las demás solo si el GPX trae esos datos.
             const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['segments', multi ? 'Comparar' : 'Subidas']];
+            if (typeof this.planner.listHistory === 'function') tabs.push(['real', 'Comparar']);
             if (this._trkSegs().length > 1) tabs.push(['trksegs', 'Segmentos']);
             if (this._sensorStats('cad')) tabs.push(['cad', 'Cadencia']);
             if (this._sensorStats('pow')) tabs.push(['pow', 'Potencia']);
@@ -2116,12 +2367,14 @@ ${lines}
             this._selectedSeg = null;
             this._selectedClimb = null;
             this._removeHighlight();
+            if (this._tab !== 'real') this._clearCmp();
 
             const body = this._body;
             body.innerHTML = '';
             body.className = this._tab === 'profile' ? '' : 'ox-scroll';
             if (this._tab === 'profile') this._renderProfileTab(body);
             else if (this._tab === 'summary') this._renderSummaryTab(body);
+            else if (this._tab === 'real') this._renderRealTab(body);
             else if (this._tab === 'trksegs') this._renderTrackSegsTab(body);
             else if (this._tab === 'cad' || this._tab === 'pow') this._renderSensorTab(body, this._tab);
             else if (this._tab === 'temp') this._renderTempTab(body);
@@ -5077,6 +5330,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
         refreshSlopeLayer() {
             const map = window.map;
+            try { if (this._tab === 'real') this._drawCmp(); } catch (_) { /* estilo en recarga */ }
             try {
                 if (map && this._colorMode && this.isOpen !== false) {
                     const data = this._colorMode === 'hr' ? this._hrData() : this._slopeData();
@@ -5265,10 +5519,44 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     }
 
     // ---- "Planificador virtual": la única interfaz que el motor necesita ------------------------
+    // ---- Historial local de tracks recibidos (BD aparte: no toca la bandeja que escribe orux-sw.js) ------------
+    const HDB = 'otromundo-orux-history', HSTORE = 'tracks', HMAX = 10;
+    function openHist() {
+        return new Promise((resolve, reject) => {
+            const rq = indexedDB.open(HDB, 1);
+            rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains(HSTORE)) rq.result.createObjectStore(HSTORE, { keyPath: 'id' }); };
+            rq.onsuccess = () => resolve(rq.result);
+            rq.onerror = () => reject(rq.error);
+        });
+    }
+    const histTx = (db, mode, fn) => new Promise((resolve, reject) => {
+        const tx = db.transaction(HSTORE, mode), st = tx.objectStore(HSTORE); let out;
+        try { out = fn(st); } catch (e) { db.close(); reject(e); return; }
+        tx.oncomplete = () => { db.close(); resolve(out && out.result !== undefined ? out.result : out); };
+        tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+    });
+    async function histAll() { const db = await openHist(); return histTx(db, 'readonly', (st) => st.getAll()); }
+    async function histSave(rec) {
+        let all = [];
+        try { all = await histAll(); } catch (_) { /* sin lista */ }
+        const keep = all.filter((x) => x.id !== rec.id).sort((a, b) => b.ts - a.ts).slice(HMAX - 1);
+        const db = await openHist();
+        await histTx(db, 'readwrite', (st) => { keep.forEach((x) => st.delete(x.id)); st.put(rec); });
+    }
+    async function histClear() { const db = await openHist(); return histTx(db, 'readwrite', (st) => st.clear()); }
+
     function makeVirtualPlanner(track) {
         const coords = track.coords;
         return {
             trackName: track.name,
+            histId: track.histId || null,
+            listHistory: async () => (await histAll()).filter((x) => x.id !== track.histId).sort((a, b) => b.ts - a.ts).map((x) => ({ id: x.id, name: x.name, ts: x.ts, km: x.km })),
+            loadHistory: async (id) => {
+                const rec = (await histAll()).find((x) => x.id === id);
+                if (!rec) throw new Error('Ya no está en el historial');
+                const t = parseGpx(rec.gpx); if (!t.name) t.name = rec.name; return t;
+            },
+            clearHistory: () => histClear(),
             sourceGpx: track.source || '',
             activity: track.activity || '',
             trackSegs: track.trackSegs || [],   // segmentos (<trkseg>) del GPX: [{name, a, b}] sobre los puntos
@@ -5503,6 +5791,12 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const track = parseGpx(rec.gpx);
             track.source = rec.gpx;   // GPX original: se clona al exportar para no perder sensores ni extensiones
             if (!track.name && rec.filename) track.name = String(rec.filename).replace(/\.gpx$/i, '');
+            try {   // historial local para poder comparar con otros tracks recibidos
+                const c0 = track.coords[0], cN = track.coords[track.coords.length - 1];
+                track.histId = [String(rec.gpx).length, c0[0].toFixed(5), c0[1].toFixed(5), cN[0].toFixed(5), cN[1].toFixed(5)].join('|');
+                let km = 0; for (let i = 1; i < track.coords.length; i++) { const a = track.coords[i - 1], b = track.coords[i], k = Math.PI / 180; km += 6371000 * Math.hypot((b[1] - a[1]) * k, (b[0] - a[0]) * k * Math.cos(a[1] * k)); }
+                await histSave({ id: track.histId, name: track.name || 'Track', ts: Date.now(), km: km / 1000, gpx: String(rec.gpx) });
+            } catch (e) { /* sin historial el análisis sigue igual */ }
             map = await waitForMap();
 
             injectBootStyles();
