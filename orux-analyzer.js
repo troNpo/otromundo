@@ -505,6 +505,7 @@
     const HR_ZONE_COLORS = ['#64b5f6', '#66bb6a', '#ffee58', '#ffa726', '#ef5350'];
     const HR_COLOR = '#ff4081';                 // curva de pulso sobre el perfil
     const WEIGHT_KEY = 'otromundo_orux_weight';   // peso (kg) para la estimación de calorías
+    const SPEED_COLORS = ['#757575', '#3b82f6', '#22d3ee', '#4ade80', '#facc15', '#ef4444'];   // parado, lento … rápido
     const HR_KEY = 'otromundo_orux_hrmax';      // FC máxima elegida por el usuario
     const hrZoneOf = (v, M) => { const f = v / M; return f < 0.6 ? 0 : f < 0.7 ? 1 : f < 0.8 ? 2 : f < 0.9 ? 3 : 4; };
     const VMAX_WINDOW_S = 20;   // la velocidad máxima se mide en ventanas de ≥20 s para no contar saltos del GPS (con 20 s coincide con la de Orux: 35,54 vs 35,51 km/h)
@@ -651,7 +652,8 @@
             this._tab = 'profile';
             this._paceKmh = PACES[0].kmh;
             try { this._fillOn = localStorage.getItem('ox-fill') !== '0'; } catch (_) { this._fillOn = true; }
-            this._colorMode = '';      // color del track en el mapa: '' | 'slope' | 'hr'
+            this._colorMode = '';      // color del track en el mapa: '' | 'slope' | 'hr' | 'speed'
+            this._kmMarks = false;
             try { this._hrChart = localStorage.getItem('otromundo_orux_hrchart') !== '0'; } catch (_) { this._hrChart = true; }
             this._unitPref = 'auto';   // 'auto' | 'pace' (min/km) | 'speed' (km/h)
             this._segMode = 'climbs';  // pestaña Subidas: 'climbs' | 'descents' | 'km'
@@ -1139,8 +1141,9 @@
                 this._setCoords(this._elevBase); this._elevBase = null;
                 if (this._dem) this._dem.applied = false;
             }
-            this._geo = null; this._hrFC = null; this._selectedClimb = null;
+            this._geo = null; this._hrFC = null; this._slopeFC = null; this._selectedClimb = null;
             this._refreshData();
+            this._kmMarksRefresh();
             try { this.refreshSlopeLayer(); } catch (_) { /* sin mapa */ }
             const txt = document.getElementById('ox-mini-txt'), prof = this._prof;
             if (txt && !txt.dataset.live && prof) txt.textContent = `${fmtKm(prof.total)}` + (prof.hasEle ? ` · +${Math.round(prof.gain)} m / -${Math.round(prof.loss)} m` : '');
@@ -1296,7 +1299,7 @@
             const src = map.getSource('ox-cmp-src');
             if (src) src.setData(data); else map.addSource('ox-cmp-src', { type: 'geojson', data });
             if (!map.getLayer('ox-cmp-line')) map.addLayer({ id: 'ox-cmp-line', type: 'line', source: 'ox-cmp-src',
-                layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#4fc3f7', 'line-width': 3.5, 'line-opacity': 0.95 } });
+                layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#b388ff', 'line-width': 3.5, 'line-opacity': 0.95 } });
         }
         _clearCmp() {
             const map = window.map; if (!map) return;
@@ -1304,6 +1307,27 @@
                 if (map.getLayer('ox-cmp-line')) map.removeLayer('ox-cmp-line');
                 if (map.getSource('ox-cmp-src')) map.removeSource('ox-cmp-src');
             } catch (_) { /* estilo en recarga */ }
+        }
+
+        _cmpRows(c) {
+            const sa = c.sa, sb = c.sb;
+            const sg = (v, f) => (v >= 0 ? '+' : '−') + f(Math.abs(v));
+            const rows = [];
+            const row = (l, va, vb, d) => { if (va == null || vb == null) return; rows.push([l, va.t, vb.t, d]); };
+            const km = (m) => ({ t: fmtKm(m), v: m }), mm = (m) => ({ t: Math.round(m) + ' m', v: m }), tm = (x) => ({ t: fmtTime(x), v: x });
+            row('Distancia', km(sa.dist), km(sb.dist), sg(sa.dist - sb.dist, (v) => fmtKm(v)));
+            row('Desnivel +', sa.gain == null ? null : mm(sa.gain), sb.gain == null ? null : mm(sb.gain), sa.gain == null || sb.gain == null ? '' : sg(sa.gain - sb.gain, (v) => Math.round(v) + ' m'));
+            row('Desnivel −', sa.loss == null ? null : mm(sa.loss), sb.loss == null ? null : mm(sb.loss), sa.loss == null || sb.loss == null ? '' : sg(sa.loss - sb.loss, (v) => Math.round(v) + ' m'));
+            row('Altitud máx.', sa.max == null ? null : mm(sa.max), sb.max == null ? null : mm(sb.max), sa.max == null || sb.max == null ? '' : sg(sa.max - sb.max, (v) => Math.round(v) + ' m'));
+            row('Tiempo', sa.elapsed ? tm(sa.elapsed) : null, sb.elapsed ? tm(sb.elapsed) : null, sa.elapsed && sb.elapsed ? sg(sa.elapsed - sb.elapsed, fmtTime) : '');
+            row('En movimiento', sa.moving ? tm(sa.moving) : null, sb.moving ? tm(sb.moving) : null, sa.moving && sb.moving ? sg(sa.moving - sb.moving, fmtTime) : '');
+            const sp = (v) => ({ t: comma((v * 3.6).toFixed(1)) + ' km/h' });
+            row('Vel. media mov.', sa.avgMoving ? sp(sa.avgMoving) : null, sb.avgMoving ? sp(sb.avgMoving) : null, sa.avgMoving && sb.avgMoving ? sg((sa.avgMoving - sb.avgMoving) * 3.6, (v) => comma(v.toFixed(1)) + ' km/h') : '');
+            const un = (v, u) => ({ t: Math.round(v) + ' ' + u });
+            row('Pulso medio', sa.hr == null ? null : un(sa.hr, 'ppm'), sb.hr == null ? null : un(sb.hr, 'ppm'), sa.hr == null || sb.hr == null ? '' : sg(sa.hr - sb.hr, (v) => Math.round(v) + ' ppm'));
+            row('Potencia media', sa.pow == null ? null : un(sa.pow, 'W'), sb.pow == null ? null : un(sb.pow, 'W'), sa.pow == null || sb.pow == null ? '' : sg(sa.pow - sb.pow, (v) => Math.round(v) + ' W'));
+            row('Cadencia media', sa.cad == null ? null : un(sa.cad, 'rpm'), sb.cad == null ? null : un(sb.cad, 'rpm'), sa.cad == null || sb.cad == null ? '' : sg(sa.cad - sb.cad, (v) => Math.round(v) + ' rpm'));
+            return rows;
         }
 
         _renderRealTab(body) {
@@ -1345,30 +1369,15 @@
             if (!c) { this._clearCmp(); return; }
             this._drawCmp();
             const sa = c.sa, sb = c.sb, pa = this._prof, pb = c.pb;
-            const sg = (v, f) => (v >= 0 ? '+' : '−') + f(Math.abs(v));
-            const rows = [];
-            const row = (l, va, vb, d) => { if (va == null || vb == null) return; rows.push(`<div class="ox-cmp-row"><span class="l">${l}</span><span class="v">${va.t}</span><span class="v">${vb.t}</span><span class="d">${d}</span></div>`); };
-            const km = (m) => ({ t: fmtKm(m), v: m }), mm = (m) => ({ t: Math.round(m) + ' m', v: m }), tm = (x) => ({ t: fmtTime(x), v: x });
-            row('Distancia', km(sa.dist), km(sb.dist), sg(sa.dist - sb.dist, (v) => fmtKm(v)));
-            row('Desnivel +', sa.gain == null ? null : mm(sa.gain), sb.gain == null ? null : mm(sb.gain), sa.gain == null || sb.gain == null ? '' : sg(sa.gain - sb.gain, (v) => Math.round(v) + ' m'));
-            row('Desnivel −', sa.loss == null ? null : mm(sa.loss), sb.loss == null ? null : mm(sb.loss), sa.loss == null || sb.loss == null ? '' : sg(sa.loss - sb.loss, (v) => Math.round(v) + ' m'));
-            row('Altitud máx.', sa.max == null ? null : mm(sa.max), sb.max == null ? null : mm(sb.max), sa.max == null || sb.max == null ? '' : sg(sa.max - sb.max, (v) => Math.round(v) + ' m'));
-            row('Tiempo', sa.elapsed ? tm(sa.elapsed) : null, sb.elapsed ? tm(sb.elapsed) : null, sa.elapsed && sb.elapsed ? sg(sa.elapsed - sb.elapsed, fmtTime) : '');
-            row('En movimiento', sa.moving ? tm(sa.moving) : null, sb.moving ? tm(sb.moving) : null, sa.moving && sb.moving ? sg(sa.moving - sb.moving, fmtTime) : '');
-            const sp = (v) => ({ t: comma((v * 3.6).toFixed(1)) + ' km/h' });
-            row('Vel. media mov.', sa.avgMoving ? sp(sa.avgMoving) : null, sb.avgMoving ? sp(sb.avgMoving) : null, sa.avgMoving && sb.avgMoving ? sg((sa.avgMoving - sb.avgMoving) * 3.6, (v) => comma(v.toFixed(1)) + ' km/h') : '');
-            const un = (v, u) => ({ t: Math.round(v) + ' ' + u });
-            row('Pulso medio', sa.hr == null ? null : un(sa.hr, 'ppm'), sb.hr == null ? null : un(sb.hr, 'ppm'), sa.hr == null || sb.hr == null ? '' : sg(sa.hr - sb.hr, (v) => Math.round(v) + ' ppm'));
-            row('Potencia media', sa.pow == null ? null : un(sa.pow, 'W'), sb.pow == null ? null : un(sb.pow, 'W'), sa.pow == null || sb.pow == null ? '' : sg(sa.pow - sb.pow, (v) => Math.round(v) + ' W'));
-            row('Cadencia media', sa.cad == null ? null : un(sa.cad, 'rpm'), sb.cad == null ? null : un(sb.cad, 'rpm'), sa.cad == null || sb.cad == null ? '' : sg(sa.cad - sb.cad, (v) => Math.round(v) + ' rpm'));
+            const rows = this._cmpRows(c).map(([l, a, b, d]) => `<div class="ox-cmp-row"><span class="l">${l}</span><span class="v">${a}</span><span class="v">${b}</span><span class="d">${d}</span></div>`);
             const nm = (x) => esc(String(x || 'Track').slice(0, 14));
-            let html = `<div class="ox-h">Comparación</div><div class="ox-cmp-row hd"><span></span><span><i style="background:${ACCENT}"></i>${nm(pl.trackName)}</span><span><i style="background:#4fc3f7"></i>${nm(c.tb.name)}</span><span style="text-align:right">Dif.</span></div>${rows.join('')}`;
+            let html = `<div class="ox-h">Comparación</div><div class="ox-cmp-row hd"><span></span><span><i style="background:${ACCENT}"></i>${nm(pl.trackName)}</span><span><i style="background:#b388ff"></i>${nm(c.tb.name)}</span><span style="text-align:right">Dif.</span></div>${rows.join('')}`;
             html += '<div class="ox-note">La diferencia es «este track − el comparado».</div>';
             const low = Math.min(c.covA, c.covB) < 0.5;
             html += `<div class="ox-h">Cobertura</div>${low ? '<div class="ox-q warn"><div class="qh">Parecen rutas distintas</div><div class="ox-note" style="margin:2px 0;color:#ddd">Menos de la mitad de un track coincide con el otro (a menos de 30 m). La diferencia de tiempo y las comparaciones punto a punto no son fiables; los totales (distancia, desnivel, ritmo medio) siguen siendo válidos.</div></div>' : ''}<div class="ox-note" style="color:#ddd">Con el comparado recorres el <b>${Math.round(c.covA * 100)} %</b> de este track, y este cubre el <b>${Math.round(c.covB * 100)} %</b> del comparado (a menos de 30 m de distancia).</div>`;
             html += `<div class="ox-h">Gráficas comparadas</div><div id="ox-cmp-car"></div>`;
             const runList = (runs, who, color) => runs.length ? runs.map((r, k) => `<div class="ox-seg" data-run="${who}:${k}"><span class="badge" style="background:${color}">${k + 1}</span><div class="m"><b>km ${comma(((who === 'a' ? pa : pb).dist[r.a] / 1000).toFixed(1))} · ${fmtKm(r.len)}</b><small>${Number.isFinite(r.max) && r.max < 600 ? 'hasta ' + Math.round(r.max) + ' m de separación' : 'más de 600 m de separación'}</small></div></div>`).join('') : '<div class="ox-note">Ningún tramo de 100 m o más fuera de la otra ruta.</div>';
-            html += `<div class="ox-h">Tramos de este track fuera del comparado</div>${runList(c.runsA, 'a', ACCENT)}<div class="ox-h">Tramos del comparado que no recorres aquí</div>${runList(c.runsB, 'b', '#4fc3f7')}`;
+            html += `<div class="ox-h">Tramos de este track fuera del comparado</div>${runList(c.runsA, 'a', ACCENT)}<div class="ox-h">Tramos del comparado que no recorres aquí</div>${runList(c.runsB, 'b', '#b388ff')}`;
             resEl.innerHTML = html;
             this._cmpCarousel(resEl.querySelector('#ox-cmp-car'), body);
             resEl.querySelectorAll('[data-run]').forEach((el) => el.addEventListener('click', () => {
@@ -1382,7 +1391,7 @@
             const pl = this.planner, pa = this._prof, pb = c.pb, tb = c.tb;
             const nm = (x) => String(x || 'Track').slice(0, 14);
             const A = { name: nm(pl.trackName), col: ACCENT, p: pa, tr: { times: pl.times, hr: pl.hr, pow: pl.pow, cad: pl.cad } };
-            const B = { name: nm(tb.name), col: '#4fc3f7', p: pb, tr: tb };
+            const B = { name: nm(tb.name), col: '#b388ff', p: pb, tr: tb };
             const sample = (o, f) => {
                 if (!f) return null; const p = o.p, st = Math.max(1, Math.floor(p.n / 500)), pts = [];
                 for (let i = 0; i < p.n; i += st) { const v = f(i); if (Number.isFinite(v)) pts.push([p.dist[i], v]); }
@@ -5363,6 +5372,59 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 );
             }
 
+            // ---------- comparativa con otro track ----------
+            if (this._cmp && this._cmp.tb) {
+                const c = this._cmp, es = lang === 'es';
+                const T = es ? { sec: 'Comparativa con otro track', cov: 'Con el comparado se recorre el {a} % de este track, y este cubre el {b} % del comparado (a menos de 30 m).',
+                    low: 'Parecen rutas distintas: la diferencia de tiempo y las comparaciones punto a punto no son fiables.', charts: 'Gráficas comparadas', cols: ['', 'Este track', 'Comparado', 'Dif.'],
+                    note: 'Dif. = este track menos el comparado.', dt: 'Diferencia de tiempo (min; sube = más lento)', runs: 'Tramos de este track fuera del comparado' }
+                    : { sec: 'Comparison with another track', cov: 'The compared track covers {a} % of this one, and this one covers {b} % of it (within 30 m).',
+                    low: 'These look like different routes: the time difference and point-by-point comparisons are not reliable.', charts: 'Compared charts', cols: ['', 'This track', 'Compared', 'Diff.'],
+                    note: 'Diff. = this track minus the compared one.', dt: 'Time difference (min; up = slower)', runs: 'Sections of this track off the compared one' };
+                const lab = es ? {} : { 'Distancia': 'Distance', 'Desnivel +': 'Ascent', 'Desnivel −': 'Descent', 'Altitud máx.': 'Max elevation', 'Tiempo': 'Time', 'En movimiento': 'Moving time', 'Vel. media mov.': 'Avg moving speed', 'Pulso medio': 'Avg heart rate', 'Potencia media': 'Avg power', 'Cadencia media': 'Avg cadence' };
+                section(T.sec);
+                font(8, false); ink(GRAY);
+                text(fit(String(p.trackName || 'Track'), CW / 2 - 2) + '  vs  ' + fit(String(c.tb.name || 'Track'), CW / 2 - 2), M, y + 3); y += 6;
+                if (Math.min(c.covA, c.covB) < 0.5) { font(8, true); ink([200, 90, 20]); text(T.low, M, y + 3); y += 6; }
+                table([{ h: T.cols[0], w: 40 }, { h: T.cols[1], w: 42, a: 'right' }, { h: T.cols[2], w: 42, a: 'right' }, { h: T.cols[3], w: CW - 124, a: 'right' }],
+                    this._cmpRows(c).map(([l, a, b, d]) => [lab[l] || l, a, b, d]));
+                font(7, false); ink(GRAY); text(T.note, M, y + 2); y += 5;
+                font(8, false); ink(DARK); text(fmtTpl(T.cov, { a: Math.round(c.covA * 100), b: Math.round(c.covB * 100) }), M, y + 3); y += 7;
+                const sls = this._cmpSlides(c).filter((sl) => sl.k !== 'pace');
+                if (sls.length) {
+                    section(T.charts);
+                    const gw = (CW - 12) / 2, gh = 38, D = Math.max(prof.total, c.pb.total), names = ['k'];
+                    for (let k = 0; k < sls.length; k += 2) {
+                        ensure(gh + 16);
+                        const rowTop = y;
+                        [sls[k], sls[k + 1]].forEach((sl, q) => {
+                            if (!sl) return;
+                            const x0 = M + 8 + q * (gw + 8) - (q ? 0 : 0), dtm = sl.k === 'dt', conv = (v) => (dtm ? v / 60 : v);
+                            font(7.5, true); ink(DARK); text(dtm ? T.dt : sl.title + (sl.unit ? ' (' + sl.unit + ')' : ''), x0, rowTop + 2.5);
+                            let lo = Infinity, hi = -Infinity;
+                            sl.series.forEach((s2) => s2.pts.forEach((pt) => { const v = conv(pt[1]); if (v < lo) lo = v; if (v > hi) hi = v; }));
+                            if (dtm) { const m = Math.max(Math.abs(lo), Math.abs(hi), 0.5); lo = -m; hi = m; }
+                            const f = frame(x0, rowTop + 5, gw - 8, gh - 10, D, lo, hi);
+                            sl.series.forEach((s2) => {
+                                stroke(col(s2.col, ACC)); doc.setLineWidth(0.4);
+                                for (let i = 0; i < s2.pts.length - 1; i++) doc.line(f.xOf(s2.pts[i][0]), f.yOf(conv(s2.pts[i][1])), f.xOf(s2.pts[i + 1][0]), f.yOf(conv(s2.pts[i + 1][1])));
+                            });
+                        });
+                        y = rowTop + gh + 4;
+                    }
+                    ensure(8);
+                    [[ACCENT, String(p.trackName || 'Track')], ['#b388ff', String(c.tb.name || 'Track')]].forEach(([cc, nmv], i) => {
+                        fill(col(cc, ACC)); doc.rect(M + i * (CW / 2), y + 0.6, 6, 1.4, 'F'); font(7.5, false); ink(DARK); text(fit(nmv, CW / 2 - 10), M + i * (CW / 2) + 8, y + 2.4);
+                    });
+                    y += 6;
+                }
+                if (c.runsA.length) {
+                    section(T.runs);
+                    table([{ h: 'km', w: 30 }, { h: es ? 'Longitud' : 'Length', w: 40, a: 'right' }, { h: es ? 'Separación máx.' : 'Max separation', w: CW - 70, a: 'right' }],
+                        c.runsA.slice(0, 15).map((r) => [comma((prof.dist[r.a] / 1000).toFixed(1)), fmtKm(r.len), Number.isFinite(r.max) && r.max < 600 ? Math.round(r.max) + ' m' : '> 600 m']));
+                }
+            }
+
             // ---------- pie de página ----------
             const n = doc.getNumberOfPages();
             for (let i = 1; i <= n; i++) {
@@ -5446,12 +5508,16 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             try {
                 if (localStorage.getItem('otromundo_orux_slope') === '1') mode = 'slope';
                 else if (localStorage.getItem('otromundo_orux_hrcolor') === '1') mode = 'hr';
+                else if (localStorage.getItem('otromundo_orux_spdcolor') === '1') mode = 'speed';
+                this._kmMarks = localStorage.getItem('otromundo_orux_kmmarks') === '1';
             } catch (_) { /* sin almacenamiento */ }
             if (mode === 'slope' && !prof.hasEle) mode = '';
             if (mode === 'hr' && !this._hrStats()) mode = '';
+            if (mode === 'speed' && !this._speedInfo()) mode = '';
             this._colorMode = mode;
             this._slopeOn = mode === 'slope';
             this.refreshSlopeLayer();
+            this._kmMarksRefresh(map);
             if (this._tab === 'profile') this._drawProfileChart();
         }
 
@@ -5460,6 +5526,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             this._mapMarkers = [];
             this._hideCard();
             if (map && this._onMapClickX) { map.off('click', this._onMapClickX); this._onMapClickX = null; }
+            this._kmClear();
             this._slopeOn = false;
             this._colorMode = '';
             this.refreshSlopeLayer();
@@ -5560,15 +5627,79 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 geometry: { type: 'LineString', coordinates: r.idx.map((i) => [prof.coords[i][0], prof.coords[i][1]]) } })) });
         }
 
-        // mode: '' (color normal) | 'slope' | 'hr'. Son excluyentes; se recuerda la última elección.
+        // Velocidad suavizada (km/h, ventana ±15 s) por punto, y 5 clases por cuartiles de la velocidad en movimiento.
+        _speedInfo() {
+            const prof = this._prof, t = this.planner.times, ts = this._timeStats();
+            if (!prof || !ts) return null;
+            if (prof._spd !== undefined) return prof._spd;
+            const n = prof.n, d = prof.dist, v = new Float64Array(n);
+            for (let i = 0; i < n; i++) {
+                let a = i, b = i;
+                while (a > 0 && !(t[i] - t[a] >= 15000)) a--;
+                while (b < n - 1 && !(t[b] - t[i] >= 15000)) b++;
+                const dt = (t[b] - t[a]) / 1000;
+                v[i] = dt > 0 && Number.isFinite(dt) ? (d[b] - d[a]) / dt * 3.6 : NaN;
+            }
+            const mv = Array.from(v).filter((x) => Number.isFinite(x) && x >= 1).sort((p, q) => p - q);
+            if (mv.length < 20) return (prof._spd = null);
+            const q = (f) => mv[Math.min(mv.length - 1, Math.floor(mv.length * f))];
+            return (prof._spd = { v, bounds: [q(0.2), q(0.4), q(0.6), q(0.8)] });
+        }
+        _speedClass(x, bounds) { if (!(x >= 1)) return 0; let k = 1; for (const b of bounds) if (x >= b) k++; return Math.min(5, k); }
+        _speedData() {
+            const prof = this._prof, si = this._speedInfo();
+            if (!prof || !si) return null;
+            if (prof._spdFC) return prof._spdFC;
+            const runs = []; let cur = null;
+            for (let i = 0; i < prof.n - 1; i++) {
+                const c = this._speedClass((si.v[i] + si.v[i + 1]) / 2, si.bounds), len = prof.dist[i + 1] - prof.dist[i];
+                if (!cur || cur.c !== c) { cur = { c, idx: [i, i + 1], len }; runs.push(cur); } else { cur.idx.push(i + 1); cur.len += len; }
+            }
+            const merged = [];
+            runs.forEach((r) => { const last = merged[merged.length - 1]; if (last && r.len < 50) { last.idx.push(...r.idx.slice(1)); last.len += r.len; } else merged.push(r); });
+            return (prof._spdFC = { type: 'FeatureCollection', features: merged.map((r) => ({ type: 'Feature', properties: { color: SPEED_COLORS[r.c] },
+                geometry: { type: 'LineString', coordinates: r.idx.map((i) => [prof.coords[i][0], prof.coords[i][1]]) } })) });
+        }
+        _speedLegend() {
+            const si = this._speedInfo(); if (!si) return '';
+            const foot = this._activityKind() === 'pace', b = si.bounds;
+            const f = (x) => { if (!foot) return comma(x.toFixed(1)); const s = Math.round(3600 / x); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+            const lab = foot ? [`> ${f(b[0])}`, `${f(b[0])}–${f(b[1])}`, `${f(b[1])}–${f(b[2])}`, `${f(b[2])}–${f(b[3])}`, `< ${f(b[3])}`] : [`< ${f(b[0])}`, `${f(b[0])}–${f(b[1])}`, `${f(b[1])}–${f(b[2])}`, `${f(b[2])}–${f(b[3])}`, `> ${f(b[3])}`];
+            return `<span><i style="background:${SPEED_COLORS[0]}"></i>parado</span>` + lab.map((x, k) => `<span><i style="background:${SPEED_COLORS[k + 1]}"></i>${x}</span>`).join('') + `<span style="color:#9aa">${foot ? 'min/km' : 'km/h'}</span>`;
+        }
+
+        // Marcas de kilómetro sobre el track (opcionales).
+        _kmClear() { (this._kmMk || []).forEach((m) => { try { m.remove(); } catch (_) { /* ignorar */ } }); this._kmMk = []; }
+        _kmMarksRefresh(map) {
+            this._kmClear();
+            const prof = this._prof; map = map || window.map;
+            if (!this._kmMarks || !prof || !map || typeof maplibregl === 'undefined') return;
+            const step = prof.total < 25000 ? 1000 : prof.total < 80000 ? 5000 : 10000;
+            for (let m = step, i = 0; m < prof.total; m += step) {
+                while (i < prof.n - 2 && prof.dist[i + 1] < m) i++;
+                const span = prof.dist[i + 1] - prof.dist[i], f = span > 0 ? (m - prof.dist[i]) / span : 0;
+                const lng = prof.coords[i][0] + (prof.coords[i + 1][0] - prof.coords[i][0]) * f, lat = prof.coords[i][1] + (prof.coords[i + 1][1] - prof.coords[i][1]) * f;
+                const el = document.createElement('div'); el.className = 'ox-km-pin ox-keep-marker'; el.textContent = String(m / 1000);
+                this._kmMk.push(new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([lng, lat]).addTo(map));
+            }
+        }
+        setKmMarks(on) {
+            this._kmMarks = !!on;
+            try { localStorage.setItem('otromundo_orux_kmmarks', on ? '1' : '0'); } catch (_) { /* sin almacenamiento */ }
+            this._kmMarksRefresh();
+        }
+
+        // mode: '' (color normal) | 'slope' | 'hr' | 'speed'. Son excluyentes; se recuerda la última elección.
         setTrackColor(mode) {
             if (mode === 'slope' && !(this._prof && this._prof.hasEle)) mode = '';
             if (mode === 'hr' && !this._hrStats()) mode = '';
+            if (mode === 'speed' && !this._speedInfo()) mode = '';
             this._colorMode = mode;
             this._slopeOn = mode === 'slope';
             try {
                 localStorage.setItem('otromundo_orux_slope', mode === 'slope' ? '1' : '0');
                 localStorage.setItem('otromundo_orux_hrcolor', mode === 'hr' ? '1' : '0');
+                localStorage.setItem('otromundo_orux_spdcolor', mode === 'speed' ? '1' : '0');
             } catch (_) { /* sin almacenamiento */ }
             this.refreshSlopeLayer();
         }
@@ -5580,7 +5711,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             try { if (this._tab === 'real') this._drawCmp(); } catch (_) { /* estilo en recarga */ }
             try {
                 if (map && this._colorMode && this.isOpen !== false) {
-                    const data = this._colorMode === 'hr' ? this._hrData() : this._slopeData();
+                    const data = this._colorMode === 'hr' ? this._hrData() : this._colorMode === 'speed' ? this._speedData() : this._slopeData();
                     if (data) {
                         const src = map.getSource('ox-slope-src');
                         if (src) src.setData(data); else map.addSource('ox-slope-src', { type: 'geojson', data });
@@ -5598,6 +5729,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 if (!lg) { lg = document.createElement('div'); lg.id = 'ox-slope-legend'; document.body.appendChild(lg); }
                 lg.innerHTML = this._colorMode === 'hr'
                     ? HR_ZONE_COLORS.map((c, i) => `<span><i style="background:${c}"></i>Z${i + 1}</span>`).join('')
+                    : this._colorMode === 'speed' ? this._speedLegend()
                     : BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('');
                 lg.style.bottom = ((this._side() ? 0 : this._panel.offsetHeight) + 10) + 'px';
             } else if (lg) lg.remove();
@@ -5862,6 +5994,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             + '.ox-wpt-pin{width:16px;height:16px;border-radius:50%;background:#ffb300;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer}'
             + '.ox-stop-pin{min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;border-radius:10px;background:#546e7a;color:#fff;border:2px solid #fff;font:700 11px/16px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:pointer}'
             + '.ox-stop-pin.long{background:' + ACCENT + '}'
+            + '.ox-km-pin{min-width:18px;height:18px;padding:0 3px;box-sizing:border-box;border-radius:9px;background:rgba(18,18,20,.88);color:#fff;border:1.5px solid #fff;font:700 10px/15px system-ui,sans-serif;text-align:center;pointer-events:none}'
             + '#ox-wpt-card{position:fixed;left:10px;right:64px;z-index:9150;max-height:32vh;overflow:auto;background:rgba(18,18,20,.98);color:#eee;border:1px solid rgba(255,179,0,.7);border-radius:12px;padding:10px 34px 10px 12px;font:13px/1.4 system-ui,sans-serif;box-shadow:0 6px 22px rgba(0,0,0,.55)}'
             + '#ox-wpt-card h4{margin:0 0 3px;font-size:.95rem;color:#ffb300}'
             + '#ox-wpt-card .m{color:#9aa;font-size:.78rem;margin-bottom:6px}'
@@ -5989,19 +6122,23 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const cm = engine ? engine._colorMode : '';
             const canSlope = !!(engine && engine._prof && engine._prof.hasEle);
             const canHr = !!(engine && engine._hrStats && engine._hrStats());
+            const canSpd = !!(engine && engine._speedInfo && engine._speedInfo());
+            const km = !!(engine && engine._kmMarks);
             sheet.innerHTML = '<h4>Mapa base</h4>' + BASEMAPS.map(([v, n]) =>
                 `<label><input type="radio" name="ox-basemap" value="${v}"${v === cur ? ' checked' : ''}> ${n}</label>`).join('')
-                + (canSlope || canHr ? '<h4 style="margin-top:10px">Track</h4>' : '')
+                + '<h4 style="margin-top:10px">Track</h4>'
                 + (canSlope ? `<label><input type="checkbox" id="ox-slope-chk"${cm === 'slope' ? ' checked' : ''}> Colorear por pendiente</label>` : '')
-                + (canHr ? `<label><input type="checkbox" id="ox-hr-chk"${cm === 'hr' ? ' checked' : ''}> Colorear por pulso</label>` : '');
+                + (canHr ? `<label><input type="checkbox" id="ox-hr-chk"${cm === 'hr' ? ' checked' : ''}> Colorear por pulso</label>` : '')
+                + (canSpd ? `<label><input type="checkbox" id="ox-spd-chk"${cm === 'speed' ? ' checked' : ''}> Colorear por ${engine._activityKind() === 'pace' ? 'ritmo' : 'velocidad'}</label>` : '')
+                + `<label><input type="checkbox" id="ox-km-chk"${km ? ' checked' : ''}> Marcas de km</label>`;
             sheet.addEventListener('change', (e) => {
                 if (!e.target) return;
                 if (e.target.name === 'ox-basemap') { apply(e.target.value); closeSheet(); }
-                else if ((e.target.id === 'ox-slope-chk' || e.target.id === 'ox-hr-chk') && engine) {
-                    const slope = e.target.id === 'ox-slope-chk';
-                    engine.setTrackColor(e.target.checked ? (slope ? 'slope' : 'hr') : '');
-                    const other = sheet.querySelector(slope ? '#ox-hr-chk' : '#ox-slope-chk');
-                    if (other && e.target.checked) other.checked = false;   // son excluyentes
+                else if (e.target.id === 'ox-km-chk' && engine) engine.setKmMarks(e.target.checked);
+                else if (['ox-slope-chk', 'ox-hr-chk', 'ox-spd-chk'].includes(e.target.id) && engine) {
+                    const mode = { 'ox-slope-chk': 'slope', 'ox-hr-chk': 'hr', 'ox-spd-chk': 'speed' }[e.target.id];
+                    engine.setTrackColor(e.target.checked ? mode : '');
+                    if (e.target.checked) ['#ox-slope-chk', '#ox-hr-chk', '#ox-spd-chk'].forEach((q) => { const o = sheet.querySelector(q); if (o && o !== e.target) o.checked = false; });   // son excluyentes
                 }
             });
             document.body.appendChild(sheet);
