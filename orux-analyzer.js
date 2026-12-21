@@ -6040,6 +6040,48 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const isAndroid = () => /Android/i.test(navigator.userAgent);
 
+    // ---- Llevar el track analizado al planificador (misma app, recarga limpia) ------------------------------
+    // El GPX original se deja en una BD aparte; al cargar la app normal se lee, se borra y se pasa a TrackImporter.
+    let handoffSrc = null;            // { gpx, name } del track analizado con éxito
+    const HO_DB = 'otromundo-handoff', HO_STORE = 'slot', HO_MAX_AGE = 10 * 60 * 1000;
+    const hoOpen = () => new Promise((resolve, reject) => {
+        const rq = indexedDB.open(HO_DB, 1);
+        rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains(HO_STORE)) rq.result.createObjectStore(HO_STORE); };
+        rq.onsuccess = () => resolve(rq.result); rq.onerror = () => reject(rq.error);
+    });
+    async function handoffPut(rec) {
+        const db = await hoOpen();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(HO_STORE, 'readwrite'); tx.objectStore(HO_STORE).put(rec, 'last');
+            tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+        });
+    }
+    async function handoffTake() {
+        const db = await hoOpen();
+        return new Promise((resolve) => {
+            const tx = db.transaction(HO_STORE, 'readwrite'), st = tx.objectStore(HO_STORE), g = st.get('last');
+            g.onsuccess = () => { st.delete('last'); };
+            tx.oncomplete = () => { db.close(); resolve(g.result || null); };
+            tx.onerror = tx.onabort = () => { db.close(); resolve(null); };
+        });
+    }
+    async function consumeHandoff() {
+        let rec = null;
+        try { rec = await handoffTake(); } catch (_) { return; }
+        if (!rec || !rec.gpx || Date.now() - (rec.ts || 0) > HO_MAX_AGE) return;
+        const t0 = Date.now();
+        const ready = () => window.RoutePlanner && window.TrackImporter && typeof window.TrackImporter.processFile === 'function'
+            && window.map && (typeof window.map.loaded !== 'function' || window.map.loaded());
+        while (!ready() && Date.now() - t0 < 25000) await new Promise((r) => setTimeout(r, 250));
+        if (!ready()) { console.warn('OruxAnalyzer: el planificador no estuvo listo para recibir el track'); return; }
+        const safe = String(rec.name || 'Track').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'Track';
+        const file = new File([rec.gpx], safe + '.gpx', { type: 'application/gpx+xml' });
+        window.__WMT_RAW_TRACE__ = true;    // igual que wmt-client: carga el track original editable, sin recalcular con BRouter
+        try { await window.TrackImporter.processFile(file); }
+        catch (e) { console.warn('OruxAnalyzer: no se pudo cargar el track en el planificador', e); }
+        setTimeout(() => { window.__WMT_RAW_TRACE__ = false; }, 1500);
+    }
+
     function showClosedScreen(title, message) {
         if (document.getElementById('ox-closed')) return;
         const st = document.createElement('style');
@@ -6049,6 +6091,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             + '#ox-closed img{height:56px;width:auto;max-width:160px;object-fit:contain}'
             + '#ox-closed h2{margin:0;font-size:1.35rem;color:#fff}'
             + '#ox-closed p{margin:0;max-width:320px;font-size:.92rem;line-height:1.45;color:#a1a1aa}'
+            + '#ox-closed button.sec{background:transparent;border:1.5px solid #555;color:#ddd;margin-top:0}'
             + '#ox-closed button{margin-top:10px;padding:13px 22px;border:none;border-radius:10px;background:' + ACCENT + ';color:#fff;font-weight:700;font-size:1rem;cursor:pointer}';
         const hint = isIOS()
             ? 'Para volver a OruxMaps, pulsa «◀ Orux» en la esquina superior izquierda de la pantalla o cambia de aplicación.'
@@ -6060,10 +6103,18 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         box.innerHTML = '<img src="' + LOGO_URL + '" alt="OruxMaps" onerror="this.style.display=\'none\'">'
             + '<h2>' + escHtml(title || 'Análisis cerrado') + '</h2>'
             + (message ? '<p style="color:#ddd">' + escHtml(message) + '</p>' : '') + '<p>' + hint + '</p>'
-            + '<button type="button" id="ox-closed-open">Abrir OtroMundo</button>';
+            + (handoffSrc ? '<button type="button" id="ox-closed-planner">Abrir este track en el planificador</button>' : '')
+            + '<button type="button" id="ox-closed-open"' + (handoffSrc ? ' class="sec"' : '') + '>Abrir OtroMundo</button>';
         box.appendChild(st);
         document.body.appendChild(box);
         // Recarga la app limpia (sin ?orux, con la edición desbloqueada como en una visita normal).
+        const pl = box.querySelector('#ox-closed-planner');
+        if (pl) pl.addEventListener('click', async () => {
+            pl.disabled = true; pl.textContent = 'Preparando…';
+            try { await handoffPut({ gpx: handoffSrc.gpx, name: handoffSrc.name, ts: Date.now() }); } catch (e) { console.warn('OruxAnalyzer: handoff', e); }
+            try { location.replace(location.pathname + location.search.replace(/([?&])orux=[^&]*&?/, '$1').replace(/[?&]$/, '') + location.hash); }
+            catch (e) { location.reload(); }
+        });
         box.querySelector('#ox-closed-open').addEventListener('click', () => {
             try { location.replace(location.pathname + location.search.replace(/([?&])orux=[^&]*&?/, '$1').replace(/[?&]$/, '') + location.hash); }
             catch (e) { location.reload(); }
@@ -6208,6 +6259,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
             engine.open();
             if (!engine.isOpen) throw new Error('No se pudo abrir el análisis');
+            handoffSrc = { gpx: String(rec.gpx), name: track.name || '' };
             mountMapButton(map);
         } catch (err) {
             console.warn('OruxAnalyzer:', err);
@@ -6267,6 +6319,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             return;
         }
         if (wanted()) start();
+        else consumeHandoff();
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
 })();
