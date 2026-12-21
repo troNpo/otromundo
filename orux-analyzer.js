@@ -1313,8 +1313,16 @@
             Promise.resolve(pl.listHistory()).then((list) => {
                 if (!this.isOpen || this._tab !== 'real') return;
                 if (!list.length) { histEl.innerHTML = '<div class="ox-note">Aún no hay otros tracks guardados. Envía otro track desde OruxMaps y vuelve aquí para compararlos.</div>'; return; }
-                histEl.innerHTML = list.map((h) => `<div class="ox-seg${c && c.id === h.id ? ' active' : ''}" data-h="${esc(h.id)}"><div class="m"><b>${esc(h.name || 'Track')}</b><small>${esc(fmtDate(h.ts))}${h.km ? ' · ' + fmtKm(h.km * 1000) : ''}</small></div><div class="n"><span>${c && c.id === h.id ? 'Comparando' : 'Comparar'}</span></div></div>`).join('')
-                    + '<div class="ox-q" style="padding:6px 10px"><div class="qd" style="margin:0"><button type="button" id="ox-hist-clear">Borrar historial de este dispositivo</button></div></div>';
+                histEl.innerHTML = list.map((h) => `<div class="ox-seg${c && c.id === h.id ? ' active' : ''}" data-h="${esc(h.id)}"><div class="m"><b>${esc(h.name || 'Track')}</b><small>${esc(fmtDate(h.ts))}${h.km ? ' · ' + fmtKm(h.km * 1000) : ''}</small></div><div class="n"><span>${c && c.id === h.id ? 'Comparando' : 'Comparar'}</span></div><button type="button" class="ox-hist-del" data-del="${esc(h.id)}" aria-label="Borrar este track" title="Borrar este track">✕</button></div>`).join('')
+                    + '<div class="ox-q" style="padding:6px 10px"><div class="qd" style="margin:0"><button type="button" id="ox-hist-clear">Borrar todo el historial</button></div></div>';
+                histEl.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async (ev) => {
+                    ev.stopPropagation();
+                    const id = b.dataset.del;
+                    if (!window.confirm('¿Borrar este track del historial?')) return;
+                    try { await pl.deleteHistory(id); } catch (_) { /* ignorar */ }
+                    if (this._cmp && this._cmp.id === id) { this._cmp = null; this._clearCmp(); }
+                    if (this.isOpen) this._render();
+                }));
                 histEl.querySelectorAll('[data-h]').forEach((el) => el.addEventListener('click', async () => {
                     const id = el.dataset.h;
                     if (this._cmp && this._cmp.id === id) { this._cmp = null; this._clearCmp(); this._render(); return; }
@@ -1355,7 +1363,8 @@
             const nm = (x) => esc(String(x || 'Track').slice(0, 14));
             let html = `<div class="ox-h">Comparación</div><div class="ox-cmp-row hd"><span></span><span><i style="background:${ACCENT}"></i>${nm(pl.trackName)}</span><span><i style="background:#4fc3f7"></i>${nm(c.tb.name)}</span><span style="text-align:right">Dif.</span></div>${rows.join('')}`;
             html += '<div class="ox-note">La diferencia es «este track − el comparado».</div>';
-            html += `<div class="ox-h">Cobertura</div><div class="ox-note" style="color:#ddd">Con el comparado recorres el <b>${Math.round(c.covA * 100)} %</b> de este track, y este cubre el <b>${Math.round(c.covB * 100)} %</b> del comparado (a menos de 30 m de distancia).</div>`;
+            const low = Math.min(c.covA, c.covB) < 0.5;
+            html += `<div class="ox-h">Cobertura</div>${low ? '<div class="ox-q warn"><div class="qh">Parecen rutas distintas</div><div class="ox-note" style="margin:2px 0;color:#ddd">Menos de la mitad de un track coincide con el otro (a menos de 30 m). La diferencia de tiempo y las comparaciones punto a punto no son fiables; los totales (distancia, desnivel, ritmo medio) siguen siendo válidos.</div></div>' : ''}<div class="ox-note" style="color:#ddd">Con el comparado recorres el <b>${Math.round(c.covA * 100)} %</b> de este track, y este cubre el <b>${Math.round(c.covB * 100)} %</b> del comparado (a menos de 30 m de distancia).</div>`;
             html += `<div class="ox-h">Gráficas comparadas</div><div id="ox-cmp-car"></div>`;
             const runList = (runs, who, color) => runs.length ? runs.map((r, k) => `<div class="ox-seg" data-run="${who}:${k}"><span class="badge" style="background:${color}">${k + 1}</span><div class="m"><b>km ${comma(((who === 'a' ? pa : pb).dist[r.a] / 1000).toFixed(1))} · ${fmtKm(r.len)}</b><small>${Number.isFinite(r.max) && r.max < 600 ? 'hasta ' + Math.round(r.max) + ' m de separación' : 'más de 600 m de separación'}</small></div></div>`).join('') : '<div class="ox-note">Ningún tramo de 100 m o más fuera de la otra ruta.</div>';
             html += `<div class="ox-h">Tramos de este track fuera del comparado</div>${runList(c.runsA, 'a', ACCENT)}<div class="ox-h">Tramos del comparado que no recorres aquí</div>${runList(c.runsB, 'b', '#4fc3f7')}`;
@@ -1388,8 +1397,12 @@
             if (pa.hasEle && pb.hasEle) add('ele', 'Altitud', 'm', (v) => Math.round(v) + ' m', (o) => (i) => o.p.ele[i]);
             if (c.series) out.push({ k: 'dt', title: 'Tiempo', unit: '', zero: true, fmt: (v) => (v >= 0 ? '+' : '−') + fmtTime(Math.abs(v)),
                 series: [{ name: 'Diferencia (' + A.name + ' − ' + B.name + ')', col: '#ffb74d', pts: c.series }],
-                note: `Sube = vas más lento que el comparado. Final del tramo común: ${c.dtEnd >= 0 ? '+' : '−'}${fmtTime(Math.abs(c.dtEnd))}.` });
+                note: `Sube = vas más lento que el comparado. Final del tramo común: ${c.dtEnd >= 0 ? '+' : '−'}${fmtTime(Math.abs(c.dtEnd))}.${Math.min(c.covA, c.covB) < 0.5 ? ' Poco fiable: las rutas coinciden poco.' : ''}` });
             add('spd', 'Velocidad', 'km/h', (v) => comma(v.toFixed(1)) + ' km/h', spd);
+            const paceF = (o) => { const f = spd(o); return f ? (i) => { const k = f(i); return k >= 2 ? 60 / k : NaN; } : null; };
+            const mmss = (m) => { const t = Math.round(m * 60); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+            add('pace', 'Ritmo', 'min/km', (v) => mmss(v) + ' min/km', paceF, { axis: mmss });
+            add('slope', 'Pendiente', '%', (v) => (v > 0 ? '+' : '') + comma(v.toFixed(1)) + ' %', (o) => (i) => o.p.slope[i], { zero: false });
             add('hr', 'Pulso', 'ppm', (v) => Math.round(v) + ' ppm', (o) => sens(o, 'hr', (v) => v >= 30 && v <= 230));
             add('pow', 'Potencia', 'W', (v) => Math.round(v) + ' W', (o) => sens(o, 'pow', (v) => v >= 0));
             add('cad', 'Cadencia', 'rpm', (v) => Math.round(v) + ' rpm', (o) => sens(o, 'cad', (v) => v >= 0));
@@ -1409,7 +1422,7 @@
             for (let k = 0; k <= 4; k++) {
                 let v = lo + (hi - lo) * k / 4; if (Math.abs(v) < 1e-6) v = 0; const y = Y(v);
                 g.strokeStyle = 'rgba(255,255,255,.08)'; g.lineWidth = 1; g.beginPath(); g.moveTo(mL, y); g.lineTo(W - mR, y); g.stroke();
-                g.fillStyle = '#8a9399'; g.fillText(sl.zero ? (v === 0 ? '0' : (v > 0 ? '+' : '−') + fmtTime(Math.abs(v))) : (Math.abs(hi - lo) < 8 ? v.toFixed(1) : Math.round(v)), mL - 4, y);
+                g.fillStyle = '#8a9399'; g.fillText(sl.axis ? sl.axis(v) : sl.zero ? (v === 0 ? '0' : (v > 0 ? '+' : '−') + fmtTime(Math.abs(v))) : (Math.abs(hi - lo) < 8 ? v.toFixed(1) : Math.round(v)), mL - 4, y);
             }
             if (sl.zero) { g.strokeStyle = 'rgba(255,255,255,.4)'; g.beginPath(); g.moveTo(mL, Y(0)); g.lineTo(W - mR, Y(0)); g.stroke(); }
             const stepKm = [0.5, 1, 2, 5, 10, 20, 25, 50, 100].find((s) => D / 1000 / s <= 6) || 100;
@@ -1634,6 +1647,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-cmp-row{display:grid;grid-template-columns:1.25fr 1fr 1fr .9fr;gap:4px;font-size:.74rem;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.07);align-items:baseline}
 .ox-cmp-row.hd{font-weight:700;border-bottom:1px solid rgba(255,255,255,.25)}.ox-cmp-row .l{color:#9aa}.ox-cmp-row .d{color:#ffb74d;text-align:right}
 .ox-cmp-row .v{color:#fff}.ox-cmp-row.hd i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
+.ox-hist-del{background:none;border:none;color:#aaa;font-size:16px;padding:6px 8px;cursor:pointer;margin-left:4px}
 .ox-cmp-cv{width:100%;display:block;border-radius:8px;background:rgba(255,255,255,.04)}
 .ox-car-chips{display:flex;gap:6px;overflow-x:auto;margin:0 0 6px;scrollbar-width:none}.ox-car-chips::-webkit-scrollbar{display:none}
 .ox-car-chips button{flex:0 0 auto;background:rgba(255,255,255,.06);color:#ccc;border:1px solid rgba(255,255,255,.18);border-radius:14px;padding:4px 11px;font-size:.74rem;cursor:pointer}
@@ -5621,6 +5635,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         const db = await openHist();
         await histTx(db, 'readwrite', (st) => { keep.forEach((x) => st.delete(x.id)); st.put(rec); });
     }
+    async function histDelete(id) { const db = await openHist(); return histTx(db, 'readwrite', (st) => st.delete(id)); }
     async function histClear() { const db = await openHist(); return histTx(db, 'readwrite', (st) => st.clear()); }
 
     function makeVirtualPlanner(track) {
@@ -5634,6 +5649,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 if (!rec) throw new Error('Ya no está en el historial');
                 const t = parseGpx(rec.gpx); if (!t.name) t.name = rec.name; return t;
             },
+            deleteHistory: (id) => histDelete(id),
             clearHistory: () => histClear(),
             sourceGpx: track.source || '',
             activity: track.activity || '',
