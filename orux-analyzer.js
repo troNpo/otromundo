@@ -1332,40 +1332,25 @@
 
         _renderRealTab(body) {
             const pl = this.planner, c = this._cmp;
-            const fmtDate = (ts) => { try { return new Date(ts).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
-            body.innerHTML = '<div class="ox-note">Elige otro track que hayas enviado antes desde OruxMaps para compararlo con este. Los tracks recibidos se guardan solo en este dispositivo (los 10 últimos).</div><div id="ox-hist"><div class="ox-note">Cargando…</div></div><div id="ox-cmp-res"></div>';
-            const histEl = body.querySelector('#ox-hist'), resEl = body.querySelector('#ox-cmp-res');
-            Promise.resolve(pl.listHistory()).then((list) => {
-                if (!this.isOpen || this._tab !== 'real') return;
-                if (!list.length) { histEl.innerHTML = '<div class="ox-note">Aún no hay otros tracks guardados. Envía otro track desde OruxMaps y vuelve aquí para compararlos.</div>'; return; }
-                histEl.innerHTML = list.map((h) => `<div class="ox-seg${c && c.id === h.id ? ' active' : ''}" data-h="${esc(h.id)}"><div class="m"><b>${esc(h.name || 'Track')}</b><small>${esc(fmtDate(h.ts))}${h.km ? ' · ' + fmtKm(h.km * 1000) : ''}</small></div><div class="n"><span>${c && c.id === h.id ? 'Comparando' : 'Comparar'}</span></div><button type="button" class="ox-hist-del" data-del="${esc(h.id)}" aria-label="Borrar este track" title="Borrar este track">✕</button></div>`).join('')
-                    + '<div class="ox-q" style="padding:6px 10px"><div class="qd" style="margin:0"><button type="button" id="ox-hist-clear">Borrar todo el historial</button></div></div>';
-                histEl.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async (ev) => {
-                    ev.stopPropagation();
-                    const id = b.dataset.del;
-                    if (!window.confirm('¿Borrar este track del historial?')) return;
-                    try { await pl.deleteHistory(id); } catch (_) { /* ignorar */ }
-                    if (this._cmp && this._cmp.id === id) { this._cmp = null; this._clearCmp(); }
-                    if (this.isOpen) this._render();
-                }));
-                histEl.querySelectorAll('[data-h]').forEach((el) => el.addEventListener('click', async () => {
-                    const id = el.dataset.h;
-                    if (this._cmp && this._cmp.id === id) { this._cmp = null; this._clearCmp(); this._render(); return; }
-                    el.querySelector('.n span').textContent = 'Calculando…';
-                    try {
-                        const tb = await pl.loadHistory(id);
-                        await new Promise((r) => setTimeout(r, 20));
-                        const res = this._cmpCompute(tb); res.id = id; this._cmp = res; this._cmpSlide = 0; this._cmpCursor = null;
-                    } catch (err) { pl.showToast('No se pudo comparar: ' + (err && err.message ? err.message : err)); this._cmp = null; }
-                    if (this.isOpen && this._tab === 'real') this._render();
-                }));
-                const clr = histEl.querySelector('#ox-hist-clear');
-                if (clr) clr.addEventListener('click', async () => {
-                    if (!window.confirm('¿Borrar los tracks guardados para comparar?')) return;
-                    try { await pl.clearHistory(); } catch (_) { /* ignorar */ }
-                    this._cmp = null; this._clearCmp(); if (this.isOpen) this._render();
-                });
-            }).catch(() => { histEl.innerHTML = '<div class="ox-note">No se pudo leer el historial de este dispositivo.</div>'; });
+            body.innerHTML = '<div class="ox-note">Compara este track con otro del historial: los recibidos desde OruxMaps o las rutas del planificador. Se guardan solo en este dispositivo (10 de cada tipo).</div>'
+                + `<div class="ox-q" style="padding:8px 10px"><div class="qd" style="margin:0"><button type="button" class="pri" id="ox-hist-pick">${c ? 'Cambiar el track comparado' : 'Elegir del historial…'}</button>${c ? '<button type="button" id="ox-hist-off">Quitar comparación</button>' : ''}</div></div>`
+                + '<div id="ox-cmp-res"></div>';
+            const resEl = body.querySelector('#ox-cmp-res');
+            const compare = async (meta) => {
+                try {
+                    const tb = await pl.loadHistory(meta.id);
+                    await new Promise((r) => setTimeout(r, 20));
+                    const res = this._cmpCompute(tb); res.id = meta.id; this._cmp = res; this._cmpSlide = 0; this._cmpCursor = null;
+                } catch (err) { pl.showToast('No se pudo comparar: ' + (err && err.message ? err.message : err)); this._cmp = null; }
+                if (this.isOpen && this._tab === 'real') this._render();
+            };
+            body.querySelector('#ox-hist-pick').addEventListener('click', () => pl.pickHistory({
+                title: 'Comparar con…', excludeId: pl.histId,
+                actions: [{ id: 'compare', label: 'Comparar', primary: true }, { id: 'open', label: 'Abrir' }],
+                onPick: (meta, act) => (act === 'open' ? pl.openFromHistory(meta) : compare(meta))
+            }));
+            const off = body.querySelector('#ox-hist-off');
+            if (off) off.addEventListener('click', () => { this._cmp = null; this._clearCmp(); this._render(); });
             if (!c) { this._clearCmp(); return; }
             this._drawCmp();
             const sa = c.sa, sb = c.sb, pa = this._prof, pb = c.pb;
@@ -2600,7 +2585,7 @@ ${lines}
             // Pestañas deslizables: Perfil, Desglose y Subidas siempre; las demás solo si el GPX trae esos datos.
             const tabs = [['profile', 'Perfil'], ['summary', 'Desglose'], ['segments', multi ? 'Comparar' : 'Subidas']];
             if (this._effort()) tabs.push(['effort', 'Esfuerzo']);
-            if (typeof this.planner.listHistory === 'function') tabs.push(['real', 'Comparar']);
+            if (this.planner.hasHistory) tabs.push(['real', 'Comparar']);
             if (this._trkSegs().length > 1) tabs.push(['trksegs', 'Segmentos']);
             if (this._sensorStats('cad')) tabs.push(['cad', 'Cadencia']);
             if (this._sensorStats('pow')) tabs.push(['pow', 'Potencia']);
@@ -5819,6 +5804,19 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         } catch (e) { /* sin bandeja no pasa nada */ }
     }
 
+    // Abre en el analizador una ruta del historial (analizador o planificador): se deja en la bandeja y se recarga el análisis.
+    async function openFromHistory(meta) {
+        const H = window.OtroMundoHistory, gpx = await H.getGpx(meta.id);
+        if (!gpx) { toast('Esa ruta ya no está en el historial'); return; }
+        const db = await openDb();
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            tx.objectStore(STORE).put({ gpx, filename: (meta.name || 'Ruta') + '.gpx', hist: { id: meta.id, source: meta.source } }, KEY);
+            tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+        });
+        location.reload();
+    }
+
     // ---- Lectura del GPX ----------------------------------------------------------------------
     function parseGpx(text) {
         const doc = new DOMParser().parseFromString(String(text || ''), 'application/xml');
@@ -5826,7 +5824,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         const tagged = (root, tag) => Array.from(root.getElementsByTagNameNS('*', tag));
         let nodes = [];
         const segOf = [];   // por trkseg: { node, count } para reconstruir los segmentos del GPX
-        tagged(doc, 'trk').forEach((trk) => {
+        // Un GPX exportado por OtroMundo con alternativas trae varios <trk>: se analiza solo el principal (como el importador).
+        let trkList = tagged(doc, 'trk');
+        if (trkList.length > 1 && /otromundo/i.test(doc.documentElement.getAttribute('creator') || '')) trkList = trkList.slice(0, 1);
+        trkList.forEach((trk) => {
             const ss = tagged(trk, 'trkseg');
             if (!ss.length) { const pts = tagged(trk, 'trkpt'); pts.forEach((n) => nodes.push(n)); segOf.push({ node: trk, from: nodes.length - pts.length, to: nodes.length }); return; }
             ss.forEach((sg) => { const pts = tagged(sg, 'trkpt'); const from = nodes.length; pts.forEach((n) => nodes.push(n)); segOf.push({ node: sg, from, to: nodes.length }); });
@@ -5898,46 +5899,21 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
     }
 
     // ---- "Planificador virtual": la única interfaz que el motor necesita ------------------------
-    // ---- Historial local de tracks recibidos (BD aparte: no toca la bandeja que escribe orux-sw.js) ------------
-    const HDB = 'otromundo-orux-history', HSTORE = 'tracks', HMAX = 10;
-    function openHist() {
-        return new Promise((resolve, reject) => {
-            const rq = indexedDB.open(HDB, 1);
-            rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains(HSTORE)) rq.result.createObjectStore(HSTORE, { keyPath: 'id' }); };
-            rq.onsuccess = () => resolve(rq.result);
-            rq.onerror = () => reject(rq.error);
-        });
-    }
-    const histTx = (db, mode, fn) => new Promise((resolve, reject) => {
-        const tx = db.transaction(HSTORE, mode), st = tx.objectStore(HSTORE); let out;
-        try { out = fn(st); } catch (e) { db.close(); reject(e); return; }
-        tx.oncomplete = () => { db.close(); resolve(out && out.result !== undefined ? out.result : out); };
-        tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
-    });
-    async function histAll() { const db = await openHist(); return histTx(db, 'readonly', (st) => st.getAll()); }
-    async function histSave(rec) {
-        let all = [];
-        try { all = await histAll(); } catch (_) { /* sin lista */ }
-        const keep = all.filter((x) => x.id !== rec.id).sort((a, b) => b.ts - a.ts).slice(HMAX - 1);
-        const db = await openHist();
-        await histTx(db, 'readwrite', (st) => { keep.forEach((x) => st.delete(x.id)); st.put(rec); });
-    }
-    async function histDelete(id) { const db = await openHist(); return histTx(db, 'readwrite', (st) => st.delete(id)); }
-    async function histClear() { const db = await openHist(); return histTx(db, 'readwrite', (st) => st.clear()); }
-
     function makeVirtualPlanner(track) {
         const coords = track.coords;
         return {
             trackName: track.name,
             histId: track.histId || null,
-            listHistory: async () => (await histAll()).filter((x) => x.id !== track.histId).sort((a, b) => b.ts - a.ts).map((x) => ({ id: x.id, name: x.name, ts: x.ts, km: x.km })),
+            hasHistory: !!window.OtroMundoHistory,
+            // Selector compartido (dos pestañas). Acciones: comparar con este track o abrirlo como el track analizado.
+            pickHistory: (opts) => window.OtroMundoHistory.openPicker(opts),
             loadHistory: async (id) => {
-                const rec = (await histAll()).find((x) => x.id === id);
-                if (!rec) throw new Error('Ya no está en el historial');
-                const t = parseGpx(rec.gpx); if (!t.name) t.name = rec.name; return t;
+                const H = window.OtroMundoHistory, gpx = await H.getGpx(id);
+                if (!gpx) throw new Error('Ya no está en el historial');
+                const meta = await H.getMeta(id), t = parseGpx(gpx); if (!t.name && meta) t.name = meta.name;
+                return t;
             },
-            deleteHistory: (id) => histDelete(id),
-            clearHistory: () => histClear(),
+            openFromHistory: (meta) => openFromHistory(meta),
             sourceGpx: track.source || '',
             activity: track.activity || '',
             trackSegs: track.trackSegs || [],   // segmentos (<trkseg>) del GPX: [{name, a, b}] sobre los puntos
@@ -6092,7 +6068,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             + '#ox-closed h2{margin:0;font-size:1.35rem;color:#fff}'
             + '#ox-closed p{margin:0;max-width:320px;font-size:.92rem;line-height:1.45;color:#a1a1aa}'
             + '#ox-closed button.sec{background:transparent;border:1.5px solid #555;color:#ddd;margin-top:0}'
-            + '#ox-closed button{margin-top:10px;padding:13px 22px;border:none;border-radius:10px;background:' + ACCENT + ';color:#fff;font-weight:700;font-size:1rem;cursor:pointer}';
+            + '#ox-closed button{margin-top:10px;padding:13px 22px;border:none;border-radius:10px;background:' + ACCENT + ';color:#fff;font-weight:700;font-size:1rem;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:10px}'
+            + '#ox-closed button .ox-bl{flex:none;height:30px;width:auto;max-width:72px;object-fit:contain;background:none;padding:0;filter:drop-shadow(0 0 2px rgba(0,0,0,.45))}';
         const hint = isIOS()
             ? 'Para volver a OruxMaps, pulsa «◀ Orux» en la esquina superior izquierda de la pantalla o cambia de aplicación.'
             : isAndroid()
@@ -6103,14 +6080,14 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         box.innerHTML = '<img src="' + LOGO_URL + '" alt="OruxMaps" onerror="this.style.display=\'none\'">'
             + '<h2>' + escHtml(title || 'Análisis cerrado') + '</h2>'
             + (message ? '<p style="color:#ddd">' + escHtml(message) + '</p>' : '') + '<p>' + hint + '</p>'
-            + (handoffSrc ? '<button type="button" id="ox-closed-planner">Abrir este track en el planificador</button>' : '')
-            + '<button type="button" id="ox-closed-open"' + (handoffSrc ? ' class="sec"' : '') + '>Abrir OtroMundo</button>';
+            + (handoffSrc ? '<button type="button" id="ox-closed-planner"><img class="ox-bl" src="' + PDF_LOGO_URL + '" alt="" onerror="this.style.display=\'none\'"><span>Abrir este track en el planificador</span></button>' : '')
+            + '<button type="button" id="ox-closed-open"' + (handoffSrc ? ' class="sec"' : '') + '><img class="ox-bl" src="./ui-icons/otromundoazul.png" alt="" onerror="this.style.display=\'none\'"><span>Abrir OtroMundo</span></button>';
         box.appendChild(st);
         document.body.appendChild(box);
         // Recarga la app limpia (sin ?orux, con la edición desbloqueada como en una visita normal).
         const pl = box.querySelector('#ox-closed-planner');
         if (pl) pl.addEventListener('click', async () => {
-            pl.disabled = true; pl.textContent = 'Preparando…';
+            pl.disabled = true; const sp = pl.querySelector('span'); if (sp) sp.textContent = 'Preparando…'; else pl.textContent = 'Preparando…';
             try { await handoffPut({ gpx: handoffSrc.gpx, name: handoffSrc.name, ts: Date.now() }); } catch (e) { console.warn('OruxAnalyzer: handoff', e); }
             try { location.replace(location.pathname + location.search.replace(/([?&])orux=[^&]*&?/, '$1').replace(/[?&]$/, '') + location.hash); }
             catch (e) { location.reload(); }
@@ -6228,12 +6205,9 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const track = parseGpx(rec.gpx);
             track.source = rec.gpx;   // GPX original: se clona al exportar para no perder sensores ni extensiones
             if (!track.name && rec.filename) track.name = String(rec.filename).replace(/\.gpx$/i, '');
-            try {   // historial local para poder comparar con otros tracks recibidos
-                const c0 = track.coords[0], cN = track.coords[track.coords.length - 1];
-                track.histId = [String(rec.gpx).length, c0[0].toFixed(5), c0[1].toFixed(5), cN[0].toFixed(5), cN[1].toFixed(5)].join('|');
-                let km = 0; for (let i = 1; i < track.coords.length; i++) { const a = track.coords[i - 1], b = track.coords[i], k = Math.PI / 180; km += 6371000 * Math.hypot((b[1] - a[1]) * k, (b[0] - a[0]) * k * Math.cos(a[1] * k)); }
-                await histSave({ id: track.histId, name: track.name || 'Track', ts: Date.now(), km: km / 1000, gpx: String(rec.gpx) });
-            } catch (e) { /* sin historial el análisis sigue igual */ }
+            // Historial compartido: id determinista (recargar no duplica). Una ruta abierta desde el historial NO se vuelve a guardar.
+            const H = window.OtroMundoHistory, fromHist = rec.hist && rec.hist.id ? rec.hist : null;
+            try { track.histId = fromHist ? fromHist.id : (H ? 'a_' + H.fingerprint(rec.gpx) : null); } catch (e) { track.histId = null; }
             map = await waitForMap();
 
             injectBootStyles();
@@ -6260,6 +6234,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             engine.open();
             if (!engine.isOpen) throw new Error('No se pudo abrir el análisis');
             handoffSrc = { gpx: String(rec.gpx), name: track.name || '' };
+            if (H && !fromHist && track.histId) {   // guardado en reposo: no compite con el pintado del análisis
+                const pf = engine._prof, sensors = !!(track.hr || track.cad || track.pow || track.temp);
+                const save = () => H.save({ id: track.histId, source: 'analyzer', name: track.name || 'Track', gpx: String(rec.gpx),
+                    distanceKm: pf ? pf.total / 1000 : 0, elevationGain: pf && pf.hasEle ? pf.gain : null, hasSensors: sensors })
+                    .catch((e) => console.warn('OruxAnalyzer: no se pudo guardar en el historial', e && e.message));
+                (window.requestIdleCallback ? window.requestIdleCallback.bind(window) : (f) => setTimeout(f, 300))(save, { timeout: 3000 });
+            }
             mountMapButton(map);
         } catch (err) {
             console.warn('OruxAnalyzer:', err);

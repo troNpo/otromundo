@@ -21,6 +21,9 @@
 //        que el cálculo normal (realignLockedSegments + isSegmentLocked), también al mezclarlos con tramos originales.
 //   3. En ambos modos: el nombre de la ruta (<name> del archivo o, si falta, el nombre del archivo) se pasa a
 //        planner.setAutoRouteName() para que la exportación lo use por defecto.
+//   3b. Archivos con SOLO waypoints (sin track ni ruta): se pintan como pines ámbar sin tocar la ruta que hubiera en
+//        pantalla ni la capa violeta (loadWaypointsOnly). Los waypoints temporales se pueden pasar a POIs de uno en uno
+//        (botón '+ POI' de la píldora) o en bloque (banner de la pestaña POIs -> promoteAllWaypointsToPois).
 //   4. En ambos modos (continuación):
 //        - Dibuja una línea de referencia violeta semitransparente ('otromundo-imported-track-ref-layer')
 //          debajo de la ruta para comparar cualquier modificación con el track original.
@@ -73,6 +76,17 @@ const TrackImporter = {
         this.setupFileInputListener();
         this.hookPlannerForOriginalSegments();
         this.hookPlannerClearAndStyleEvents();
+        this.setupImportHubDrawerClose();
+    },
+
+    // Tarjeta «Importar y rutas guardadas»: al pulsar «Importar archivo» o «Historial» se cierra el panel de opciones de ruta
+    // para que el modal (que abre planner-history.js) no quede oculto detrás. Listener delegado en fase de captura: se ejecuta
+    // antes que el del modal y no depende de cuándo se enlacen esos botones.
+    setupImportHubDrawerClose() {
+        document.addEventListener('click', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('#import-hub-open-file, #import-hub-open-history') : null;
+            if (btn) document.getElementById('side-panel-planner-options')?.classList.remove('active');
+        }, true);
     },
 
     // Devuelve la instancia activa de MapLibre GL comprobando tanto 'map' global como 'window.map'.
@@ -102,6 +116,55 @@ const TrackImporter = {
     clearImportedWaypoints() {
         this.importedWaypoints = [];
         this.clearWaypointMarkers();
+        window.PoiManager?.refreshDrawerListIfActive?.();   // el banner de la pestaña POIs depende de este contador
+    },
+
+    // Waypoints temporales (pines ámbar) pendientes de incorporar a POIs.
+    getImportedWaypoints() {
+        return Array.isArray(this.importedWaypoints) ? this.importedWaypoints : [];
+    },
+
+    // Convierte un waypoint importado al formato de PoiManager.createPoisBatch (null si no tiene coordenadas válidas).
+    _waypointToPoiItem(wp) {
+        if (!wp || typeof wp.lon !== "number" || typeof wp.lat !== "number" || isNaN(wp.lon) || isNaN(wp.lat)) return null;
+        const hasEle = wp.ele !== null && wp.ele !== undefined && Number.isFinite(Number(wp.ele));
+        const customData = { name: wp.name || "Waypoint", description: wp.desc || "" };
+        if (hasEle) { customData.ele = Number(wp.ele); customData.eleSource = "manual"; }
+        return { coords: [wp.lon, wp.lat], customData };
+    },
+
+    // Pasa UN waypoint temporal a POI: quita su pin y su píldora ámbar y avisa de si se añadió o ya existía.
+    promoteWaypointToPoi(wp, record) {
+        const pm = window.PoiManager;
+        const toast = (m) => window.RoutePlanner?.showToast?.(m);
+        const item = this._waypointToPoiItem(wp);
+        if (!pm || typeof pm.createPoisBatch !== "function" || !item) {
+            toast("No se pudo crear el POI");
+            return { added: 0, skipped: 1 };
+        }
+        const res = pm.createPoisBatch([item]);
+        try {
+            if (record) {
+                if (record.popup) record.popup.remove();
+                if (record.marker) record.marker.remove();
+            }
+        } catch (err) {}
+        this.importedWaypoints = this.getImportedWaypoints().filter(w => w !== wp);
+        this.waypointItems = (this.waypointItems || []).filter(it => it !== record);
+        pm.refreshDrawerListIfActive?.();
+        toast(res.added > 0 ? `POI "${item.customData.name}" añadido` : `"${item.customData.name}" ya existía como POI`);
+        return res;
+    },
+
+    // Pasa TODOS los waypoints temporales a POIs (un solo guardado y repintado) y limpia los pines ámbar.
+    promoteAllWaypointsToPois() {
+        const pm = window.PoiManager;
+        if (!pm || typeof pm.createPoisBatch !== "function") return { added: 0, skipped: 0 };
+        const items = this.getImportedWaypoints().map(wp => this._waypointToPoiItem(wp)).filter(Boolean);
+        const res = pm.createPoisBatch(items);
+        this.clearImportedWaypoints();
+        pm.refreshDrawerListIfActive?.();
+        return res;
     },
 
     // Crea el elemento DOM circular ámbar (#ffab00) para un marcador de waypoint.
@@ -121,7 +184,7 @@ const TrackImporter = {
 
     // Construye el contenido DOM del popup con la misma estructura de píldora que geocoder.js
     // (nombre + altitud/descripción opcionales + botón de papelera para eliminar el waypoint).
-    buildWaypointPopupContent(wp, idx, onDelete) {
+    buildWaypointPopupContent(wp, idx, onDelete, onAddPoi) {
         const title = wp.name || `Waypoint ${idx + 1}`;
         const metaParts = [];
         if (wp.ele !== null && wp.ele !== undefined && !isNaN(wp.ele)) {
@@ -140,6 +203,16 @@ const TrackImporter = {
         textSpan.textContent = fullLabel;
         textSpan.title = fullLabel;
 
+        const addPoiBtn = document.createElement("button");
+        addPoiBtn.type = "button";
+        addPoiBtn.textContent = "+ POI";
+        addPoiBtn.title = "Añadir como punto de interés";
+        addPoiBtn.style.cssText = "flex-shrink: 0; background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.45); color: #00e5ff; border-radius: 7px; padding: 3px 7px; font-size: 11px; font-weight: 700; cursor: pointer; line-height: 1.2;";
+        addPoiBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (typeof onAddPoi === "function") onAddPoi();
+        });
+
         const trashBtn = document.createElement("button");
         trashBtn.style.cssText = "background: transparent; border: none; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center; border-radius: 50%;";
         trashBtn.innerHTML = `<img src="ui-icons/fi-rr-trash.svg" style="width: 16px; height: 16px; display: block;" alt="Borrar">`;
@@ -151,6 +224,7 @@ const TrackImporter = {
         });
 
         popupContent.appendChild(textSpan);
+        popupContent.appendChild(addPoiBtn);
         popupContent.appendChild(trashBtn);
         return popupContent;
     },
@@ -215,9 +289,11 @@ const TrackImporter = {
                     if (record.marker) record.marker.remove();
                     this.importedWaypoints = this.importedWaypoints.filter(w => w !== wp);
                     this.waypointItems = this.waypointItems.filter(it => it !== record);
+                    window.PoiManager?.refreshDrawerListIfActive?.();   // actualiza el contador del banner de la pestaña POIs
                 };
+                const addThisWaypointAsPoi = () => this.promoteWaypointToPoi(wp, record);
 
-                const popupContent = this.buildWaypointPopupContent(wp, idx, deleteThisWaypoint);
+                const popupContent = this.buildWaypointPopupContent(wp, idx, deleteThisWaypoint, addThisWaypointAsPoi);
 
                 record.popup = new maplibregl.Popup({
                     closeButton: false,
@@ -244,6 +320,7 @@ const TrackImporter = {
         });
 
         this.checkPopupVisibilityByCenter();
+        window.PoiManager?.refreshDrawerListIfActive?.();   // el banner de la pestaña POIs cuenta estos waypoints
     },
 
     // ------------------------------------------------------------------
@@ -607,7 +684,9 @@ const TrackImporter = {
     },
 
     // Lee el archivo seleccionado (.gpx o .kml), extrae traza y waypoints y ejecuta el modo elegido.
-   async processFile(file) {
+   // opts (opcional): { mode:'original'|'brouter', profile } — lo usa el modal «Importar y rutas guardadas». Sin opts, se
+   // mantiene el comportamiento de siempre (selector oculto '#import-profile-select' o handoff de Orux/WMT).
+   async processFile(file, opts) {
     try {
         const text = await file.text();
         const extension = file.name.split('.').pop().toLowerCase();
@@ -626,8 +705,14 @@ const TrackImporter = {
         const rawCoordinates = parsed.coordinates || [];
         const waypoints = parsed.waypoints || [];
         
-        if (rawCoordinates.length < 2) {
+        if (rawCoordinates.length < 2 && waypoints.length === 0) {
             alert("No se han encontrado suficientes coordenadas en el archivo seleccionado.");
+            return;
+        }
+
+        // Archivo solo con waypoints: no se toca la ruta que hubiera en pantalla
+        if (rawCoordinates.length < 2) {
+            this.loadWaypointsOnly(waypoints);
             return;
         }
         
@@ -638,7 +723,10 @@ const TrackImporter = {
         
         const profileSelect = document.getElementById('import-profile-select');
         const isWmtRaw = window.__WMT_RAW_TRACE__ === true;
-        const selectedMode = isWmtRaw ? 'original-track' : (profileSelect ? profileSelect.value : 'original-track');
+        let selectedMode;
+        if (isWmtRaw) selectedMode = 'original-track';
+        else if (opts && opts.mode) selectedMode = opts.mode === 'brouter' ? (opts.profile && opts.profile !== 'original-track' ? opts.profile : 'hiking-mountain') : 'original-track';
+        else selectedMode = profileSelect ? profileSelect.value : 'original-track';
         
         if (selectedMode === 'original-track') {
             await this.injectOriginalTrackEditable(rawCoordinates, refCoords, waypoints, routeTitle);
@@ -653,6 +741,61 @@ const TrackImporter = {
         alert("Hubo un error al leer el archivo.");
     }
 },
+    // Lee el archivo SIN importarlo y devuelve un resumen para la vista previa del modal de importación.
+    // → { ok:true, fileName, title, ext, km, gain, hasEle, points, waypoints, tracks, onlyWaypoints }  |  { ok:false, error }
+    async inspectFile(file) {
+        const fileName = (file && file.name) || '';
+        const ext = fileName.split('.').pop().toLowerCase();
+        if (ext !== 'gpx' && ext !== 'kml') return { ok: false, error: 'format' };
+        let text;
+        try { text = await file.text(); } catch (_) { return { ok: false, error: 'read' }; }
+        let parsed;
+        try { parsed = ext === 'gpx' ? this.parseGPX(text, { silent: true }) : this.parseKML(text); } catch (_) { return { ok: false, error: 'parse' }; }
+        const pts = (parsed && parsed.coordinates) || [], wps = (parsed && parsed.waypoints) || [];
+        if (pts.length < 2 && wps.length === 0) return { ok: false, error: 'empty' };
+        const rad = Math.PI / 180;
+        let km = 0, gain = 0, ref = null, withEle = 0;
+        for (let i = 0; i < pts.length; i++) {
+            const p = pts[i];
+            if (i > 0) {
+                const q = pts[i - 1], dLat = (p.lat - q.lat) * rad, dLon = (p.lon - q.lon) * rad;
+                const a = Math.sin(dLat / 2) ** 2 + Math.cos(q.lat * rad) * Math.cos(p.lat * rad) * Math.sin(dLon / 2) ** 2;
+                km += 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+            }
+            if (Number.isFinite(p.ele)) {
+                withEle++;
+                if (ref === null) ref = p.ele;
+                else if (p.ele - ref >= 3) { gain += p.ele - ref; ref = p.ele; }
+                else if (ref - p.ele >= 3) ref = p.ele;
+            }
+        }
+        const tracks = ext === 'gpx' ? (text.match(/<trk[\s>]/g) || []).length : 0;
+        const title = (this.isGenericTitle(parsed.name) ? "" : this.cleanRouteTitle(parsed.name)) || this.cleanRouteTitle(fileName.replace(/\.(gpx|kml)$/i, ''));
+        return { ok: true, fileName, title, ext, km, gain, hasEle: pts.length > 1 && withEle / pts.length > 0.5, points: pts.length, waypoints: wps.length, tracks, onlyWaypoints: pts.length < 2 };
+    },
+
+    // Carga un archivo que solo trae waypoints: pines ámbar con su píldora (+ POI y papelera), sin borrar la ruta actual
+    // ni dibujar capa de referencia. Sustituye los waypoints temporales de una importación anterior.
+    loadWaypointsOnly(waypoints) {
+        this.renderWaypointMarkers(waypoints);
+        const valid = this.getImportedWaypoints().filter(w => typeof w.lon === "number" && typeof w.lat === "number" && !isNaN(w.lon) && !isNaN(w.lat));
+
+        const mapObj = this.getMap();
+        if (mapObj && valid.length > 0 && typeof maplibregl !== "undefined") {
+            if (valid.length === 1) {
+                if (typeof mapObj.flyTo === "function") mapObj.flyTo({ center: [valid[0].lon, valid[0].lat], zoom: 15 });
+            } else if (typeof mapObj.fitBounds === "function") {
+                const b = valid.reduce((bb, w) => bb.extend([w.lon, w.lat]), new maplibregl.LngLatBounds([valid[0].lon, valid[0].lat], [valid[0].lon, valid[0].lat]));
+                mapObj.fitBounds(b, { padding: 60, maxZoom: 15 });
+            }
+        }
+
+        document.getElementById("side-panel-planner-options")?.classList.remove("active");
+        window.PoiManager?.refreshDrawerListIfActive?.();
+        const n = valid.length;
+        window.RoutePlanner?.showToast?.(`${n} waypoint${n === 1 ? "" : "s"} cargado${n === 1 ? "" : "s"} sin track`);
+    },
+
     // Carga el track original exacto (sin modificar su geometría) y crea hasta 8 nodos editables sobre él,
     // repartiendo los puntos intermedios en segmentos de tipo 'original-track'.
     async injectOriginalTrackEditable(rawCoordinates, refCoords = null, waypoints = [], routeTitle = "") {
@@ -732,7 +875,7 @@ const TrackImporter = {
     },
 
     // Analiza XML GPX extrayendo puntos de traza/ruta ('trkpt, rtept') y waypoints ('wpt').
-    parseGPX(gpxText) {
+    parseGPX(gpxText, opts) {
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(gpxText, "text/xml");
         const coordinates = [];
@@ -744,7 +887,7 @@ const TrackImporter = {
         let trkpts;
         if (trkList.length > 0) {
             trkpts = trkList[0].querySelectorAll('trkpt');
-            if (trkList.length > 1) {
+            if (trkList.length > 1 && !(opts && opts.silent)) {
                 setTimeout(() => window.RoutePlanner?.showToast?.(`El archivo tiene ${trkList.length} tracks: se importó el primero`), 400);
             }
         } else {
@@ -849,6 +992,9 @@ const TrackImporter = {
             });
         }
 
+        // Sin línea (archivo solo con waypoints) no se aplican los filtros de carpeta ni de nombres genéricos de OtroMundo:
+        // ahí no hay vértices de ruta que confundir con POIs y una carpeta llamada "Ruta…" no debe vaciar el archivo.
+        const hasLine = coordinates.length >= 2;
         const pointPlacemarks = xmlDoc.querySelectorAll('Placemark');
         pointPlacemarks.forEach((pm, index) => {
             if (pm.querySelector('LineString') || pm.querySelector('Polygon')) return;
@@ -860,13 +1006,13 @@ const TrackImporter = {
             if ((pm.querySelector(':scope > styleUrl')?.textContent?.trim() || "").startsWith('#turn_')) return;
 
             const parentFolderName = pm.closest('Folder')?.querySelector(':scope > name')?.textContent?.trim().toLowerCase() || "";
-            if (
+            if (hasLine && (
                 parentFolderName.includes('traza') ||
                 parentFolderName.includes('track') ||
                 parentFolderName.includes('ruta') ||
                 parentFolderName.includes('route') ||
                 parentFolderName.includes('segment')
-            ) {
+            )) {
                 return;
             }
 
@@ -879,7 +1025,7 @@ const TrackImporter = {
 
             const rawName = pm.querySelector('name')?.textContent?.trim() || "";
             const normalizedName = rawName.toLowerCase();
-            if (normalizedName === "inicio" || normalizedName === "fin" || normalizedName === "paso" || /^punto\s*\d*$/i.test(rawName)) {
+            if (hasLine && (normalizedName === "inicio" || normalizedName === "fin" || normalizedName === "paso" || /^punto\s*\d*$/i.test(rawName))) {
                 return;
             }
 

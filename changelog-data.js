@@ -1,7 +1,37 @@
 window.PLANNER_CHANGELOG_DATA = {
-        "version": "V2.0",
+        "version": "V2.2",
         "title": "Novedades en OtroMundo",
         "sections": [
+                {
+                    "isHeader": true,
+                    "title": "V2.2 (22/12/26) - Importación y Rutas Guardadas",
+                    "icon": "ui-icons/fi-rr-star.svg"
+                },
+                {
+                    "title": "Nueva tarjeta «Importar y rutas guardadas»",
+                    "desc": "El panel de Opciones de Ruta incorpora un acceso unificado con dos botones directos: «Importar archivo» (para cargar tracks GPX y KML) e «Historial» (para consultar tus rutas guardadas).",
+                    "icon": "ui-icons/fi-rr-tools.svg"
+                },
+                {
+                    "title": "Vista previa antes de importar",
+                    "desc": "Al elegir un archivo GPX o KML puedes ver un resumen previo (título, formato, distancia, desnivel positivo, puntos y waypoints) y decidir si quieres cargarlo como track original o adaptado con BRouter.",
+                    "icon": "ui-icons/fi-rr-file-download.svg"
+                },
+                {
+                    "title": "Importación de archivos solo con waypoints",
+                    "desc": "Si cargas un archivo GPX o KML que únicamente contiene waypoints (sin trazado), se muestran como pines ámbar sobre el mapa sin borrar la ruta que tengas en pantalla.",
+                    "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+                },
+                {
+                    "title": "Convertir waypoints importados en POIs",
+                    "desc": "Los waypoints cargados desde un archivo ahora se pueden guardar como Puntos de Interés permanentes: de uno en uno pulsando «+ POI» en su etiqueta del mapa, o todos a la vez desde la pestaña POIs.",
+                    "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+                },
+                {
+                    "title": "Nombre de ruta e importación más limpia",
+                    "desc": "El nombre del archivo se asigna automáticamente a la ruta al importar. Además, al reimportar rutas exportadas con alternativas o indicaciones de giro, se carga únicamente el trazado principal sin saltos ni duplicados.",
+                    "icon": "ui-icons/fi-rr-route.svg"
+                },
                 {
                     "isHeader": true,
                     "title": "V2.0 (20/12/26) - Especial Navidad 🎄 · Planificación y Rutas",

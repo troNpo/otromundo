@@ -1230,6 +1230,69 @@ const PoiManager = {
     },
 
     // ==========================================
+    // ALTA EN LOTE (waypoints importados de GPX / KML)
+    // ==========================================
+    // Distancia en metros entre dos [lng, lat]: usa el haversine del planificador y, si aún no está, uno propio.
+    _distM(a, b) {
+        const hv = window.RoutePlanner?.haversine;
+        if (typeof hv === "function") return hv.call(window.RoutePlanner, a[1], a[0], b[1], b[0]);
+        const R = 6371000, r = Math.PI / 180;
+        const dLat = (b[1] - a[1]) * r, dLng = (b[0] - a[0]) * r;
+        const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(dLng / 2) ** 2;
+        return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+    },
+
+    // Duplicado si hay un POI a < 5 m (cualquier nombre) o a < 15 m con el mismo nombre (sin mayúsculas ni espacios sobrantes).
+    _isDuplicateWaypoint(coords, name) {
+        const norm = (v) => String(v || "").trim().toLowerCase();
+        const n = norm(name);
+        return this.pois.some((p) => {
+            if (!p || !Array.isArray(p.coords)) return false;
+            const d = this._distM(coords, p.coords);
+            return d < 5 || (d < 15 && norm(p.name) === n);
+        });
+    },
+
+    // Crea varios POIs de una vez: items = [{ coords: [lng, lat], customData }]. Guarda y repinta UNA sola vez.
+    // Devuelve { added, skipped } (skipped = duplicados o con coordenadas no válidas).
+    createPoisBatch(items) {
+        let added = 0, skipped = 0;
+        const defaultCat = this.categories[0];
+        (Array.isArray(items) ? items : []).forEach((it) => {
+            const c = it && it.coords;
+            const cd = (it && it.customData) || {};
+            if (!Array.isArray(c) || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) { skipped++; return; }
+            if (this._isDuplicateWaypoint(c, cd.name)) { skipped++; return; }
+            const poi = {
+                id: `poi_${Date.now()}_${Math.floor(Math.random() * 1000)}_${added}`,
+                name: cd.name || `POI ${this.pois.length + 1}`,
+                category: cd.category || "general",
+                customIcon: cd.customIcon || defaultCat.icon,
+                customColor: cd.customColor || defaultCat.color,
+                customLabel: cd.customLabel || defaultCat.label,
+                description: cd.description || "",
+                asRoutePoint: Boolean(cd.asRoutePoint),
+                coords: [c[0], c[1]],
+                createdAt: Date.now()
+            };
+            if (Number.isFinite(cd.ele)) {
+                poi.ele = cd.ele;
+                poi.eleSource = cd.eleSource || "manual";
+            } else {
+                this.refreshPoiEleFromDem(poi);
+            }
+            this.pois.push(poi);
+            added++;
+        });
+        if (added > 0) {
+            this.saveToStorage();
+            this.renderAllMarkers();
+            this.refreshDrawerListIfActive();
+        }
+        return { added, skipped };
+    },
+
+    // ==========================================
     // ENRIQUECIMIENTO BAJO DEMANDA CON OPENSTREETMAP (API v0.6)
     // Solo para POIs con poi.osmId = "node/<id>" | "way/<id>" | "relation/<id>". Añade a poi.description un bloque
     // "--- Datos OpenStreetMap ---" (conservando la nota manual) que viaja en GPX / KML / KMZ y al compartir.
@@ -1983,6 +2046,33 @@ const PoiManager = {
             </div>
         `;
         container.appendChild(quickCreateCard);
+
+        // Banner: waypoints temporales de un GPX / KML importado (pines ámbar) que se pueden incorporar a POIs en bloque
+        const pendingWps = window.TrackImporter?.getImportedWaypoints?.() || [];
+        if (pendingWps.length >= 2) {
+            const wpBanner = document.createElement("div");
+            wpBanner.style.cssText = `
+                display: flex; align-items: center; justify-content: space-between; gap: 10px;
+                background: rgba(255, 171, 0, 0.08); border: 1px solid #ffab00;
+                border-radius: 11px; padding: 9px 11px; flex-shrink: 0;
+            `;
+            wpBanner.innerHTML = `
+                <span style="font-size: 0.78rem; font-weight: bold; color: #ffab00; line-height: 1.25;">Ruta importada con ${pendingWps.length} waypoints temporales</span>
+                <button type="button" id="poi-import-all-wps-btn" style="
+                    background: #00e5ff; color: #121214; border: none; border-radius: 8px;
+                    padding: 7px 10px; font-size: 0.75rem; font-weight: bold; cursor: pointer; flex-shrink: 0;
+                ">Incorporar todos a POIs</button>
+            `;
+            container.appendChild(wpBanner);
+            wpBanner.querySelector("#poi-import-all-wps-btn")?.addEventListener("click", () => {
+                const res = window.TrackImporter?.promoteAllWaypointsToPois?.() || { added: 0, skipped: 0 };
+                const msg = res.added > 0
+                    ? `${res.added} POI${res.added > 1 ? "s" : ""} añadido${res.added > 1 ? "s" : ""}` + (res.skipped ? ` (${res.skipped} ya existían)` : "")
+                    : "Todos los waypoints ya existían como POIs";
+                window.RoutePlanner?.showToast?.(msg);
+                this.renderPoisListDrawer();
+            });
+        }
 
         // 1. Añadir en centro del mapa
         quickCreateCard.querySelector("#poi-quick-center-btn")?.addEventListener("click", () => {
