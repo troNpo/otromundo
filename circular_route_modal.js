@@ -365,14 +365,20 @@ class CircularRouteManager {
     // cercano si está a menos de SNAP_ACCEPT_M; si queda más lejos se deja tal cual. Se descartan los puntos que
     // acaban a menos de MIN_SEP_M del anterior (o del inicio). Devuelve { waypoints, dropped }.
     refineWaypointsWithTrace(startPt, waypoints, trace) {
-        const SNAP_ACCEPT_M = 150, MIN_SEP_M = 250;
+        // La traza medida prueba que el punto es enrutable: se acepta el vértice más cercano hasta SNAP_ACCEPT_M (si no, un
+        // punto lejos de toda vía acababa fuera de ruta y su tramo salía como un 'pico' o sin calcular). Los vértices se buscan
+        // EN ORDEN (cada punto después del anterior), para que un bucle que vuelve al inicio no confunda el principio con el final.
+        const SNAP_ACCEPT_M = 1000, MIN_SEP_M = 250;
+        let from = 0;
         const near = (wp) => {
-            let best = null;
-            for (const c of trace) {
+            let best = null, bi = from;
+            for (let k = from; k < trace.length; k++) {
+                const c = trace[k];
                 const d = this.planner.haversine(wp[1], wp[0], c[1], c[0]);
-                if (!best || d < best.d) best = { c, d };
+                if (!best || d < best.d) { best = { c, d }; bi = k; }
             }
-            return best && best.d <= SNAP_ACCEPT_M ? [best.c[0], best.c[1]] : wp;
+            if (best && best.d <= SNAP_ACCEPT_M) { from = bi; return [best.c[0], best.c[1]]; }
+            return wp;
         };
         const refined = Array.isArray(trace) && trace.length > 1 ? waypoints.map(near) : waypoints.slice();
         const kept = [];

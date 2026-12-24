@@ -23,7 +23,7 @@
     'use strict';
     const P = window.RoutePlanner;
     if (!P || window.SegmentHandles) return;
-    const SIZE = 20, COLOR = '#00e5ff';
+    const SIZE = 16, COLOR = '#00e5ff';
     const ALLOW_ON_ORIGINAL_TRACK = false; // true = también en tramos 'Track original'
     let handles = [], timer = null, dragging = false, dragSince = 0;
 
@@ -63,7 +63,7 @@ body.rs-analysis-mode .om-seg-handle,body.wmt-open .om-seg-handle,body.om-draggi
     //   2) Si no, el trozo de la ruta activa entre el vértice más cercano al punto A y el más cercano al punto B
     //      (B se busca después de A, para que un bucle cerrado no confunda el inicio con el final).
     //   3) Si tampoco cuadra, null: el tirador va al centro en línea recta entre los dos puntos.
-    const TOL_M = 150;
+    const TOL_M = 150, FAR_M = 1500;
     function nearestIdx(path, pt, from) {
         let bi = -1, bd = Infinity;
         for (let k = from; k < path.length; k++) {
@@ -76,13 +76,15 @@ body.rs-analysis-mode .om-seg-handle,body.wmt-open .om-seg-handle,body.om-draggi
         const a = P.points[i].coords, b = P.points[i + 1].coords;
         const seg = P.segments && P.segments[i];
         const own = seg && Array.isArray(seg.coordinates) && seg.coordinates.length > 1 ? seg.coordinates : null;
-        if (own && hav(own[0], a) <= TOL_M && hav(own[own.length - 1], b) <= TOL_M) return own;
+        // Un punto marcado 'fuera de ruta' (outOfRange) queda lejos de su traza por definición: ahí se admite más distancia
+        const tolA = P.points[i].outOfRange ? FAR_M : TOL_M, tolB = P.points[i + 1].outOfRange ? FAR_M : TOL_M;
+        if (own && hav(own[0], a) <= tolA && hav(own[own.length - 1], b) <= tolB) return own;
         const route = P.currentRouteData && P.currentRouteData.coordinates;
         if (!route || route.length < 2) return null;
         const na = nearestIdx(route, a, 0);
-        if (na.d > TOL_M) return null;
+        if (na.d > tolA) return null;
         const nb = nearestIdx(route, b, na.i + 1);
-        if (nb.i < 0 || nb.d > TOL_M) return null;
+        if (nb.i < 0 || nb.d > tolB) return null;
         const sub = route.slice(na.i, nb.i + 1);
         return sub.length > 1 ? sub : null;
     }
