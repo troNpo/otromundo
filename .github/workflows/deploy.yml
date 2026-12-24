@@ -39,6 +39,19 @@ jobs:
             sed -i "s|{{THUNDERFOREST_API_KEY}}|${{ secrets.THUNDERFOREST_API_KEY }}|g" styles/thunderforest-opencyclemap.json
           fi
 
+      - name: Generar ors-config.js (claves compartidas de los motores de rutas)
+        env:
+          ORS_KEY: ${{ secrets.ORS_API_KEY }}
+          GH_KEY: ${{ secrets.GRAPHHOPPER_API_KEY }}
+        run: |
+          : > ors-config.js
+          if [ -n "$ORS_KEY" ]; then
+            echo "window.OTROMUNDO_ORS_KEY = \"$ORS_KEY\";" >> ors-config.js
+          fi
+          if [ -n "$GH_KEY" ]; then
+            echo "window.OTROMUNDO_GH_KEY = \"$GH_KEY\";" >> ors-config.js
+          fi
+
       - name: Configurar Pages
         uses: actions/configure-pages@v5
 
