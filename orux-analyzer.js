@@ -37,6 +37,109 @@
     ];
     const bandOf = (s) => (s < -3 ? 0 : s < 3 ? 1 : s < 7 ? 2 : s < 12 ? 3 : 4);
 
+    // ==== DIFICULTAD ESTIMADA (bloque idéntico en route-stats-manager.js y orux-analyzer.js) ====
+    // Solo usa distancia, desnivel y perfil de altitud; no hay sensores. Se calcula para cada disciplina.
+    // Dos ejes por disciplina:
+    //   · Esfuerzo: tiempo estimado = km / v_llano + D+ / m-por-hora-extra (mismos ritmos que "Tiempo estimado").
+    //   · Intensidad: desnivel por km, +1 nivel si una parte importante del recorrido tiene pendiente fuerte.
+    // Nivel final (1-4) = el del esfuerzo, o hasta +1 si la intensidad es mayor (una ruta corta y dura sube un nivel, no dos).
+    // Los umbrales son valores de partida: se ajustan aquí, sin tocar la lógica.
+    const DIFF_LEVELS = [
+        { name: 'Fácil',         color: '#66bb6a' },
+        { name: 'Moderada',      color: '#fdd835' },
+        { name: 'Exigente',      color: '#fb8c00' },
+        { name: 'Muy exigente',  color: '#e53935' }
+    ];
+    const DIFF_DISCIPLINES = [
+        // una fila por cada ritmo de PACES. kmh / climb: ritmo llano y metros de subida que suman 1 h; hours: cortes de tiempo (h) entre niveles;
+        // dens: cortes de D+/km; steep: pendiente (%) que cuenta como fuerte en esa disciplina
+        { key: 'hike', label: 'Senderismo', kmh: 4,  climb: 600,  hours: [3, 6, 10],    dens: [30, 55, 85], steep: 20 },
+        { key: 'trail', label: 'Trail',     kmh: 8,  climb: 900,  hours: [2, 4, 7],     dens: [30, 55, 85], steep: 15 },
+        { key: 'mtb',  label: 'MTB',        kmh: 14, climb: 1200, hours: [2.5, 5, 8],   dens: [20, 40, 65], steep: 12 },
+        { key: 'road', label: 'Carretera',  kmh: 22, climb: 1500, hours: [3, 5, 8],     dens: [12, 25, 40], steep: 9 }
+    ];
+    const DIFF_STEEP_SHARE = 0.10;   // fracción del recorrido con pendiente fuerte que sube la intensidad un nivel
+    const DIFF_SLOPE_HALF_M = 50;    // ventana de pendiente ≈ 100 m (más suave que la del perfil para no contar ruido del DEM)
+    const diffCut = (v, cuts) => (v < cuts[0] ? 0 : v < cuts[1] ? 1 : v < cuts[2] ? 2 : 3);
+    const diffSteepCache = new WeakMap();
+
+    // Longitud (m) de subida con pendiente ≥ cada umbral, con pendiente medida en ventanas de ~100 m.
+    function diffSteepLengths(prof, thresholds) {
+        let c = diffSteepCache.get(prof.dist);
+        if (!c) {
+            const { dist, ele, n } = prof, slope = new Float64Array(n);
+            for (let i = 0; i < n; i++) {
+                const a = floorIdx(dist, dist[i] - DIFF_SLOPE_HALF_M), b = ceilIdx(dist, dist[i] + DIFF_SLOPE_HALF_M);
+                const span = dist[b] - dist[a];
+                slope[i] = span >= 30 ? ((ele[b] - ele[a]) / span) * 100 : 0;
+            }
+            c = slope; diffSteepCache.set(prof.dist, c);
+        }
+        const out = thresholds.map(() => 0);
+        for (let i = 0; i < prof.n - 1; i++) {
+            const len = prof.dist[i + 1] - prof.dist[i], s = (c[i] + c[i + 1]) / 2;
+            thresholds.forEach((t, k) => { if (s >= t) out[k] += len; });
+        }
+        return out;
+    }
+
+    // prof: perfil del analizador ({dist, ele, n, total, hasEle}); gain: desnivel positivo (m).
+    function diffAssess(prof, gain) {
+        const km = prof.total / 1000;
+        const steepLens = prof.hasEle && prof.total > 0 ? diffSteepLengths(prof, DIFF_DISCIPLINES.map((d) => d.steep)) : null;
+        const g = prof.hasEle && Number.isFinite(gain) ? gain : 0;
+        return DIFF_DISCIPLINES.map((d, k) => {
+            const hours = km / d.kmh + g / d.climb;
+            const durLevel = diffCut(hours, d.hours);
+            const density = km > 0 ? g / km : 0;
+            let intLevel = diffCut(density, d.dens);
+            const steepShare = steepLens && prof.total > 0 ? steepLens[k] / prof.total : 0;
+            const steepBump = steepShare >= DIFF_STEEP_SHARE && intLevel < 3;
+            if (steepBump) intLevel += 1;
+            const level = Math.max(durLevel, Math.min(intLevel, durLevel + 1));
+            return Object.assign({ key: d.key, label: d.label, hours, durLevel, intLevel, density, steepShare, steepThr: d.steep, steepBump, level, noEle: !prof.hasEle }, DIFF_LEVELS[level]);
+        });
+    }
+
+    // Disciplina destacada a partir de un perfil de BRouter, de un texto de actividad o de un ritmo (km/h).
+    function diffKeyFrom(src) {
+        const s = String(src || '').toLowerCase();
+        if (!s) return null;
+        if (/mtb|btt|gravel|mountain.?bike|bici\w*\s+de\s+monta[ñn]a/.test(s)) return 'mtb';
+        if (/fastbike|road|carretera|bici|cicl|bike|cycl/.test(s)) return 'road';
+        if (/trail|corr[ei]|running|\brun\b/.test(s)) return 'trail';
+        if (/hiking|trekking|safety|walk|senderis|pie\b|camin|trek|hik|excursi|monta[ñn]ismo|alpinis|paseo/.test(s)) return 'hike';
+        return null;
+    }
+    const diffKeyFromKmh = (kmh) => (kmh === 4 ? 'hike' : kmh === 8 ? 'trail' : kmh === 14 ? 'mtb' : kmh === 22 ? 'road' : null);
+
+    // Tarjeta con pestañas por actividad (px = 'rs' | 'ox'). o = { fmt, esc, real }: real = { sec } con el tiempo real en
+    // movimiento (solo si la pestaña activa es la actividad real del track) para compararlo con el estimado.
+    function diffCardHtml(px, res, selKey, o) {
+        const a = res.find((r) => r.key === selKey) || res[0];
+        const tabs = res.map((r) => `<button type="button" class="${px}-chip${r.key === a.key ? ' active' : ''}" data-dk="${r.key}" style="padding:6px 9px;white-space:nowrap"><span style="color:${r.color}">●</span> ${o.esc(r.label)}</button>`).join('');
+        const bar = (l) => `<div class="${px}-bar"><div style="width:${((l + 1) / 4) * 100}%;background:${DIFF_LEVELS[l].color}"></div></div>`;
+        const lv = (l) => `<div class="r" style="color:${DIFF_LEVELS[l].color};font-weight:bold">${DIFF_LEVELS[l].name}</div>`;
+        let h = `<div class="${px}-h">Dificultad estimada</div><div class="${px}-chips" style="flex-wrap:nowrap;overflow-x:auto">${tabs}</div>`;
+        h += `<div style="display:flex;align-items:center;gap:10px;margin:10px 0 8px"><span style="background:${a.color};color:#111;font-weight:bold;font-size:.85rem;border-radius:14px;padding:3px 14px">${a.name}</span><span style="color:#aaa;font-size:.72rem">${o.esc(a.label)}</span></div>`;
+        h += `<div class="${px}-band"><div><b>Esfuerzo</b><small>~${o.fmt(a.hours * 3600)}</small></div>${bar(a.durLevel)}${lv(a.durLevel)}</div>`;
+        if (!a.noEle) {
+            h += `<div class="${px}-band"><div><b>Intensidad</b><small>${Math.round(a.density)} m/km</small></div>${bar(a.intLevel)}${lv(a.intLevel)}</div>`;
+            h += `<div class="${px}-note" style="margin-top:0">${Math.round(a.steepShare * 100)} % del recorrido con pendiente superior al ${a.steepThr} %${a.steepBump ? ' · sube la intensidad un nivel' : ''}.</div>`;
+        } else {
+            h += `<div class="${px}-note">Sin datos de altitud: solo se valora la distancia.</div>`;
+        }
+        if (o.real && o.real.sec > 0) {
+            const est = a.hours * 3600, pct = Math.round((o.real.sec / est - 1) * 100);
+            h += `<div class="${px}-note" style="color:#ddd">Estimado <b>${o.fmt(est)}</b> · tu tiempo en movimiento <b>${o.fmt(o.real.sec)}</b> (${pct > 0 ? '+' : ''}${pct} %).</div>`;
+        }
+        h += `<div class="${px}-note">El nivel final es el del esfuerzo; la intensidad puede subirlo como máximo un nivel. No incluye dificultad técnica, exposición ni condiciones.</div>`;
+        return h;
+    }
+    const diffIsMotor = (src) => /car|moped|rail|coche|moto\b|kayak|canoa|vela|barco|esqu|ski|patin|skate|drive/i.test(String(src || ''));
+    // ==== fin DIFICULTAD ====
+
+
     // ---- Diccionario multiidioma para el PDF (ES, EN, FR, DE, PT, IT) -----------
     // Todos los textos usan caracteres Latin-1 compatibles con la fuente estándar Helvetica de jsPDF.
     const PDF_LANG_NAMES = {
@@ -3464,6 +3567,11 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
 
         // ---------------------------------------------------------------- pestaña 2: desglose
         _summaryData() {
+            if (!this._paceInit) { // ritmo inicial del tiempo estimado = el de la actividad del GPX, si se reconoce
+                this._paceInit = true;
+                const dd = DIFF_DISCIPLINES.find((x) => x.key === diffKeyFrom(this.planner && this.planner.activity));
+                if (dd) this._paceKmh = dd.kmh;
+            }
             const p = this.planner, prof = this._prof, r = this._activeRoute();
             const segs = p.segments || [];
             const isOriginal = segs.length > 0 && segs.some((s) => s && s.profile === 'original-track');
@@ -3505,8 +3613,32 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             return { p, prof, r, isOriginal, gain, loss, e, pace, climbSec, time, cards, ts };
         }
 
+        // Tarjeta "Dificultad estimada" con pestañas por actividad. Con actividad reconocida arranca en ella y compara el tiempo estimado
+        // con el real en movimiento; sin horas en el GPX, la pestaña elige el ritmo del tiempo estimado; con otra actividad (coche, kayak…) no se muestra.
+        _difficultyHtml(prof, gain, isOriginal, ts, pace, climbSec) {
+            const act = String((this.planner && this.planner.activity) || '').trim();
+            const actKey = diffKeyFrom(act);
+            if (act && !actKey) return '';
+            const estimating = !!isOriginal && !ts;
+            let active = actKey;
+            if (!active && ts) { const v = ts.avgMoving * 3.6; active = v < 6 ? 'hike' : v < 11 ? 'trail' : v < 18 ? 'mtb' : 'road'; }
+            this._diffEstimating = estimating; this._diffActive = active;
+            const pick = this._diffPick;
+            const sel = estimating ? diffKeyFromKmh(this._paceKmh) : ((pick && pick.active === active && pick.key) || active || 'hike');
+            const real = ts && actKey && sel === actKey ? { sec: ts.moving } : null;
+            let h = diffCardHtml('ox', diffAssess(prof, gain), sel, { fmt: fmtTime, esc, real });
+            if (estimating) h += `<div class="ox-note">El tiempo estimado de arriba usa el ritmo de ${esc(pace.label)} · ${pace.kmh} km/h${climbSec > 0 ? `; incluye ${fmtTime(climbSec)} por el desnivel (+1 h cada ${pace.climb} m de subida${pace.climb === 600 ? ', regla de Naismith' : ''})` : ''}. Estimación orientativa.</div>`;
+            return h;
+        }
+
+        _diffSelect(key) {
+            const d = DIFF_DISCIPLINES.find((x) => x.key === key);
+            if (!d) return;
+            if (this._diffEstimating) this._paceKmh = d.kmh; else this._diffPick = { active: this._diffActive, key };
+        }
+
         _renderSummaryTab(body) {
-            const { p, prof, isOriginal, e, pace, climbSec, cards, ts } = this._summaryData();
+            const { p, prof, isOriginal, e, pace, climbSec, cards, ts, gain } = this._summaryData();
 
             let html = `<div class="ox-cards">${cards.map(([l, v]) =>
                 `<div class="ox-card"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('')}</div>`;
@@ -3519,11 +3651,9 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 html += `<div class="ox-chips">${[['auto', 'Auto'], ['pace', 'min/km'], ['speed', 'km/h']].map(([k, l]) =>
                     `<button type="button" class="ox-chip${um === k ? ' active' : ''}" data-unit="${k}">${l}</button>`).join('')}</div>`;
                 html += `<div class="ox-note">Tiempos y velocidades medidos con las horas del GPX${when ? ` (inicio: ${when})` : ''}. En movimiento se descartan las paradas (por debajo de 1 km/h aprox.).</div>`;
-            } else if (isOriginal) {
-                html += `<div class="ox-h">Ritmo para el tiempo estimado</div><div class="ox-chips">${PACES.map((pc) =>
-                    `<button type="button" class="ox-chip${pc.kmh === this._paceKmh ? ' active' : ''}" data-kmh="${pc.kmh}">${pc.label} · ${pc.kmh} km/h</button>`).join('')}</div>`
-                    + (climbSec > 0 ? `<div class="ox-note">Incluye ${fmtTime(climbSec)} por el desnivel (+1 h cada ${pace.climb} m de subida${pace.climb === 600 ? ', regla de Naismith' : ''}). Estimación orientativa.</div>` : '');
             }
+
+            html += this._difficultyHtml(prof, gain, isOriginal, ts, pace, climbSec);
 
             const hsum = this._hrStats();
             if (hsum) {
@@ -3591,7 +3721,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 this._body.scrollTop = st;
             });
             body.querySelectorAll('.ox-chip').forEach((c) => c.addEventListener('click', () => {
-                if (c.dataset.unit) this._unitPref = c.dataset.unit; else this._paceKmh = parseFloat(c.dataset.kmh);
+                if (c.dataset.unit) this._unitPref = c.dataset.unit; else if (c.dataset.dk) this._diffSelect(c.dataset.dk);
                 const st = body.scrollTop;
                 this._render();
                 this._body.scrollTop = st;
