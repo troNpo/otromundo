@@ -1,28 +1,33 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.2.';
+const CACHE_NAME = 'otromundo-v2.4.2.';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
-    './',
-    './index.html',
-    './style.css',
-    './manifest.json',
-    // Módulos principales y UI
-    './app-planner.js',
-    './geocoder.js',
-    './poi-manager.js',
-    './exporter.js',
-    './route-actions.js',
-    './track-importer.js',
-    './circular_route_modal.js',
-    './route-stats-manager.js',
-    './ui-enhancements.js',
-    './cursor-fix.js',
-    './nominatim-poi-search.js',
-    './wmt-client.js',
-    './history-db.js',
-    './planner-history.js',
+        './',
+        './index.html',
+        './style.css',
+        './manifest.json',
+        // Módulos principales y UI
+        './app-planner.js',
+        './geocoder.js',
+        './poi-manager.js',
+        './exporter.js',
+        './route-actions.js',
+        './track-importer.js',
+        './circular_route_modal.js',
+        './route-stats-manager.js',
+        './ui-enhancements.js',
+        './cursor-fix.js',
+        './nominatim-poi-search.js',
+        './wmt-client.js',
+        './history-db.js',
+        './planner-history.js',
+        './track-editor.js',
+        './drag-guide.js', 
+        './segment-handles.js', 
+        './planner-undo.js', 
+        './routing-engine.js',
     // Capas DEM y leyenda
     './layer-order.js',
     './relief-layer.js',

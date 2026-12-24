@@ -1,7 +1,73 @@
 window.PLANNER_CHANGELOG_DATA = {
-        "version": "V2.2",
+    
+        "version": "V2.3",
         "title": "Novedades en OtroMundo",
         "sections": [
+                            {
+                    "isHeader": true,
+                    "title": "V2.3 (23/12/26) - Editor de Track",
+                    "icon": "ui-icons/fi-rr-star.svg"
+                },
+                {
+                    "title": "Nuevo Editor de track integrado en el visor",
+                    "desc": "Nueva tarjeta «Editor de track» en Opciones de Ruta para editar cualquier ruta planificada, circular o track importado GPX/KML sin salir del mapa. Congela el planificador durante la edición, muestra la geometría original en violeta por debajo como referencia y ofrece métricas en vivo (puntos, distancia y segmentos) junto con historial de Deshacer y Rehacer de hasta 25 pasos.",
+                    "icon": "ui-icons/fi-rr-pencil.svg"
+                },
+                {
+                    "title": "Cortar y recortar tramos A→B",
+                    "desc": "Marca dos puntos sobre el track (con ajuste automático al vértice más cercano) para eliminar el tramo intermedio uniéndolos en línea recta, o bien quedarte únicamente con el segmento A→B eliminando el inicio y el final.",
+                    "icon": "ui-icons/fi-rr-scissors.svg"
+                },
+                {
+                    "title": "Recálculo interactivo A→B con BRouter y punto arrastrable",
+                    "desc": "Dentro de la herramienta Cortar, la opción «Recalcular con BRouter» permite elegir el perfil de enrutamiento y muestra una vista previa en amarillo con un punto arrastrable en su centro (junto con líneas guía discontinuas y la distancia en línea recta a A y B) para desviar el tramo antes de aplicarlo.",
+                    "icon": "ui-icons/fi-rr-route.svg"
+                },
+                {
+                    "title": "Selección por lazo libre con el dedo",
+                    "desc": "Nueva herramienta «Lazo» para dibujar una zona cerrada directamente sobre el mapa con el dedo o ratón y eliminar de golpe los puntos capturados. Las selecciones se acumulan si dibujas varios lazos seguidos.",
+                    "icon": "ui-icons/fi-rr-lasso.svg"
+                },
+                {
+                    "title": "Partir track en segmentos independientes",
+                    "desc": "Nueva herramienta «Partir» para dividir el track en cualquier vértice intermedio, diferenciando cada segmento por colores sobre el mapa antes de volcarlos al planificador.",
+                    "icon": "ui-icons/fi-rr-arrows-to-dotted-line.svg"
+                },
+                {
+    "isHeader": true,
+    "title": "V2.3 - Mejoras y Correcciones",
+    "icon": "ui-icons/fi-rr-tools.svg"
+},
+                                {
+                    "title": "Nueva hoja inferior unificada para la búsqueda de POIs (OSM)",
+                    "desc": "El explorador de POIs de OpenStreetMap (Nominatim) estrena una hoja inferior arrastrable con barra de agarre que agrupa en un mismo panel tanto la vista de resultados como el selector de categorías organizado en pestañas por grupo (Paisaje, Agua, Refugios, Patrimonio y Emergencias). En escritorio se adapta como tarjeta flotante a la izquierda y oculta los controles flotantes laterales mientras está abierta.",
+                    "icon": "ui-icons/fi-rr-search.svg"
+                },
+                {
+                    "title": "Guardas visuales de área e inclinación del mapa",
+                    "desc": "Los indicadores de vista en tiempo real muestran si el encuadre es óptimo (verde ≤ 250 km²), grande (ámbar ≤ 800 km²) o excesivo (rojo) para evitar resultados incompletos. Si el mapa está inclinado, aparece el botón directo «Enderezar mapa» para ponerlo a 0° antes de buscar.",
+                    "icon": "ui-icons/fi-rr-map.svg"
+                },
+                {
+                    "title": "Resultados progresivos, cola respetuosa y enfriamiento automático",
+                    "desc": "Las búsquedas se lanzan en cola secuencial respetando el límite de Nominatim y pintan los hallazgos sobre el mapa y la lista conforme llegan. Incluye caché temporal, contador estimado de tiempo y cuenta atrás automática en los botones si el servidor limita las peticiones.",
+                    "icon": "ui-icons/fi-rr-tools.svg"
+                },
+                {
+                    "title": "Sin selección por defecto y filtros más cómodos",
+                    "desc": "La primera vez no hay categorías marcadas por defecto (se recuerda tu última elección), con un resumen claro de cuántas consultas se lanzarán y botones de zoom integrados en la cabecera del panel para encuadrar la zona sin cerrar la búsqueda.",
+                    "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+                },
+                                {
+                    "title": "Editor de POIs renovado: icono en dos pasos y protección de cambios",
+                    "desc": "El modal de edición de Puntos de Interés se adapta al área visible del navegador para que el teclado virtual no tape el botón Guardar y pasa los campos de texto a 16 px para evitar el zoom automático en iOS. El catálogo de iconos (Lugares y Dirección / Giros) se abre ahora en una segunda pantalla a altura completa centrada en el icono actual, el botón Eliminar pide confirmación durante 3 segundos y se bloquea el cierre accidental si hay cambios sin guardar.",
+                    "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+                },
+                {
+                    "title": "Reposicionamiento de POIs con banner fijo sobre el mapa",
+                    "desc": "Al pulsar «Mover en el mapa» se cierra el modal y aparece un banner superior fijo con los botones Cancelar y Listo (también compatible con la tecla Escape). El modo de arrastre sigue activo tras cada ajuste mostrando las nuevas coordenadas para retocar la posición las veces que necesites; Listo o tocar el pin fijan el cambio y reabren la ficha, y Cancelar restaura la ubicación y altitud originales.",
+                    "icon": "ui-icons/fi-rr-location-crosshairs.svg"
+                },
                 {
                     "isHeader": true,
                     "title": "V2.2 (22/12/26) - Importación y Rutas Guardadas",

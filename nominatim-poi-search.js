@@ -37,12 +37,15 @@
 //
 // Dónde tocar cosas:
 //   - Categorías: constante NOMINATIM_CATALOG (sección A). Campos por categoría:
-//       v = término(s) separados por '|' (valor del tag o nombre genérico), l = nombre, i = icono,
-//       d = en "Esenciales", filter = filtro posterior del cliente ("saddle" | "hill_name"),
+//       short = nombre corto del grupo (pestaña, a nivel de grupo), v = término(s) separados por '|' (valor del tag o nombre genérico), l = nombre, i = icono,
+//       filter = filtro posterior del cliente ("saddle" | "hill_name"),
 //       layer = parámetro 'layer' de Nominatim para búsquedas por NOMBRE (reduce ruido de calles/bares),
 //       w = true si ese tipo de objeto suele NO tener nombre en OSM (Nominatim solo indexa lo que lo tiene).
 //   - Límites y tiempos: constantes de la sección B.
 //   - Preferencias: localStorage 'otromundo_nominatim_poi_prefs' (categorías y distancia a la ruta).
+//     Sin selección por defecto: la primera vez no hay nada marcado y se recuerda la última elección.
+//   - Interfaz: una sola hoja inferior (#nominatim-sheet) con barra de agarre arrastrable (sección J.2): vista «results»
+//     (lista) y vista «cats» (categorías en pestañas por grupo). Estilos en sheetCss().
 //
 // Seguridad: ningún texto externo se inserta con innerHTML (siempre textContent). Los textos que vienen de
 // OSM pasan por cleanText(): sin < > ni caracteres de control (válidos solo en XML 1.0 los tabuladores y saltos),
@@ -55,11 +58,11 @@
 // ------------------------------------------------------------------
 const NOMINATIM_CATALOG = [
     {
-        id: "relieve", label: "Relieve y miradores", color: "#00e676", items: [
-            { id: "peak", v: "peak", l: "Cima / Pico", i: "natural/peak.svg", d: true },
+        id: "relieve", short: "Paisaje", label: "Relieve y paisaje", color: "#00e676", items: [
+            { id: "peak", v: "peak", l: "Cima / Pico", i: "natural/peak.svg" },
             { id: "hill_ridge", v: "Cerro|Alto|Loma|Cabezo", filter: "hill_name", l: "Cerros / Lomas / Altos (por nombre)", i: "natural/peak.svg" },
             { id: "saddle", v: "Collado|Collada|Puerto|Coll", filter: "saddle", l: "Collado / Puerto (por nombre)", i: "natural/saddle.svg" },
-            { id: "viewpoint", v: "viewpoint|Mirador", filter: "viewpoint_name", l: "Mirador", i: "tourism/viewpoint.svg", d: true },
+            { id: "viewpoint", v: "viewpoint|Mirador", filter: "viewpoint_name", l: "Mirador", i: "tourism/viewpoint.svg" },
             { id: "cave", v: "cave_entrance", l: "Cueva / Sima / Eremitorio", i: "natural/cave.svg" },
             { id: "rock", v: "rock", l: "Risco / Peña con nombre", i: "historic/stone.svg" },
             { id: "cliff", v: "cliff", l: "Escarpe / Cornisa con nombre", i: "natural/natural.svg" },
@@ -68,25 +71,25 @@ const NOMINATIM_CATALOG = [
         ]
     },
     {
-        id: "agua", label: "Agua", color: "#00b0ff", items: [
-            { id: "drinking_water", v: "drinking_water", w: true, l: "Agua potable", i: "amenity/drinking_water.svg", d: true },
-            { id: "spring", v: "spring|Fuente", filter: "spring_name", w: true, l: "Manantial / Fuente natural", i: "natural/spring.svg", d: true },
+        id: "agua", short: "Agua", label: "Agua", color: "#00b0ff", items: [
+            { id: "drinking_water", v: "drinking_water", w: true, l: "Agua potable", i: "amenity/drinking_water.svg" },
+            { id: "spring", v: "spring|Fuente", filter: "spring_name", w: true, l: "Manantial / Fuente natural", i: "natural/spring.svg" },
             { id: "waterfall", v: "waterfall", l: "Cascada", i: "natural/waterfall.svg" },
             { id: "fountain", v: "fountain", l: "Fuente (ornamental)", i: "amenity/fountain.svg" }
         ]
     },
     {
-        id: "refugio", label: "Refugios, acampada y descanso", color: "#00e5ff", items: [
-            { id: "alpine_hut", v: "alpine_hut", l: "Refugio de montaña", i: "tourism/alpinehut.svg", d: true },
+        id: "refugio", short: "Refugios", label: "Refugios, acampada y descanso", color: "#00e5ff", items: [
+            { id: "alpine_hut", v: "alpine_hut", l: "Refugio de montaña", i: "tourism/alpinehut.svg" },
             { id: "wilderness_hut", v: "wilderness_hut|Refugio|Chozo", filter: "hut_name", l: "Refugio libre / Vivac / Chozo", i: "tourism/wilderness_hut.svg" },
-            { id: "shelter", v: "shelter", w: true, l: "Refugio para mal tiempo", i: "amenity/shelter.svg", d: true },
+            { id: "shelter", v: "shelter", w: true, l: "Refugio para mal tiempo", i: "amenity/shelter.svg" },
             { id: "camp_caravan", v: "camp_site|caravan_site", l: "Camping / Caravanas", i: "tourism/camping.svg" },
             { id: "picnic_site", v: "picnic_site", w: true, l: "Merendero", i: "tourism/picnic.svg" },
             { id: "rest_area", v: "rest_area", w: true, l: "Área de descanso", i: "amenity/bench.svg" }
         ]
     },
     {
-        id: "patrimonio", label: "Patrimonio e historia", color: "#d4a373", items: [
+        id: "patrimonio", short: "Patrimonio", label: "Patrimonio e historia", color: "#d4a373", items: [
             { id: "castle", v: "castle|Castillo|Alcázar", filter: "castle_name", l: "Castillo / Alcázar / Palacio", i: "historic/castle.svg" },
             { id: "hermitage", v: "Ermita|Santuario|Monasterio", filter: "hermitage_name", l: "Ermita / Santuario / Monasterio", i: "historic/shrine.svg" },
             { id: "watchtower", v: "Atalaya|Torre", filter: "tower_name", l: "Torre vigía / Atalaya", i: "man_made/tower_defensive.svg" },
@@ -98,7 +101,7 @@ const NOMINATIM_CATALOG = [
         ]
     },
     {
-        id: "emergencias", label: "Salud y emergencias", color: "#ff5252", items: [
+        id: "emergencias", short: "Emergencias", label: "Emergencias y salud", color: "#ff5252", items: [
             { id: "hospital", v: "hospital", l: "Hospital", i: "amenity/hospital.svg" },
             { id: "clinic_doctors", v: "clinic|doctors", l: "Centro de salud / Médico", i: "amenity/hospital.svg" },
             { id: "pharmacy", v: "pharmacy", l: "Farmacia", i: "amenity/pharmacy.svg" },
@@ -140,22 +143,22 @@ const NominatimPoiSearch = {
     AREA_AMBER_KM2: 800,        // límite: por encima no se busca
 
     MAX_RESULTS_SHOWN: 500,
-    SHEET_VH: 50,
 
-    prefs: { selected: null, routeMaxKm: 0 },     // routeMaxKm: 0 = todos; si no, solo a ≤ X km del trazado
+    prefs: { selected: null, routeMaxKm: 0, v: 2 },     // routeMaxKm: 0 = todos; si no, solo a ≤ X km del trazado
     results: [],
     filterItemId: null,         // filtro de categoría de la lista de resultados (null = todas)
     selectedUid: null,
     isSearching: false,
     status: { text: "", kind: "" },
-        openGroups: new Set(),      // plegadas por defecto; se recuerdan mientras dura la sesión
-    howToOpen: false,           // mini guía desplegable del modal
+    howToOpen: false,           // mini guía desplegable (vista de categorías)
+    view: "results",            // vista de la hoja inferior: "results" | "cats"
+    catTab: null,               // pestaña de grupo activa en la vista de categorías
+    sheetH: 0,                  // alto de la hoja (px), arrastrable; se recuerda en la sesión
+    collapsed: false,
 
     cardEl: null,
-    modalEl: null,
     sheetEl: null,
     _statusEl: null,
-    _modalStatusEl: null,
     _abort: null,
     _cache: new Map(),
     _popup: null,
@@ -206,7 +209,7 @@ const NominatimPoiSearch = {
                 pointer-events: none !important;
                 transition: opacity 0.15s ease;
             }
-        `;
+        ` + this.sheetCss();
         document.head.appendChild(st);
     },
 
@@ -293,8 +296,9 @@ const NominatimPoiSearch = {
         return this._itemsFlat;
     },
 
+    // Sin selección por defecto: la elige el usuario y se recuerda (localStorage) hasta que la cambie.
     defaultSelection() {
-        return this.allItems().filter(it => it.d).map(it => it.id);
+        return [];
     },
 
     loadPrefs() {
@@ -304,7 +308,13 @@ const NominatimPoiSearch = {
                 const p = JSON.parse(raw);
                 // Solo se aceptan ids que existan en el catálogo (el almacenamiento local no es de fiar)
                 const known = new Set(this.allItems().map(it => it.id));
-                if (Array.isArray(p.selected)) this.prefs.selected = p.selected.filter(id => known.has(id));
+                if (Array.isArray(p.selected)) {
+                    let sel = p.selected.filter(id => known.has(id));
+                    // Migración única: la antigua selección por defecto ("esenciales") sin tocar se considera vacía
+                    const OLD = ["peak", "viewpoint", "drinking_water", "spring", "alpine_hut", "shelter"];
+                    if (p.v !== 2 && sel.length === OLD.length && OLD.every(id => sel.includes(id))) sel = [];
+                    this.prefs.selected = sel;
+                }
                 if ([0, 0.5, 1, 2, 5].includes(p.routeMaxKm)) this.prefs.routeMaxKm = p.routeMaxKm;
             }
         } catch (e) {}
@@ -484,9 +494,9 @@ const NominatimPoiSearch = {
     // Texto y estado del botón principal del modal
     modalSearchLabel() {
         const n = this.expandSearchTerms().length;
-        if (!n) return { text: "Elige una categoría", disabled: true };
-        if (n > this.MAX_TERMS) return { text: `Demasiadas consultas (${n}/${this.MAX_TERMS})`, disabled: true };
-        return { text: `Buscar en vista actual · ${n} consulta${n === 1 ? "" : "s"} ≈ ${this.estimateSeconds(n)} s`, disabled: false };
+        if (!n) return { text: "Elige qué buscar", disabled: true };
+        if (n > this.MAX_TERMS) return { text: `Demasiadas (${n}/${this.MAX_TERMS})`, disabled: true };
+        return { text: "Buscar en vista actual", disabled: false };
     },
 
     // ------------------------------------------------------------------
@@ -494,7 +504,7 @@ const NominatimPoiSearch = {
     // ------------------------------------------------------------------
     setStatus(text, kind = "") {
         this.status = { text, kind };
-        [this._statusEl, this._modalStatusEl].forEach(el => {
+        [this._statusEl].forEach(el => {
             if (el && el.isConnected) {
                 el.textContent = text;
                 el.style.color = this.statusColor(kind);
@@ -619,7 +629,7 @@ const NominatimPoiSearch = {
         if (!view.ok) { this.setStatus(view.msg, "warn"); this.updateViewBadges(); return; }
 
         const items = this.selectedItems();
-        if (!items.length) { this.setStatus("Elige al menos una categoría.", "warn"); return; }
+        if (!items.length) { this.openSheet("cats"); this.setStatus("Elige qué buscar.", "warn"); return; }
         const terms = this.expandSearchTerms(items);
         if (terms.length > this.MAX_TERMS) {
             this.setStatus(`Has seleccionado ${terms.length} consultas (máximo ${this.MAX_TERMS} por búsqueda).`, "warn");
@@ -635,8 +645,7 @@ const NominatimPoiSearch = {
         const signal = this._abort.signal;
         this.isSearching = true;
         this._popup?.remove();
-        this.closeModal();
-        this.openSheet();
+        this.openSheet("results");
         this.setStatus(`Buscando ${terms.length} consulta${terms.length === 1 ? "" : "s"} en Nominatim...`);
         this.refreshUI();
 
@@ -941,8 +950,15 @@ const NominatimPoiSearch = {
         this.selectedUid = uid;
         this.updateLayer();
         if (fly) {
-            // Con el panel inferior abierto, el POI se centra en la mitad visible del mapa
-            const off = this.sheetEl && this.sheetEl.isConnected ? [0, -(window.innerHeight * this.SHEET_VH / 100) / 2] : [0, 0];
+            // Con el panel inferior abierto, el POI se centra en la parte visible del mapa (si la hoja es muy alta se baja un poco)
+            let off = [0, 0];
+            if (this.sheetEl && this.sheetEl.isConnected) {
+                if (this.isDesktop()) off = [228, 0];   // tarjeta de 440 px a la izquierda: el punto se centra en el resto del mapa
+                else {
+                    if (!this.collapsed && this.view === "results" && this.sheetH > window.innerHeight * 0.55) this.setSheetHeight(window.innerHeight * 0.45);
+                    off = [0, -(this.collapsed ? 90 : this.sheetH) / 2];
+                }
+            }
             map.flyTo({ center: r.coords, zoom: Math.max(map.getZoom(), 15), offset: off });
         }
         this.openPopup(r);
@@ -1125,7 +1141,6 @@ const NominatimPoiSearch = {
     refreshUI() {
         this.renderCard();
         if (this.sheetEl && this.sheetEl.isConnected) this.renderSheet();
-        if (this.modalEl && this.modalEl.isConnected) this.renderModal();
         this.updateSearchButtons();
     },
 
@@ -1147,14 +1162,14 @@ const NominatimPoiSearch = {
             style: "display:flex; flex-direction:column; gap:6px; flex-shrink:0; background:rgba(255,171,64,0.05); border:1px solid rgba(255,171,64,0.3); border-radius:11px; padding:9px;"
         });
         card.appendChild(h("button", {
-            type: "button", onclick: () => this.openModal(),
+            type: "button", onclick: () => this.openSheet("cats"),
             style: "width:100%; background:rgba(255,171,64,0.14); border:1px dashed #ffab40; color:#ffab40; border-radius:8px; padding:7px 10px; font-size:0.79rem; font-weight:bold; cursor:pointer;",
             text: "🔎 Explorar POIs de OpenStreetMap"
         }));
         if (this.results.length) {
             card.appendChild(h("div", { style: "display:flex; gap:6px;" },
                 h("button", {
-                    type: "button", text: `Ver ${this.results.length} resultados`, onclick: () => this.openSheet(),
+                    type: "button", text: `Ver ${this.results.length} resultados`, onclick: () => this.openSheet("results"),
                     style: "flex:1; background:transparent; border:1px solid rgba(255,171,64,0.5); color:#ffab40; border-radius:7px; padding:5px 8px; font-size:0.74rem; cursor:pointer;"
                 }),
                 h("button", {
@@ -1169,229 +1184,131 @@ const NominatimPoiSearch = {
         this.cardEl = card;
     },
 
-    // ---- J.2 Modal de selección de categorías ------------------------------------------------
-    openModal() {
-        this.closeSidePanels();
-        if (this.modalEl && this.modalEl.isConnected) return;
-
-        const overlay = this.h("div", {
-            id: "nominatim-modal",
-            style: "position:fixed; inset:0; z-index:30000; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; padding:12px; box-sizing:border-box;",
-            onclick: (e) => { if (e.target === overlay) this.closeModal(); }
-        });
-        this.modalEl = overlay;
-        this._escHandler = (e) => { if (e.key === "Escape") this.closeModal(); };
-        document.addEventListener("keydown", this._escHandler);
-        document.body.appendChild(overlay);
-        this.renderModal();
-    },
-
-    closeModal() {
-        if (this._escHandler) document.removeEventListener("keydown", this._escHandler);
-        this._escHandler = null;
-        this.modalEl?.remove();
-        this.modalEl = null;
-        this._modalStatusEl = null;
-    },
-
-    renderModal() {
-        const overlay = this.modalEl;
-        if (!overlay) return;
-        const h = this.h.bind(this);
-        const prevScroll = overlay.querySelector("[data-role='body']")?.scrollTop || 0;
-
-        const dialog = h("div", {
-            style: "width:min(560px,100%); max-height:88vh; display:flex; flex-direction:column; background:#14141a; border:1px solid rgba(255,171,64,0.4); border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,0.6); color:#eee; overflow:hidden;"
-        });
-
-        const z = window.map?.getZoom ? window.map.getZoom().toFixed(1) : "—";
-        dialog.appendChild(h("div", { style: "display:flex; align-items:center; justify-content:space-between; padding:12px 14px; border-bottom:1px solid rgba(255,255,255,0.08);" },
-            h("div", {},
-                h("div", { style: "font-size:0.95rem; font-weight:bold; color:#ffab40;", text: "Explorar POIs de OpenStreetMap" }),
-                h("div", { style: "font-size:0.72rem; color:#888;", text: `Vista actual del mapa · zoom ${z} · Nominatim · © OpenStreetMap contributors` })),
-            h("button", { type: "button", text: "✕", onclick: () => this.closeModal(), style: "background:transparent; border:none; color:#aaa; font-size:1.1rem; cursor:pointer;" })
-        ));
-
-        const body = h("div", { "data-role": "body", style: "flex:1; overflow-y:auto; padding:12px 14px; display:flex; flex-direction:column; gap:12px;" });
-        body.appendChild(this.buildViewSection());
-        body.appendChild(this.buildCategoriesSection());
-        dialog.appendChild(body);
-
-        const tooMany = this.expandSearchTerms().length > this.MAX_TERMS;
-        let statusText = this.status.text, statusKind = this.status.kind;
-        if (tooMany) {
-            statusText = `Máximo ${this.MAX_TERMS} consultas por búsqueda. Desmarca alguna categoría (los pares como camping/caravanas cuentan doble).`;
-            statusKind = "warn";
-        }
-        this._modalStatusEl = h("div", { style: `font-size:0.74rem; min-height:1.1em; color:${this.statusColor(statusKind)};`, text: statusText });
-        const searchBtn = h("button", {
-            type: "button", class: "nominatim-search-btn", "data-mode": "modal", onclick: () => this.search(),
-            style: "flex:1; border:none; border-radius:8px; padding:8px 14px; font-size:0.82rem; font-weight:bold;"
-        });
-
-        dialog.appendChild(h("div", { style: "padding:10px 14px; border-top:1px solid rgba(255,255,255,0.08); display:flex; flex-direction:column; gap:8px;" },
-            this._modalStatusEl,
-            h("div", { style: "display:flex; gap:8px;" },
-                h("button", {
-                    type: "button", text: "Cerrar", onclick: () => this.closeModal(),
-                    style: "background:transparent; color:#ddd; border:1px solid rgba(255,255,255,0.2); border-radius:8px; padding:8px 14px; font-size:0.8rem; cursor:pointer;"
-                }),
-                searchBtn
-            )
-        ));
-
-        overlay.replaceChildren(dialog);
-        body.scrollTop = prevScroll;
-        this.updateSearchButtons();
-    },
-
-       // Sección "Vista": indicador de área (verde/ámbar/rojo), botón para enderezar el mapa y mini guía desplegable
-    buildViewSection() {
-        const h = this.h.bind(this);
-        const info = this.viewInfo();
-
-        const guideBox = h("div", {
-            style: "background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.1); border-radius:9px; padding:8px 10px; display:flex; flex-direction:column; gap:7px;"
-        });
-
-        guideBox.appendChild(h("div", {
-            style: "display:flex; align-items:center; justify-content:space-between; gap:8px;"
-        },
-            h("span", {
-                style: "font-size:0.72rem; color:#aaa; line-height:1.3;",
-                text: "Busca puntos con nombre dentro del rectángulo visible."
-            }),
-            h("button", {
-                type: "button",
-                text: this.howToOpen ? "Ocultar ▲" : "Saber más ▼",
-                onclick: () => { this.howToOpen = !this.howToOpen; this.renderModal(); },
-                style: "background:rgba(255,171,64,0.12); color:#ffab40; border:1px solid rgba(255,171,64,0.35); border-radius:6px; padding:3px 8px; font-size:0.7rem; font-weight:bold; cursor:pointer; white-space:nowrap; flex-shrink:0;"
-            })
-        ));
-
-        if (this.howToOpen) {
-            const bullet = (title, desc) => h("div", { style: "font-size:0.71rem; color:#bbb; line-height:1.38;" },
-                h("strong", { style: "color:#eee;", text: `• ${title}: ` }),
-                document.createTextNode(desc)
-            );
-            const subhead = (txt) => h("div", {
-                style: "font-size:0.7rem; font-weight:bold; color:#ffab40; text-transform:uppercase; letter-spacing:0.03em; margin-top:2px;",
-                text: txt
-            });
-
-            guideBox.appendChild(h("div", {
-                style: "border-top:1px solid rgba(255,255,255,0.08); padding-top:7px; display:flex; flex-direction:column; gap:5px;"
-            },
-                subhead("Cómo maneja los datos"),
-                bullet("Solo elementos con nombre", "Nominatim únicamente devuelve objetos etiquetados con nombre en OpenStreetMap. En categorías con ⚠ (fuentes, merenderos, refugios sin nombre) es normal que salgan pocos."),
-                bullet("Etiqueta + topónimo", "En relieve, miradores, fuentes, refugios y patrimonio combina etiquetas OSM con palabras clave (Cerro, Collado, Mirador, Fuente, Refugio, Castillo, Ermita...) filtradas para evitar calles o negocios."),
-                bullet("Resultados acumulativos", "Al desplazar el mapa y pulsar «Actualizar vista», los nuevos hallazgos se suman a la lista sin duplicados hasta que pulses «Limpiar»."),
-                subhead("Consejos de uso"),
-                bullet("Encuadra en verde (≤ 250 km²)", "Si una categoría llega al límite de 40 resultados, acerca el mapa y actualiza la vista."),
-                bullet("Filtra por tu ruta", "Con un trazado activo, usa «Distancia al trazado» en el panel de resultados para ver solo los POIs cercanos y ordenados por km de ruta."),
-                bullet("Selecciona lo justo", "Cada término separado por «|» lanza una petición (máx. 10 por búsqueda, ~1,1 s cada una).")
-            ));
-        }
-
-        return h("div", { style: "display:flex; flex-direction:column; gap:7px;" },
-            h("div", { style: "display:flex; align-items:center; gap:8px; flex-wrap:wrap;" },
-                this.buildViewBadge(),
-                h("button", {
-                    type: "button", class: "nominatim-straighten-btn", text: "Enderezar mapa", onclick: () => this.straightenMap(),
-                    style: `${info.pitched ? "" : "display:none; "}background:rgba(0,229,255,0.12); color:#00e5ff; border:1px solid rgba(0,229,255,0.5); border-radius:7px; padding:3px 9px; font-size:0.72rem; font-weight:bold; cursor:pointer;`
-                })
-            ),
-            guideBox
-        );
-    },
-
-
-    buildCategoriesSection() {
-        const h = this.h.bind(this);
-        const selected = new Set(this.prefs.selected);
-        const setSel = (list) => { this.prefs.selected = list; this.savePrefs(); this.renderModal(); };
-        const mkLink = (label, fn) => h("button", {
-            type: "button", text: label, onclick: fn,
-            style: "background:rgba(255,255,255,0.07); border:1px solid rgba(255,255,255,0.14); color:#ddd; border-radius:7px; padding:5px 10px; font-size:0.74rem; cursor:pointer;"
-        });
-
-        const wrap = h("div", { style: "display:flex; flex-direction:column; gap:7px;" });
-        wrap.appendChild(h("div", { style: "display:flex; align-items:center; gap:6px; flex-wrap:wrap;" },
-            h("span", { style: "font-size:0.78rem; font-weight:bold; color:#fff; margin-right:auto;", text: `Qué buscar (${selected.size} seleccionadas)` }),
-            mkLink("Esenciales", () => setSel(this.defaultSelection())),
-            mkLink("Ninguno", () => setSel([]))
-        ));
-
-        NOMINATIM_CATALOG.forEach(g => {
-            const ids = g.items.map(it => it.id);
-            const count = ids.filter(id => selected.has(id)).length;
-            const isOpen = this.openGroups.has(g.id);
-
-            const box = h("div", { style: `border:1px solid ${count ? g.color + "66" : "rgba(255,255,255,0.1)"}; border-radius:10px; overflow:hidden;` });
-
-            const groupCb = h("input", { type: "checkbox", style: `accent-color:${g.color}; width:16px; height:16px; cursor:pointer; flex-shrink:0;`, title: "Marcar / desmarcar todo el grupo" });
-            groupCb.checked = count === ids.length;
-            groupCb.indeterminate = count > 0 && count < ids.length;
-            groupCb.addEventListener("change", () => {
-                const cur = new Set(this.prefs.selected);
-                ids.forEach(id => groupCb.checked ? cur.add(id) : cur.delete(id));
-                setSel([...cur]);
-            });
-            const header = h("div", { style: "display:flex; align-items:center; gap:9px; padding:9px 11px; background:rgba(255,255,255,0.03);" },
-                groupCb,
-                h("button", {
-                    type: "button",
-                    onclick: () => { isOpen ? this.openGroups.delete(g.id) : this.openGroups.add(g.id); this.renderModal(); },
-                    style: `flex:1; display:flex; align-items:center; justify-content:space-between; background:transparent; border:none; cursor:pointer; padding:0; font-size:0.82rem; font-weight:bold; color:${g.color}; text-align:left;`
-                },
-                    h("span", { text: g.label }),
-                    h("span", { style: "color:#888; font-weight:normal; font-size:0.74rem;", text: `${count}/${ids.length}  ${isOpen ? "▲" : "▼"}` }))
-            );
-            box.appendChild(header);
-
-            if (isOpen) {
-                const list = h("div", { style: "display:flex; flex-direction:column;" });
-                g.items.forEach(it => {
-                    const cb = h("input", { type: "checkbox", style: `accent-color:${g.color}; width:16px; height:16px; cursor:pointer; flex-shrink:0;` });
-                    cb.checked = selected.has(it.id);
-                    cb.addEventListener("change", () => {
-                        const cur = new Set(this.prefs.selected);
-                        cb.checked ? cur.add(it.id) : cur.delete(it.id);
-                        setSel([...cur]);
-                    });
-                    const nQ = it.v.split("|").length;
-                    list.appendChild(h("label", {
-                        title: `Criterio Nominatim: ${it.v}${it.w ? " · suele no tener nombre en OSM" : ""}`,
-                        style: "display:flex; align-items:center; gap:9px; padding:7px 11px; border-top:1px solid rgba(255,255,255,0.05); cursor:pointer; font-size:0.8rem; color:#ddd;"
-                    },
-                        cb,
-                        h("img", { src: "pois_otromundo/" + it.i, width: "16", height: "19", alt: "", style: "object-fit:contain; flex-shrink:0;" }),
-                        h("span", { style: "flex:1;", text: it.l }),
-                        it.w ? h("span", { title: "Suele no tener nombre en OSM: pocos resultados", style: "font-size:0.7rem; color:#eab308; flex-shrink:0;", text: "⚠" }) : null,
-                        h("span", { style: "font-size:0.64rem; color:#666;", text: nQ > 1 ? `${nQ} consultas` : it.v })
-                    ));
-                });
-                box.appendChild(list);
+    // ---- J.2 Hoja inferior única (resultados + categorías) -------------------------------------
+    // Una sola hoja anclada abajo con barra de agarre (como la de Waymarked Trails): se arrastra para subir/bajar, se pliega
+    // tocando la barra y tiene dos vistas: «results» (lista) y «cats» (categorías en pestañas, una por grupo).
+    sheetCss() {
+        return `
+            #nominatim-sheet{position:fixed;left:0;right:0;bottom:0;height:var(--nps-h,50vh);z-index:20000;box-sizing:border-box;display:flex;flex-direction:column;background:rgba(16,16,20,.98);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-top:2px solid #ffab40;border-radius:16px 16px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.55);color:#eee;padding-bottom:env(safe-area-inset-bottom);transition:height .2s ease;font-family:sans-serif}
+            #nominatim-sheet.dragging{transition:none}
+            #nominatim-sheet.collapsed{height:auto;transition:none}
+            #nominatim-sheet.collapsed .nps-body{display:none}
+            .nps-top{flex-shrink:0;touch-action:none;cursor:grab;padding:0 12px 8px;border-bottom:1px solid rgba(255,255,255,.08)}
+            .nps-pill{width:38px;height:4px;border-radius:2px;background:rgba(255,255,255,.3);margin:7px auto 6px}
+            .nps-head{display:flex;align-items:center;gap:6px}
+            .nps-title{font-size:.88rem;font-weight:bold;color:#ffab40;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+            .nps-acts{display:flex;align-items:center;gap:6px;flex-shrink:0}
+            .nps-ib{width:32px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.06);color:#ddd;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+            .nps-cbtn{background:rgba(255,171,64,.12);color:#ffab40;border:1px solid rgba(255,171,64,.45);border-radius:8px;padding:6px 11px;font-size:.76rem;font-weight:bold;cursor:pointer;white-space:nowrap}
+            .nps-back{background:transparent;border:none;color:#ffab40;font-size:.86rem;font-weight:bold;cursor:pointer;padding:4px 6px 4px 0;white-space:nowrap}
+            .nps-statusrow{display:flex;align-items:center;gap:8px;margin-top:6px}
+            .nps-status{flex:1;min-width:0;font-size:.74rem;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+            .nps-primary{border:none;border-radius:10px;padding:9px 13px;font-size:.8rem;font-weight:bold;white-space:nowrap;flex-shrink:0}
+            .nps-body{flex:1;min-height:0;display:flex;flex-direction:column}
+            .nps-chips{display:flex;align-items:center;gap:6px;overflow-x:auto;flex-shrink:0;padding:8px 12px 6px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+            .nps-chips::-webkit-scrollbar{display:none}
+            .nps-chips>*{flex:0 0 auto}
+            .nps-chips .nps-ib{width:30px;height:28px}
+            .nps-danger{background:transparent;color:#ff8a80;border:1px solid rgba(255,82,82,.5);border-radius:8px;padding:5px 10px;font-size:.72rem;cursor:pointer}
+            .nps-count{font-size:.7rem;color:#888;white-space:nowrap}
+            .nps-list{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 10px 10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:6px;align-content:start}
+            .nps-attrib{grid-column:1/-1;text-align:center;font-size:.64rem;color:#666;padding:6px 0 2px}
+            .nps-tabs{display:flex;gap:6px;overflow-x:auto;flex-shrink:0;padding:10px 12px 8px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+            .nps-tabs::-webkit-scrollbar{display:none}
+            .nps-tab{flex:0 0 auto;border-radius:999px;border:1px solid var(--c);background:transparent;color:var(--c);padding:6px 12px;font-size:.78rem;font-weight:bold;cursor:pointer;white-space:nowrap}
+            .nps-tab small{font-weight:normal;opacity:.85;margin-left:4px}
+            .nps-tab.on{background:var(--c);color:#101014}
+            .nps-cats{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 12px 10px;width:100%;max-width:680px;margin:0 auto;box-sizing:border-box}
+            .nps-viewrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:2px 0 8px}
+            .nps-row{position:relative;display:flex;align-items:center;gap:11px;padding:11px 6px;border-top:1px solid rgba(255,255,255,.06);cursor:pointer;font-size:.86rem;color:#ddd}
+            .nps-row.all{font-weight:bold;color:var(--c);border-top:none;border-bottom:1px solid rgba(255,255,255,.1)}
+            .nps-in{position:absolute;opacity:0;pointer-events:none;width:0;height:0}
+            .nps-box{width:20px;height:20px;border:2px solid var(--c);border-radius:6px;flex-shrink:0;position:relative;box-sizing:border-box;opacity:.9}
+            .nps-in:checked+.nps-box,.nps-box.part{background:var(--c);opacity:1}
+            .nps-in:checked+.nps-box::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #101014;border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+            .nps-box.part::after{content:"";position:absolute;left:3px;top:6px;width:10px;height:2.5px;background:#101014}
+            .nps-foot{flex-shrink:0;display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid rgba(255,255,255,.08)}
+            .nps-foot .nps-col{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+            .nps-info{font-size:.76rem;color:#ddd}
+            .nps-foot .nps-primary{padding:11px 16px;font-size:.86rem}
+            .nps-zb{width:30px}
+            .nps-title .f{display:none}
+            @media (min-width:520px){.nps-title .s{display:none}.nps-title .f{display:inline}}
+            /* Con la búsqueda de POIs activa se oculta el panel de herramientas del planificador (stats + botones) */
+            body.nominatim-sheet-open #route-planner-bottom-panel{visibility:hidden !important;pointer-events:none !important}
+            /* Escritorio (pantalla ancha con ratón): tarjeta flotante abajo a la izquierda en lugar de hoja a todo el ancho */
+            @media (min-width:900px) and (hover:hover) and (pointer:fine){
+                .nps-title .s{display:inline}.nps-title .f{display:none}
+                #nominatim-sheet{left:16px;right:auto;bottom:16px;width:440px;border:1px solid rgba(255,171,64,.55);border-radius:16px;padding-bottom:0;overflow:hidden}
+                .nps-top{cursor:grab}
+                .nps-list{grid-template-columns:1fr}
+                .nps-cats{max-width:none}
+                .nps-row:hover{background:rgba(255,255,255,.05)}
+                .nps-list [data-uid]:hover{filter:brightness(1.25)}
+                .nps-tab:hover:not(.on){background:rgba(255,255,255,.06)}
+                .nps-ib:hover,.nps-cbtn:hover,.nps-danger:hover{filter:brightness(1.25)}
+                .nps-primary:not([disabled]):hover{filter:brightness(1.1)}
             }
-            wrap.appendChild(box);
-        });
-        return wrap;
+        `;
     },
 
-    // ---- J.3 Panel inferior de resultados (media pantalla) ----------------------------------
+    // Alto de la hoja (px); se recuerda mientras dura la sesión
+    // Escritorio = pantalla ancha con puntero fino y hover (se detecta con media queries, no con el user agent)
+    isDesktop() { return Boolean(window.matchMedia && window.matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)").matches); },
+
+    maxSheetHeight() { return Math.round(this.isDesktop() ? window.innerHeight - 110 : window.innerHeight * 0.88); },
+
+    defaultSheetHeight() { return Math.round(this.isDesktop() ? Math.min(600, window.innerHeight * 0.62) : Math.min(480, window.innerHeight * 0.5)); },
+
+    setSheetHeight(px) {
+        const max = this.maxSheetHeight();
+        this.sheetH = Math.max(160, Math.min(max, Math.round(px)));
+        this.sheetEl?.style.setProperty("--nps-h", this.sheetH + "px");
+    },
+
+    setCollapsed(c) {
+        this.collapsed = Boolean(c);
+        this.renderSheet();
+    },
+
+    // Cambia de vista. En categorías la hoja sube (para ver varias filas) y al volver recupera su altura anterior.
+    setView(view) {
+        if (view === this.view) return;
+        if (view === "cats") {
+            this._resH = this.sheetH;
+            if (this.sheetH < window.innerHeight * 0.6) this.setSheetHeight(this.isDesktop() ? Math.min(640, window.innerHeight * 0.7) : window.innerHeight * 0.62);
+        } else if (this._resH) {
+            this.setSheetHeight(this._resH);
+            this._resH = null;
+        }
+        this.view = view;
+        this.collapsed = false;
+        this.renderSheet();
+    },
+
     closeSidePanels() {
         document.querySelectorAll(".side-drawer.active").forEach(el => el.classList.remove("active"));
     },
 
-    openSheet() {
+    // view: "results" | "cats" (si se omite se conserva la actual)
+    openSheet(view) {
         this.closeSidePanels();
         document.body.classList.add("nominatim-sheet-open");
         if (!this.sheetEl || !this.sheetEl.isConnected) {
-            this.sheetEl = this.h("div", {
-                id: "nominatim-sheet",
-                style: `position:fixed; left:0; right:0; bottom:0; height:${this.SHEET_VH}vh; z-index:20000; box-sizing:border-box; display:flex; flex-direction:column; background:#101014; border-top:2px solid #ffab40; border-radius:14px 14px 0 0; box-shadow:0 -8px 30px rgba(0,0,0,0.55); color:#eee;`
-            });
+            this.sheetEl = this.h("div", { id: "nominatim-sheet" });
             document.body.appendChild(this.sheetEl);
+            this.collapsed = false;
+            this._resH = null;
+            if (!this.sheetH) this.sheetH = this.defaultSheetHeight();
+            this.setSheetHeight(this.sheetH);
+            const target = view || this.view || "results";
+            this.view = "results";                       // base: setView aplica la altura propia de categorías
+            if (target === "cats") { this.setView("cats"); return; }
+        } else if (view && view !== this.view) {
+            this.setView(view);
+            return;
+        } else if (this.collapsed) {
+            this.collapsed = false;
         }
         this.renderSheet();
     },
@@ -1401,6 +1318,7 @@ const NominatimPoiSearch = {
         this.sheetEl?.remove();
         this.sheetEl = null;
         this._statusEl = null;
+        this._resH = null;
     },
 
     zoomMap(delta) {
@@ -1414,10 +1332,19 @@ const NominatimPoiSearch = {
         if (map) map.easeTo({ zoom: map.getZoom() + delta, duration: 220 });
     },
 
+    // Botones de zoom del mapa (cabecera de las dos vistas de la hoja)
+    buildZoomButtons() {
+        const h = this.h.bind(this);
+        const mk = (iconSrc, title, delta) => h("button", { type: "button", class: "nps-ib nps-zb", title, onclick: () => this.zoomMap(delta), style: "background:rgba(0,229,255,0.1); border-color:rgba(0,229,255,0.4);" },
+            h("img", { src: iconSrc, width: "15", height: "15", alt: title, style: "filter:brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg); pointer-events:none;" })
+        );
+        return [mk("ui-icons/fi-rr-zoom-in.svg", "Acercar mapa", 1), mk("ui-icons/fi-rr-zoom-out.svg", "Alejar mapa", -1)];
+    },
+
     // Desplegable pequeño reutilizable en la barra de filtros del panel
     buildSelect(value, options, onchange) {
         const s = this.h("select", {
-            style: "background:#09090b; color:#fff; border:1px solid rgba(255,255,255,0.18); border-radius:7px; padding:3px 6px; font-size:0.72rem; max-width:200px;",
+            style: "background:#09090b; color:#fff; border:1px solid rgba(255,255,255,0.18); border-radius:8px; padding:5px 6px; font-size:0.74rem; max-width:200px;",
             onchange: (e) => onchange(e.target.value)
         });
         options.forEach(([v, l]) => {
@@ -1428,44 +1355,95 @@ const NominatimPoiSearch = {
         return s;
     },
 
+    // Arrastre de la barra de agarre (pointer events con captura, igual que la hoja de Waymarked Trails).
+    // Mientras se arrastra no se repinta la hoja (llegan resultados cada ~1 s y se perdería el gesto).
+    bindDrag(grab) {
+        const sheet = this.sheetEl;
+        let drag = null;
+        grab.addEventListener("pointerdown", (e) => {
+            if (e.target.closest("button, select, input, a, label")) return;
+            drag = { y: e.clientY, h: sheet.getBoundingClientRect().height, moved: false };
+            this._dragging = true;
+            sheet.classList.add("dragging");
+            try { grab.setPointerCapture(e.pointerId); } catch (_) { /* sin captura */ }
+        });
+        grab.addEventListener("pointermove", (e) => {
+            if (!drag) return;
+            const dy = drag.y - e.clientY;
+            if (Math.abs(dy) > 4) drag.moved = true;
+            if (!drag.moved) return;
+            if (this.collapsed) { this.collapsed = false; sheet.classList.remove("collapsed"); }
+            sheet.style.setProperty("--nps-h", Math.max(100, Math.min(this.maxSheetHeight(), drag.h + dy)) + "px");
+        });
+        const end = (cancel) => {
+            if (!drag) return;
+            const d = drag; drag = null;
+            this._dragging = false;
+            sheet.classList.remove("dragging");
+            if (!cancel) {
+                if (!d.moved) this.collapsed = !this.collapsed;
+                else {
+                    const hgt = sheet.getBoundingClientRect().height;
+                    if (hgt < 150) { this.collapsed = true; this.setSheetHeight(this.sheetH || this.defaultSheetHeight()); }
+                    else this.setSheetHeight(hgt);
+                }
+            } else sheet.style.setProperty("--nps-h", (this.sheetH || this.defaultSheetHeight()) + "px");
+            this.renderSheet();
+        };
+        grab.addEventListener("pointerup", () => end(false));
+        grab.addEventListener("pointercancel", () => end(true));
+    },
+
+    // Zona superior (agarre + cabecera + fila de estado opcional)
+    buildTop(left, extras, statusRow) {
+        const h = this.h.bind(this);
+        const top = h("div", { class: "nps-top" },
+            h("div", { class: "nps-pill" }),
+            h("div", { class: "nps-head" },
+                left,
+                h("div", { class: "nps-acts" },
+                    ...extras,
+                    h("button", { type: "button", class: "nps-ib", title: "Plegar / desplegar", text: this.collapsed ? "▴" : "▾", onclick: () => this.setCollapsed(!this.collapsed) }),
+                    h("button", { type: "button", class: "nps-ib", title: "Cerrar panel (los resultados siguen en el mapa)", text: "✕", onclick: () => this.closeSheet() })
+                )
+            ),
+            statusRow
+        );
+        this.bindDrag(top);
+        return top;
+    },
+
     renderSheet() {
         const sheet = this.sheetEl;
         if (!sheet) return;
+        if (this._dragging) { this._pendingRender = true; return; }
+        this._pendingRender = false;
+        sheet.classList.toggle("collapsed", this.collapsed);
+        if (this.view === "cats") this.renderCatsView(sheet); else this.renderResultsView(sheet);
+        this.updateSearchButtons();
+    },
+
+    // ---- Vista de resultados
+    renderResultsView(sheet) {
         const h = this.h.bind(this);
         const prevScroll = sheet.querySelector("#nominatim-results-list")?.scrollTop || 0;
+        const prevChips = sheet.querySelector(".nps-chips")?.scrollLeft || 0;
 
-        const btn = (label, fn) => h("button", {
-            type: "button", text: label, onclick: fn,
-            style: "background:transparent; color:#ddd; border:1px solid rgba(255,255,255,0.2); border-radius:8px; padding:6px 11px; font-size:0.74rem; cursor:pointer; white-space:nowrap;"
-        });
-
-        const zoomBtn = (iconSrc, title, delta) => h("button", {
-            type: "button", title, onclick: () => this.zoomMap(delta),
-            style: "background:rgba(0,229,255,0.1); border:1px solid rgba(0,229,255,0.4); border-radius:8px; width:30px; height:28px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0;"
-        },
-            h("img", {
-                src: iconSrc, width: "15", height: "15", alt: title,
-                style: "filter:brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg); pointer-events:none;"
-            })
-        );
-
-        // Fila 1: título, estado y acciones
-        this._statusEl = h("div", { style: `font-size:0.74rem; color:${this.statusColor(this.status.kind)}; flex:1; min-width:120px;`, text: this.status.text });
-        const row1 = h("div", { style: "display:flex; align-items:center; gap:6px; flex-wrap:wrap;" },
-            h("span", { style: "font-size:0.86rem; font-weight:bold; color:#ffab40;", text: "POIs de OpenStreetMap" }),
+        const nSel = this.prefs.selected.length;
+        this._statusEl = h("div", { class: "nps-status", style: `color:${this.statusColor(this.status.kind)};`, text: this.status.text || "Pulsa «Actualizar vista» para buscar en esta zona." });
+        const statusRow = h("div", { class: "nps-statusrow" },
             this._statusEl,
-            zoomBtn("ui-icons/fi-rr-zoom-in.svg", "Acercar mapa", 1),
-            zoomBtn("ui-icons/fi-rr-zoom-out.svg", "Alejar mapa", -1),
-            btn("Categorías", () => this.openModal()),
-            h("button", {
-                type: "button", class: "nominatim-search-btn", "data-mode": "sheet", onclick: () => this.search(),
-                style: "border:none; border-radius:8px; padding:6px 11px; font-size:0.74rem; font-weight:bold; white-space:nowrap;"
-            }),
-            btn("Limpiar", () => this.clearResults()),
-            h("button", { type: "button", text: "✕", title: "Cerrar panel (los resultados siguen en el mapa)", onclick: () => this.closeSheet(), style: "background:transparent; border:none; color:#aaa; font-size:1.1rem; cursor:pointer; padding:2px 4px;" })
+            h("button", { type: "button", class: "nominatim-search-btn nps-primary", "data-mode": "sheet", onclick: () => this.search() })
+        );
+        const top = this.buildTop(
+            h("span", { class: "nps-title", title: "POIs de OpenStreetMap" }, h("span", { class: "s", text: "POIs OSM" }), h("span", { class: "f", text: "POIs de OpenStreetMap" })),
+            [
+                ...this.buildZoomButtons(),
+                h("button", { type: "button", class: "nps-cbtn", text: nSel ? `Categorías · ${nSel}` : "Categorías", onclick: () => this.setView("cats") })
+            ],
+            statusRow
         );
 
-        // Fila 2: indicador del área, filtros de la lista y atribución
         const visible = this.visibleResults();
         const counts = new Map();
         this.results.forEach(r => counts.set(r.item.id, (counts.get(r.item.id) || 0) + 1));
@@ -1473,39 +1451,153 @@ const NominatimPoiSearch = {
         this.allItems().forEach(it => { if (counts.has(it.id)) catOptions.push([it.id, `${it.l} (${counts.get(it.id)})`]); });
         if (this.filterItemId && !counts.has(this.filterItemId)) this.filterItemId = null;
 
-        const row2 = h("div", { style: "display:flex; align-items:center; gap:7px; flex-wrap:wrap;" },
+        const chips = h("div", { class: "nps-chips" },
             this.buildViewBadge(),
+            this.results.length ? h("button", { type: "button", class: "nps-danger", text: "Limpiar", title: "Borrar los resultados", onclick: () => this.clearResults() }) : null,
             h("button", {
                 type: "button", class: "nominatim-straighten-btn", text: "Enderezar mapa", onclick: () => this.straightenMap(),
-                style: `${this.viewInfo().pitched ? "" : "display:none; "}background:rgba(0,229,255,0.12); color:#00e5ff; border:1px solid rgba(0,229,255,0.5); border-radius:7px; padding:2px 8px; font-size:0.7rem; font-weight:bold; cursor:pointer;`
+                style: `${this.viewInfo().pitched ? "" : "display:none; "}background:rgba(0,229,255,0.12); color:#00e5ff; border:1px solid rgba(0,229,255,0.5); border-radius:7px; padding:3px 9px; font-size:0.72rem; font-weight:bold; cursor:pointer;`
             }),
             this.results.length ? this.buildSelect(this.filterItemId || "", catOptions, v => { this.filterItemId = v || null; this.updateLayer(); this.renderSheet(); }) : null,
             this.getRouteCoords() && this.results.length
                 ? this.buildSelect(this.prefs.routeMaxKm, [[0, "Distancia al trazado: todas"], [0.5, "≤ 0,5 km del trazado"], [1, "≤ 1 km del trazado"], [2, "≤ 2 km del trazado"], [5, "≤ 5 km del trazado"]],
                     v => { this.prefs.routeMaxKm = Number(v); this.savePrefs(); this.results = this.buildResults([], this.getRouteCoords(), this.results).list; this.updateLayer(); this.renderSheet(); })
                 : null,
-            this.results.length ? h("span", { style: "font-size:0.7rem; color:#888;", text: visible.length === this.results.length ? `${visible.length} en lista` : `${visible.length} de ${this.results.length}` }) : null,
-            h("span", { style: "font-size:0.64rem; color:#666; margin-left:auto;", text: "© OpenStreetMap contributors · Nominatim" })
+            this.results.length ? h("span", { class: "nps-count", text: visible.length === this.results.length ? `${visible.length} en lista` : `${visible.length} de ${this.results.length}` }) : null
         );
 
-        const header = h("div", { style: "display:flex; flex-direction:column; gap:6px; padding:9px 12px; border-bottom:1px solid rgba(255,255,255,0.08); flex-shrink:0;" }, row1, row2);
-
-        const list = h("div", {
-            id: "nominatim-results-list",
-            style: "flex:1; overflow-y:auto; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:6px; align-content:start;"
-        });
+        const list = h("div", { id: "nominatim-results-list", class: "nps-list" });
         if (!visible.length) {
             list.style.display = "block";
             const msg = this.isSearching ? "Buscando en Nominatim..."
                 : this.results.length ? "Ningún resultado con los filtros actuales"
-                : "Sin resultados en la vista actual";
+                : nSel ? "Sin resultados en la vista actual" : "Elige qué buscar en «Categorías»";
             list.appendChild(h("div", { style: "text-align:center; color:#777; font-size:0.8rem; padding:24px;", text: msg }));
         }
         visible.forEach(r => list.appendChild(this.buildResultRow(r)));
+        list.appendChild(h("div", { class: "nps-attrib", text: "© OpenStreetMap contributors · Nominatim" }));
 
-        sheet.replaceChildren(header, list);
+        sheet.replaceChildren(top, h("div", { class: "nps-body" }, chips, list));
         list.scrollTop = prevScroll;
-        this.updateSearchButtons();
+        chips.scrollLeft = prevChips;
+    },
+
+    // ---- Vista de categorías (pestañas por grupo)
+    renderCatsView(sheet) {
+        const h = this.h.bind(this);
+        const prevScroll = sheet.querySelector(".nps-cats")?.scrollTop || 0;
+        const prevTabs = sheet.querySelector(".nps-tabs")?.scrollLeft || 0;
+        const selected = new Set(this.prefs.selected);
+        const setSel = (list) => { this.prefs.selected = list; this.savePrefs(); this.renderSheet(); };
+
+        if (!NOMINATIM_CATALOG.some(g => g.id === this.catTab)) {
+            const first = NOMINATIM_CATALOG.find(g => g.items.some(it => selected.has(it.id)));
+            this.catTab = (first || NOMINATIM_CATALOG[0]).id;
+        }
+        const group = NOMINATIM_CATALOG.find(g => g.id === this.catTab);
+
+        const left = h("div", { style: "display:flex; align-items:center; gap:4px; flex:1; min-width:0;" },
+            this.results.length ? h("button", { type: "button", class: "nps-back", text: `‹ Resultados (${this.results.length})`, onclick: () => this.setView("results") }) : null,
+            h("span", { class: "nps-title", text: "Qué buscar" })
+        );
+        const top = this.buildTop(left, this.buildZoomButtons(), null);
+
+        const tabs = h("div", { class: "nps-tabs" });
+        NOMINATIM_CATALOG.forEach(g => {
+            const c = g.items.filter(it => selected.has(it.id)).length;
+            tabs.appendChild(h("button", {
+                type: "button", class: "nps-tab" + (g.id === this.catTab ? " on" : ""), style: `--c:${g.color};`,
+                onclick: () => { this.catTab = g.id; this.renderSheet(); }
+            }, g.short || g.label, c ? h("small", { text: `${c}/${g.items.length}` }) : null));
+        });
+
+        const cbRow = ({ checked, partial, color, onChange, title, extra }, ...kids) => {
+            const input = h("input", { type: "checkbox", class: "nps-in" });
+            input.checked = checked;
+            input.addEventListener("change", () => onChange(input.checked));
+            return h("label", { class: "nps-row" + (extra ? " " + extra : ""), style: `--c:${color};`, title: title || "" },
+                input, h("span", { class: "nps-box" + (partial ? " part" : "") }), ...kids);
+        };
+
+        const ids = group.items.map(it => it.id);
+        const gCount = ids.filter(id => selected.has(id)).length;
+        const content = h("div", { class: "nps-cats" });
+        content.appendChild(this.buildViewSection());
+        content.appendChild(cbRow({
+            checked: gCount === ids.length, partial: gCount > 0 && gCount < ids.length, color: group.color, extra: "all", title: "Marcar / desmarcar todo el grupo",
+            onChange: (on) => { const cur = new Set(this.prefs.selected); ids.forEach(id => on ? cur.add(id) : cur.delete(id)); setSel([...cur]); }
+        }, h("span", { style: "flex:1;", text: `Todo «${group.short || group.label}»` }), h("span", { style: "font-size:0.74rem; font-weight:normal; color:#888;", text: `${gCount}/${ids.length}` })));
+        group.items.forEach(it => {
+            const nQ = it.v.split("|").length;
+            content.appendChild(cbRow({
+                checked: selected.has(it.id), color: group.color, title: `Criterio Nominatim: ${it.v}${it.w ? " · suele no tener nombre en OSM" : ""}`,
+                onChange: (on) => { const cur = new Set(this.prefs.selected); on ? cur.add(it.id) : cur.delete(it.id); setSel([...cur]); }
+            },
+                h("img", { src: "pois_otromundo/" + it.i, width: "18", height: "21", alt: "", style: "object-fit:contain; flex-shrink:0;" }),
+                h("span", { style: "flex:1;", text: it.l }),
+                it.w ? h("span", { title: "Suele no tener nombre en OSM: pocos resultados", style: "font-size:0.74rem; color:#eab308; flex-shrink:0;", text: "⚠" }) : null,
+                nQ > 1 ? h("span", { style: "font-size:0.66rem; color:#777; flex-shrink:0;", text: `${nQ} consultas` }) : null
+            ));
+        });
+
+        // Pie fijo: resumen de la selección y botón principal
+        const nSel = selected.size, nQ = this.expandSearchTerms().length;
+        const tooMany = nQ > this.MAX_TERMS;
+        const infoText = tooMany ? `Máximo ${this.MAX_TERMS} consultas por búsqueda: desmarca alguna (los pares como camping/caravanas cuentan doble).`
+            : !nSel ? "Nada seleccionado: elige qué buscar"
+            : `${nSel} seleccionada${nSel === 1 ? "" : "s"} · ${nQ} consulta${nQ === 1 ? "" : "s"} ≈ ${this.estimateSeconds(nQ)} s`;
+        this._statusEl = h("div", { class: "nps-status", style: `color:${this.statusColor(this.status.kind)};`, text: this.status.text });
+        const foot = h("div", { class: "nps-foot" },
+            h("div", { class: "nps-col" },
+                h("div", { class: "nps-info", style: tooMany ? "color:#eab308;" : "", text: infoText }),
+                this.status.text ? this._statusEl : null
+            ),
+            h("button", { type: "button", class: "nominatim-search-btn nps-primary", "data-mode": "modal", onclick: () => this.search() })
+        );
+
+        sheet.replaceChildren(top, h("div", { class: "nps-body" }, tabs, content, foot));
+        content.scrollTop = prevScroll;
+        tabs.scrollLeft = prevTabs;
+    },
+
+    // Fila «Vista»: indicador de área (verde/ámbar/rojo), botón para enderezar el mapa y mini guía desplegable
+    buildViewSection() {
+        const h = this.h.bind(this);
+        const info = this.viewInfo();
+        const wrap = h("div", { style: "display:flex; flex-direction:column; gap:7px; padding-bottom:6px;" });
+
+        wrap.appendChild(h("div", { class: "nps-viewrow" },
+            this.buildViewBadge(),
+            h("button", {
+                type: "button", class: "nominatim-straighten-btn", text: "Enderezar mapa", onclick: () => this.straightenMap(),
+                style: `${info.pitched ? "" : "display:none; "}background:rgba(0,229,255,0.12); color:#00e5ff; border:1px solid rgba(0,229,255,0.5); border-radius:7px; padding:3px 9px; font-size:0.72rem; font-weight:bold; cursor:pointer;`
+            }),
+            h("button", {
+                type: "button", text: this.howToOpen ? "Ocultar ▲" : "Saber más ▼",
+                onclick: () => { this.howToOpen = !this.howToOpen; this.renderSheet(); },
+                style: "margin-left:auto; background:rgba(255,171,64,0.12); color:#ffab40; border:1px solid rgba(255,171,64,0.35); border-radius:6px; padding:4px 9px; font-size:0.72rem; font-weight:bold; cursor:pointer; white-space:nowrap;"
+            })
+        ));
+
+        if (this.howToOpen) {
+            const bullet = (title, desc) => h("div", { style: "font-size:0.72rem; color:#bbb; line-height:1.4;" },
+                h("strong", { style: "color:#eee;", text: `• ${title}: ` }),
+                document.createTextNode(desc)
+            );
+            const subhead = (txt) => h("div", { style: "font-size:0.7rem; font-weight:bold; color:#ffab40; text-transform:uppercase; letter-spacing:0.03em; margin-top:2px;", text: txt });
+            wrap.appendChild(h("div", { style: "background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.1); border-radius:9px; padding:9px 10px; display:flex; flex-direction:column; gap:5px;" },
+                h("div", { style: "font-size:0.74rem; color:#aaa;", text: "Busca puntos con nombre dentro del rectángulo visible del mapa." }),
+                subhead("Cómo maneja los datos"),
+                bullet("Solo elementos con nombre", "Nominatim únicamente devuelve objetos etiquetados con nombre en OpenStreetMap. En categorías con ⚠ (fuentes, merenderos, refugios sin nombre) es normal que salgan pocos."),
+                bullet("Etiqueta + topónimo", "En relieve, miradores, fuentes, refugios y patrimonio combina etiquetas OSM con palabras clave (Cerro, Collado, Mirador, Fuente, Refugio, Castillo, Ermita...) filtradas para evitar calles o negocios."),
+                bullet("Resultados acumulativos", "Al desplazar el mapa y pulsar «Actualizar vista», los nuevos hallazgos se suman a la lista sin duplicados hasta que pulses «Limpiar»."),
+                subhead("Consejos de uso"),
+                bullet("Encuadra en verde (≤ 250 km²)", "Si una categoría llega al límite de 40 resultados, acerca el mapa y actualiza la vista."),
+                bullet("Filtra por tu ruta", "Con un trazado activo, usa «Distancia al trazado» en el panel de resultados para ver solo los POIs cercanos y ordenados por km de ruta."),
+                bullet("Selecciona lo justo", "Cada término separado por «|» lanza una petición (máx. 10 por búsqueda, ~1,1 s cada una).")
+            ));
+        }
+        return wrap;
     },
 
     buildResultRow(r) {

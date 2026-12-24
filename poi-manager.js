@@ -58,6 +58,7 @@ const PoiManager = {
     markerEntries: [],
     isPlacingMode: false,
     movingPoiId: null,
+    movingOrigin: null,         // posición, cota y opciones al empezar a mover (para «Cancelar»)
     alwaysShowLabels: false,
     storageKey: "otromundo_custom_pois",
     labelsPrefKey: "otromundo_pois_always_labels",
@@ -388,21 +389,82 @@ const PoiManager = {
         }, 150);
     },
 
-    // Activa el arrastre únicamente para el POI indicado (cerrando el modal para ver bien el mapa)
-    startMovingPoi(poiId) {
+    // Activa el arrastre únicamente para el POI indicado. Muestra un banner fijo con «Cancelar» (devuelve el pin a su sitio)
+    // y «Listo». Al terminar, el modal de edición se vuelve a abrir (opts.reopen = false lo evita).
+    startMovingPoi(poiId, opts = {}) {
         const poi = this.pois.find(p => p.id === poiId);
         if (!poi) return;
 
         this.movingPoiId = poiId;
+        this.movingOrigin = {
+            coords: [poi.coords[0], poi.coords[1]],
+            hasEle: Object.prototype.hasOwnProperty.call(poi, "ele"), ele: poi.ele, eleSource: poi.eleSource,
+            reopen: opts.reopen !== false
+        };
         this.syncMarkersDraggableState();
-        window.RoutePlanner?.showToast?.(`Moviendo "${poi.name}": arrastra el pin y suelta`);
+        this.showMoveBanner(poi);
     },
 
     // Desactiva el modo de reposicionamiento y devuelve todos los pines a estado fijo
     stopMovingPoi() {
-        if (!this.movingPoiId) return;
+        if (!this.movingPoiId) { this.hideMoveBanner(); return; }
         this.movingPoiId = null;
+        this.movingOrigin = null;
         this.syncMarkersDraggableState();
+        this.hideMoveBanner();
+    },
+
+    // Termina el modo mover. commit=false devuelve el POI a la posición (y cota) con la que empezó.
+    finishMovingPoi(commit) {
+        const id = this.movingPoiId;
+        if (!id) { this.hideMoveBanner(); return; }
+        const origin = this.movingOrigin;
+        const entry = this.markerEntries.find(e => e.poi && e.poi.id === id);
+        const poi = (entry && entry.poi) || this.pois.find(p => p.id === id);
+        if (!commit && poi && origin) {
+            poi.coords = [origin.coords[0], origin.coords[1]];
+            if (origin.hasEle) { poi.ele = origin.ele; if (origin.eleSource !== undefined) poi.eleSource = origin.eleSource; }
+            else { delete poi.ele; delete poi.eleSource; }
+            try { entry?.marker?.setLngLat(poi.coords); } catch (_) { /* el marcador se repinta al siguiente render */ }
+            this.saveToStorage();
+            if (poi.asRoutePoint) this.syncPoiWithRoute(poi, true);
+            this.refreshDrawerListIfActive();
+            this.scheduleLabelVisibilityUpdate();
+        }
+        const reopen = Boolean(origin && origin.reopen);
+        this.stopMovingPoi();
+        if (poi) window.RoutePlanner?.showToast?.(commit ? `Posición de "${poi.name}" fijada` : `Movimiento cancelado: "${poi.name}" vuelve a su sitio`);
+        if (reopen && poi) this.openEditModal(id);
+    },
+
+    // Banner superior fijo mientras se mueve un POI
+    showMoveBanner(poi) {
+        this.hideMoveBanner();
+        const el = document.createElement("div");
+        el.id = "poi-move-banner";
+        el.style.cssText = "position: fixed; top: calc(env(safe-area-inset-top, 0px) + 66px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); box-sizing: border-box; z-index: 21000; background: rgba(18,18,20,0.96); border: 1.5px solid #00e5ff; border-radius: 14px; padding: 9px 10px 9px 13px; display: flex; align-items: center; gap: 8px; color: #fff; font-family: sans-serif; box-shadow: 0 6px 20px rgba(0,0,0,0.55);";
+        el.innerHTML = `
+            <div style="flex: 1; min-width: 0;">
+                <div style="font-size: 0.8rem; font-weight: bold; color: #00e5ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">✥ Moviendo «${this.escapeHtml(poi.name)}»</div>
+                <div id="poi-move-banner-sub" style="font-size: 0.72rem; color: #aaa; margin-top: 1px;">Arrastra el pin a su nueva posición</div>
+            </div>
+            <button id="poi-move-cancel" type="button" style="background: transparent; border: 1px solid rgba(255,255,255,0.3); color: #ddd; border-radius: 9px; padding: 8px 11px; font-size: 0.78rem; font-weight: bold; cursor: pointer; white-space: nowrap;">Cancelar</button>
+            <button id="poi-move-done" type="button" style="background: #00e5ff; border: none; color: #121212; border-radius: 9px; padding: 8px 14px; font-size: 0.8rem; font-weight: bold; cursor: pointer; white-space: nowrap;">Listo</button>`;
+        document.body.appendChild(el);
+        el.querySelector("#poi-move-cancel").addEventListener("click", () => this.finishMovingPoi(false));
+        el.querySelector("#poi-move-done").addEventListener("click", () => this.finishMovingPoi(true));
+        this._moveEscHandler = (e) => { if (e.key === "Escape") this.finishMovingPoi(false); };
+        document.addEventListener("keydown", this._moveEscHandler);
+    },
+
+    updateMoveBanner(text) {
+        const sub = document.getElementById("poi-move-banner-sub");
+        if (sub) sub.textContent = text;
+    },
+
+    hideMoveBanner() {
+        document.getElementById("poi-move-banner")?.remove();
+        if (this._moveEscHandler) { document.removeEventListener("keydown", this._moveEscHandler); this._moveEscHandler = null; }
     },
 
     // Solo es arrastrable el POI que esté explícitamente en modo mover desde su modal
@@ -1007,8 +1069,7 @@ const PoiManager = {
                 e.stopPropagation();
                 if (isDragging) return;
                 if (this.movingPoiId === poi.id) {
-                    this.stopMovingPoi();
-                    window.RoutePlanner?.showToast?.(`Posición de "${poi.name}" fijada`);
+                    this.finishMovingPoi(true);
                     return;
                 }
                 this.openEditModal(poi.id);
@@ -1036,13 +1097,14 @@ const PoiManager = {
                 poi.coords = [lngLat.lng, lngLat.lat];
                 this.refreshPoiEleFromDem(poi);
                 this.saveToStorage();
-                this.stopMovingPoi();
                 if (poi.asRoutePoint) {
                     this.syncPoiWithRoute(poi, true);
                 }
                 this.refreshDrawerListIfActive();
                 this.scheduleLabelVisibilityUpdate();
-                window.RoutePlanner?.showToast?.(`"${poi.name}" movido`);
+                // El modo mover sigue activo: se puede ajustar de nuevo y se termina con «Listo» (o «Cancelar»)
+                this.updateMoveBanner(`Nueva posición ${poi.coords[1].toFixed(5)}, ${poi.coords[0].toFixed(5)} · ajusta o pulsa Listo`);
+                wrapper.style.cursor = "grab";
                 setTimeout(() => { isDragging = false; }, 120);
             });
 
@@ -1519,7 +1581,7 @@ const PoiManager = {
         }
         this.pois = this.pois.filter(p => p.id !== id);
         if (this.hoveredPoiId === id) this.hoveredPoiId = null;
-        if (this.movingPoiId === id) this.movingPoiId = null;
+        if (this.movingPoiId === id) this.stopMovingPoi();
         this.saveToStorage();
         this.renderAllMarkers();
         this.refreshDrawerListIfActive();
@@ -1549,7 +1611,7 @@ const PoiManager = {
         this.pois = this.pois.filter(p => !idSet.has(p.id));
 
         if (this.hoveredPoiId && idSet.has(this.hoveredPoiId)) this.hoveredPoiId = null;
-        if (this.movingPoiId && idSet.has(this.movingPoiId)) this.movingPoiId = null;
+        if (this.movingPoiId && idSet.has(this.movingPoiId)) this.stopMovingPoi();
 
         this.selectedPoiIds.clear();
         this.isSelectMode = false;
@@ -1650,10 +1712,15 @@ const PoiManager = {
             }).join("") || `<div style="text-align: center; color: #888; font-size: 0.78rem; padding: 16px;">No se encontraron iconos con ese nombre</div>`;
         };
 
+        const initialName = poi.name;
+        const initialDesc = poi.description || "";
+        const initialIcon = selectedIcon;
+        const initialRoute = asRoutePoint;
+
         const modalHTML = `
-        <div id="otromundo-poi-edit-modal" style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); backdrop-filter: blur(4px); z-index: 35000; display: flex; align-items: center; justify-content: center; padding: 14px; pointer-events: auto;">
-            <div style="background: #121214; border: 1.5px solid #00e5ff; border-radius: 18px; width: 100%; max-width: 410px; max-height: 90vh; overflow: hidden; box-shadow: 0 12px 36px rgba(0,0,0,0.85); color: #fff; font-family: sans-serif; display: flex; flex-direction: column;">
-                
+        <div id="otromundo-poi-edit-modal" style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75); backdrop-filter: blur(4px); z-index: 35000; display: flex; align-items: center; justify-content: center; padding: 14px; box-sizing: border-box; pointer-events: auto;">
+            <div id="poi-edit-dialog" style="background: #121214; border: 1.5px solid #00e5ff; border-radius: 18px; width: 100%; max-width: 410px; max-height: 100%; overflow: hidden; box-shadow: 0 12px 36px rgba(0,0,0,0.85); color: #fff; font-family: sans-serif; display: flex; flex-direction: column;">
+
                 <div style="padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;">
                     <div style="display: flex; align-items: center; gap: 10px; font-weight: bold; color: #00e5ff; font-size: 0.95rem;">
                         <div id="poi-modal-preview-wrap">${this.renderIconPreviewHTML(selectedIcon, 24)}</div>
@@ -1662,18 +1729,74 @@ const PoiManager = {
                             <div id="poi-modal-preview-sub" style="font-size: 0.7rem; color: #aaa; font-weight: normal;">${selectedLabel}</div>
                         </div>
                     </div>
-                    <button id="btn-close-poi-modal" style="background: transparent; border: none; color: #aaa; font-size: 1.15rem; cursor: pointer;">✕</button>
+                    <button id="btn-close-poi-modal" style="background: transparent; border: none; color: #aaa; font-size: 1.15rem; cursor: pointer; padding: 4px 6px;">✕</button>
                 </div>
 
-                <div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto;">
-                    
-                    <div style="display: flex; flex-direction: column; gap: 4px;">
-                        <label style="font-size: 0.75rem; color: #aaa;">Nombre del punto:</label>
-                        <input type="text" id="poi-edit-name" value="${poi.name.replace(/"/g, '&quot;')}" style="background: #09090b; border: 1px solid rgba(255,255,255,0.18); border-radius: 9px; color: #fff; padding: 8px 10px; font-size: 0.86rem; outline: none;">
+                <!-- Pantalla 1: formulario -->
+                <div id="poi-pane-form" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
+                    <div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1; min-height: 0;">
+
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <label style="font-size: 0.75rem; color: #aaa;">Nombre del punto:</label>
+                            <input type="text" id="poi-edit-name" value="${poi.name.replace(/"/g, '&quot;')}" style="background: #09090b; border: 1px solid rgba(255,255,255,0.18); border-radius: 9px; color: #fff; padding: 8px 10px; font-size: 16px; outline: none;">
+                        </div>
+
+                        <!-- Icono elegido: al pulsar se abre el catálogo en una segunda pantalla -->
+                        <div id="poi-icon-row" role="button" tabindex="0" style="display: flex; align-items: center; gap: 12px; background: rgba(255,255,255,0.04); border: 1px solid rgba(0,229,255,0.35); border-radius: 10px; padding: 9px 11px; cursor: pointer;">
+                            <div id="poi-icon-row-preview" style="width: 34px; display: flex; justify-content: center; flex-shrink: 0;">${this.renderIconPreviewHTML(selectedIcon, 30)}</div>
+                            <div style="flex: 1; min-width: 0;">
+                                <div style="font-size: 0.72rem; color: #aaa;">Icono</div>
+                                <div id="poi-icon-row-label" style="font-size: 0.9rem; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${selectedLabel}</div>
+                            </div>
+                            <span style="color: #00e5ff; font-weight: bold; font-size: 0.8rem; white-space: nowrap;">Cambiar ›</span>
+                        </div>
+
+                        <!-- Interruptor para integrar este POI como punto de paso en la ruta -->
+                        <div id="poi-route-point-row" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(0, 229, 255, 0.06); border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 10px; padding: 9px 11px; cursor: pointer;">
+                            <div style="display: flex; flex-direction: column; gap: 2px;">
+                                <span style="font-size: 0.8rem; font-weight: bold; color: #fff;">Incluir en el trazado de la ruta</span>
+                                <span style="font-size: 0.69rem; color: #aaa;">Fuerza a que la ruta pase por este punto</span>
+                            </div>
+                            <label class="switch" style="pointer-events: none; flex-shrink: 0;">
+                                <input type="checkbox" id="poi-edit-as-route" ${asRoutePoint ? "checked" : ""}>
+                                <span class="slider-round"></span>
+                            </label>
+                        </div>
+
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                                <label style="font-size: 0.75rem; color: #aaa;">Notas o descripción (opcional):</label>
+                                ${this.parseOsmUid(poi.osmId) ? `<button id="btn-poi-enrich-osm" type="button" style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 7px; padding: 4px 9px; font-size: 0.72rem; font-weight: bold; cursor: pointer; white-space: nowrap;">${this.hasOsmData(poi) ? "✓ Datos OSM · Actualizar" : "✨ Enriquecer con OSM"}</button>` : ""}
+                            </div>
+                            <textarea id="poi-edit-desc" rows="${this.hasOsmData(poi) ? 7 : 2}" placeholder="Ej. Fuente con agua todo el año, desvío a la izquierda..." style="background: #09090b; border: 1px solid rgba(255,255,255,0.18); border-radius: 9px; color: #fff; padding: 7px 10px; font-size: 16px; outline: none; resize: vertical; font-family: sans-serif;">${this.escapeHtml(poi.description || "")}</textarea>
+                        </div>
+
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.7rem; color: #999; background: rgba(255,255,255,0.03); padding: 7px 9px; border-radius: 8px;">
+                            <span>📍 ${poi.coords[1].toFixed(5)}, ${poi.coords[0].toFixed(5)}${Number.isFinite(poi.ele) ? ` · ${Math.round(poi.ele)} m` : ""}</span>
+                            <button id="btn-move-poi-on-map" type="button" style="background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.5); color: #00e5ff; border-radius: 7px; padding: 5px 10px; font-size: 0.74rem; font-weight: bold; cursor: pointer; white-space: nowrap;">
+                                ✥ Mover en el mapa
+                            </button>
+                        </div>
+
                     </div>
 
-                    <!-- Pestañas Lugares (pois_otromundo) / Dirección y Giros (turn-icons) -->
-                    <div style="display: flex; flex-direction: column; gap: 8px;">
+                    <div style="padding: 12px 16px; border-top: 1px solid rgba(255,255,255,0.1); display: flex; gap: 8px; flex-shrink: 0; background: #121214;">
+                        <button id="btn-delete-poi" type="button" style="background: rgba(255, 59, 48, 0.14); border: 1px solid #ff3b30; color: #ff3b30; border-radius: 10px; padding: 9px 12px; font-weight: bold; font-size: 0.82rem; cursor: pointer; white-space: nowrap;">
+                            Eliminar
+                        </button>
+                        <button id="btn-save-poi" type="button" style="flex: 1; background: #00e5ff; border: none; color: #121212; border-radius: 10px; padding: 9px 14px; font-weight: bold; font-size: 0.85rem; cursor: pointer;">
+                            Guardar Cambios
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Pantalla 2: catálogo de iconos (Lugares / Dirección y giros) -->
+                <div id="poi-pane-catalog" style="display: none; flex-direction: column; flex: 1; min-height: 0;">
+                    <div style="padding: 8px 16px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+                        <button id="poi-cat-back" type="button" style="background: transparent; border: none; color: #00e5ff; font-weight: bold; font-size: 0.86rem; cursor: pointer; padding: 6px 6px 6px 0;">‹ Volver</button>
+                        <span style="font-size: 0.86rem; font-weight: bold; color: #fff;">Elegir icono</span>
+                    </div>
+                    <div style="padding: 10px 16px 0; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;">
                         <div style="display: flex; gap: 6px; background: rgba(255,255,255,0.04); padding: 4px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.08);">
                             <button type="button" id="poi-cat-tab-pois" style="flex: 1; padding: 6px 8px; border-radius: 6px; border: none; font-size: 0.76rem; font-weight: bold; cursor: pointer; background: ${activeCatalogTab === 'pois' ? '#00e5ff' : 'transparent'}; color: ${activeCatalogTab === 'pois' ? '#121212' : '#aaa'};">
                                 Lugares (${totalPlaceIcons})
@@ -1682,49 +1805,11 @@ const PoiManager = {
                                 Dirección / Giros (${totalTurnIcons})
                             </button>
                         </div>
-
-                        <input type="text" id="poi-catalog-search" placeholder="🔍 Buscar icono (ej. fuente, glorieta, girar izquierda...)" style="background: #09090b; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; color: #fff; padding: 7px 10px; font-size: 0.78rem; outline: none;">
-                        <div id="poi-catalog-scroll-area" style="max-height: 210px; overflow-y: auto; padding-right: 4px; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 8px; background: rgba(0,0,0,0.25);">
-                            ${buildCatalogHTML()}
-                        </div>
+                        <input type="text" id="poi-catalog-search" placeholder="🔍 Buscar icono (ej. fuente, glorieta, girar izquierda...)" style="background: #09090b; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; color: #fff; padding: 7px 10px; font-size: 16px; outline: none;">
                     </div>
-
-                    <!-- Interruptor para integrar este POI como punto de paso en la ruta -->
-                    <div id="poi-route-point-row" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(0, 229, 255, 0.06); border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 10px; padding: 9px 11px; cursor: pointer;">
-                        <div style="display: flex; flex-direction: column; gap: 2px;">
-                            <span style="font-size: 0.8rem; font-weight: bold; color: #fff;">Incluir en el trazado de la ruta</span>
-                            <span style="font-size: 0.69rem; color: #aaa;">Fuerza a que la ruta pase por este punto</span>
-                        </div>
-                        <label class="switch" style="pointer-events: none; flex-shrink: 0;">
-                            <input type="checkbox" id="poi-edit-as-route" ${asRoutePoint ? "checked" : ""}>
-                            <span class="slider-round"></span>
-                        </label>
+                    <div id="poi-catalog-scroll-area" style="flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; margin: 10px 16px 14px; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 8px; background: rgba(0,0,0,0.25);">
+                        ${buildCatalogHTML()}
                     </div>
-
-                    <div style="display: flex; flex-direction: column; gap: 4px;">
-                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                            <label style="font-size: 0.75rem; color: #aaa;">Notas o descripción (opcional):</label>
-                            ${this.parseOsmUid(poi.osmId) ? `<button id="btn-poi-enrich-osm" type="button" style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 7px; padding: 4px 9px; font-size: 0.72rem; font-weight: bold; cursor: pointer; white-space: nowrap;">${this.hasOsmData(poi) ? "✓ Datos OSM · Actualizar" : "✨ Enriquecer con OSM"}</button>` : ""}
-                        </div>
-                        <textarea id="poi-edit-desc" rows="${this.hasOsmData(poi) ? 7 : 2}" placeholder="Ej. Fuente con agua todo el año, desvío a la izquierda..." style="background: #09090b; border: 1px solid rgba(255,255,255,0.18); border-radius: 9px; color: #fff; padding: 7px 10px; font-size: 0.8rem; outline: none; resize: vertical; font-family: sans-serif;">${this.escapeHtml(poi.description || "")}</textarea>
-                    </div>
-
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.7rem; color: #999; background: rgba(255,255,255,0.03); padding: 7px 9px; border-radius: 8px;">
-                        <span>📍 ${poi.coords[1].toFixed(5)}, ${poi.coords[0].toFixed(5)}${Number.isFinite(poi.ele) ? ` · ${Math.round(poi.ele)} m` : ""}</span>
-                        <button id="btn-move-poi-on-map" type="button" style="background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.5); color: #00e5ff; border-radius: 7px; padding: 5px 10px; font-size: 0.74rem; font-weight: bold; cursor: pointer; white-space: nowrap;">
-                            ✥ Mover en el mapa
-                        </button>
-                    </div>
-
-                </div>
-
-                <div style="padding: 12px 16px; border-top: 1px solid rgba(255,255,255,0.1); display: flex; gap: 8px; flex-shrink: 0; background: #121214;">
-                    <button id="btn-delete-poi" type="button" style="background: rgba(255, 59, 48, 0.14); border: 1px solid #ff3b30; color: #ff3b30; border-radius: 10px; padding: 9px 12px; font-weight: bold; font-size: 0.82rem; cursor: pointer;">
-                        Eliminar
-                    </button>
-                    <button id="btn-save-poi" type="button" style="flex: 1; background: #00e5ff; border: none; color: #121212; border-radius: 10px; padding: 9px 14px; font-weight: bold; font-size: 0.85rem; cursor: pointer;">
-                        Guardar Cambios
-                    </button>
                 </div>
 
             </div>
@@ -1733,7 +1818,7 @@ const PoiManager = {
         document.body.insertAdjacentHTML("beforeend", modalHTML);
 
         const modal = document.getElementById("otromundo-poi-edit-modal");
-        const closeModal = () => modal?.remove();
+        const dialog = document.getElementById("poi-edit-dialog");
         const previewWrap = document.getElementById("poi-modal-preview-wrap");
         const previewSub = document.getElementById("poi-modal-preview-sub");
         const searchInput = document.getElementById("poi-catalog-search");
@@ -1742,6 +1827,46 @@ const PoiManager = {
         const tabTurnBtn = document.getElementById("poi-cat-tab-turn");
         const routePointRow = document.getElementById("poi-route-point-row");
         const routePointCheckbox = document.getElementById("poi-edit-as-route");
+        const paneForm = document.getElementById("poi-pane-form");
+        const paneCatalog = document.getElementById("poi-pane-catalog");
+        const iconRow = document.getElementById("poi-icon-row");
+
+        // El modal sigue al área VISIBLE del navegador: con el teclado abierto (iOS) el botón Guardar no queda tapado.
+        const vv = window.visualViewport;
+        const fitToViewport = () => {
+            if (!vv || !modal.isConnected) return;
+            modal.style.inset = "auto";
+            modal.style.top = vv.offsetTop + "px";
+            modal.style.left = vv.offsetLeft + "px";
+            modal.style.width = vv.width + "px";
+            modal.style.height = vv.height + "px";
+        };
+        if (vv) { vv.addEventListener("resize", fitToViewport); vv.addEventListener("scroll", fitToViewport); fitToViewport(); }
+        const closeModal = () => {
+            if (vv) { vv.removeEventListener("resize", fitToViewport); vv.removeEventListener("scroll", fitToViewport); }
+            modal?.remove();
+        };
+
+        // Cambios sin guardar (nombre, notas, icono, punto de ruta)
+        const isDirty = () =>
+            (document.getElementById("poi-edit-name")?.value.trim() || "") !== initialName.trim() ||
+            (document.getElementById("poi-edit-desc")?.value.trim() || "") !== initialDesc.trim() ||
+            selectedIcon !== initialIcon || asRoutePoint !== initialRoute;
+
+        // Alterna entre el formulario y el catálogo de iconos (misma ventana)
+        const showPane = (name) => {
+            const cat = name === "catalog";
+            paneForm.style.display = cat ? "none" : "flex";
+            paneCatalog.style.display = cat ? "flex" : "none";
+            dialog.style.height = cat ? "100%" : "";
+            if (cat) {
+                const active = [...modal.querySelectorAll(".poi-catalog-icon-btn")].find(b => b.dataset.icon === selectedIcon);
+                if (active) active.scrollIntoView({ block: "center" });
+            }
+        };
+        iconRow?.addEventListener("click", () => showPane("catalog"));
+        iconRow?.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showPane("catalog"); } });
+        document.getElementById("poi-cat-back")?.addEventListener("click", () => showPane("form"));
 
         routePointRow?.addEventListener("click", () => {
             asRoutePoint = !asRoutePoint;
@@ -1751,6 +1876,10 @@ const PoiManager = {
         const updateSelectionUI = () => {
             if (previewWrap) previewWrap.innerHTML = this.renderIconPreviewHTML(selectedIcon, 24);
             if (previewSub) previewSub.innerText = selectedLabel;
+            const rowPrev = document.getElementById("poi-icon-row-preview");
+            const rowLabel = document.getElementById("poi-icon-row-label");
+            if (rowPrev) rowPrev.innerHTML = this.renderIconPreviewHTML(selectedIcon, 30);
+            if (rowLabel) rowLabel.innerText = selectedLabel;
 
             modal.querySelectorAll(".poi-catalog-icon-btn").forEach(b => {
                 const active = selectedIcon === b.dataset.icon;
@@ -1759,6 +1888,7 @@ const PoiManager = {
             });
         };
 
+        // Al elegir un icono se vuelve al formulario
         const bindCatalogEvents = () => {
             modal.querySelectorAll(".poi-catalog-icon-btn").forEach(btn => {
                 btn.addEventListener("click", () => {
@@ -1767,6 +1897,7 @@ const PoiManager = {
                     selectedColor = btn.dataset.color;
                     selectedLabel = btn.dataset.label;
                     updateSelectionUI();
+                    showPane("form");
                 });
             });
         };
@@ -1821,9 +1952,15 @@ const PoiManager = {
             });
         }
 
-        document.getElementById("btn-close-poi-modal")?.addEventListener("click", closeModal);
+        // Cerrar con ✕: si hay cambios sin guardar se pregunta. Tocar fuera del modal NO cierra si hay cambios.
+        document.getElementById("btn-close-poi-modal")?.addEventListener("click", () => {
+            if (isDirty() && !window.confirm("Hay cambios sin guardar. ¿Descartarlos?")) return;
+            closeModal();
+        });
         modal.addEventListener("click", (e) => {
-            if (e.target === modal) closeModal();
+            if (e.target !== modal) return;
+            if (isDirty()) { window.RoutePlanner?.showToast?.("Hay cambios sin guardar: pulsa Guardar o ✕ para descartar"); return; }
+            closeModal();
         });
 
         document.getElementById("btn-move-poi-on-map")?.addEventListener("click", () => {
@@ -1842,7 +1979,24 @@ const PoiManager = {
             this.startMovingPoi(poi.id);
         });
 
-        document.getElementById("btn-delete-poi")?.addEventListener("click", () => {
+        // Eliminar en dos pasos: el primer toque pide confirmación durante 3 s
+        const deleteBtn = document.getElementById("btn-delete-poi");
+        let deleteArmed = false, deleteTimer = null;
+        deleteBtn?.addEventListener("click", () => {
+            if (!deleteArmed) {
+                deleteArmed = true;
+                deleteBtn.textContent = "¿Seguro? Eliminar";
+                deleteBtn.style.background = "#ff3b30";
+                deleteBtn.style.color = "#fff";
+                deleteTimer = setTimeout(() => {
+                    deleteArmed = false;
+                    deleteBtn.textContent = "Eliminar";
+                    deleteBtn.style.background = "rgba(255, 59, 48, 0.14)";
+                    deleteBtn.style.color = "#ff3b30";
+                }, 3000);
+                return;
+            }
+            clearTimeout(deleteTimer);
             this.deletePoi(poi.id);
             closeModal();
         });

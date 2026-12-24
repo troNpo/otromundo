@@ -44,6 +44,10 @@
 // formatBRouterTime, updateDefaultProfileStatus, getProfileGroups y la ruta circular leen de ahí. Al añadir un perfil
 // nuevo basta una línea en el registro y su radio en el HTML de la ventana de perfiles.
 //
+// Motor de rutas: BRouter por defecto; el usuario puede elegir OpenRouteService en el panel de perfiles (routing-engine.js).
+// TODAS las peticiones pasan por fetchBRouterJson(): ahí se aplican el tiempo máximo, el aviso de servidor lento
+// (eventos router:slow / router:ok / router:timeout) y la traducción a ORS. Los puntos nuevos se pintan al instante;
+// tras calcular, snapPointsToTrace() pega los marcadores a la vía con la traza ya calculada (evento 'points:snapped').
 // Bus de eventos: RoutePlanner.on(evento, fn) / off / emit. Eventos: 'points:changed' (se repintaron los marcadores),
 // 'route:calculated' (ruta activa lista o cambiada de alternativa), 'route:cleared' (sin ruta: 'Limpiar todo' o menos
 // de 2 puntos), 'map:style-loaded' (cambio de estilo base ya repintado). Sustituye a los parches de métodos.
@@ -119,10 +123,33 @@ window.OTROMUNDO_PROFILES = (function () {
             { value: "manual-straight", label: "Punto a punto (Recto)", status: "Punto a punto (Recto)", speedKmh: 5.0, tortuosity: 1.00 }
         ] }
     ];
+    // Perfiles PROPIOS de OpenRouteService (motor alternativo, routing-engine.js). Ids con prefijo 'ors-'; 'note' es la
+    // equivalencia aproximada con BRouter que se muestra en el panel. El perfil Manual es local y se comparte.
+    // No necesitan HTML: routing-engine.js los pinta en el panel de perfiles.
+    const orsGroups = [
+        { label: "A pie", options: [
+            { value: "ors-foot-hiking", label: "Senderismo", note: "Equivale a Senderismo (Montaña estándar)", status: "Senderismo", speedKmh: 4.0, tortuosity: 1.50 },
+            { value: "ors-foot-walking", label: "Caminar", note: "Equivale a Senderismo, para rutas a pie en general", status: "Caminar", speedKmh: 4.5, tortuosity: 1.30 },
+            { value: "ors-wheelchair", label: "Silla de ruedas", note: "Sin equivalente en BRouter", status: "Silla de ruedas", speedKmh: 3.5, tortuosity: 1.30 }
+        ] },
+        { label: "Bicicleta", options: [
+            { value: "ors-cycling-regular", label: "Bici normal", note: "Equivale a Trekking", status: "Bici normal", speedKmh: 14.0, tortuosity: 1.40 },
+            { value: "ors-cycling-mountain", label: "Bici de montaña", note: "Equivale a MTB y Gravel", status: "Bici de montaña", speedKmh: 12.0, tortuosity: 1.40 },
+            { value: "ors-cycling-road", label: "Bici de carretera", note: "Equivale a Carretera", status: "Bici de carretera", speedKmh: 22.0, tortuosity: 1.25 },
+            { value: "ors-cycling-electric", label: "Bici eléctrica", note: "Sin equivalente en BRouter (se traduce a Trekking)", status: "Bici eléctrica", speedKmh: 18.0, tortuosity: 1.40 }
+        ] },
+        { label: "Vehículo", options: [
+            { value: "ors-driving-car", label: "Coche", note: "Equivale a Coche rápido", status: "Coche", speedKmh: 70.0, tortuosity: 1.30 },
+            { value: "ors-driving-hgv", label: "Camión", note: "Sin equivalente en BRouter (se traduce a Coche)", status: "Camión", speedKmh: 55.0, tortuosity: 1.30 }
+        ] },
+        groups[groups.length - 1] // Manual
+    ];
     const byValue = {};
     groups.forEach(g => g.options.forEach(o => { byValue[o.value] = o; }));
+    orsGroups.forEach(g => g.options.forEach(o => { byValue[o.value] = o; }));
     return {
         groups,
+        orsGroups,
         byValue,
         get: (v) => byValue[v] || null,
         speedKmh: (v, fallback = 4.5) => (byValue[v] && byValue[v].speedKmh) || fallback,
@@ -580,6 +607,8 @@ const RoutePlanner = {
         validateProfiles?.addEventListener("click", () => {
             const selectedRadio = document.querySelector('input[name="brouter-profile"]:checked');
             const newProfile = selectedRadio ? selectedRadio.value : this.profile;
+            // routing-engine.js aplica la pestaña elegida (motor) en fase de captura, antes de este manejador
+            const engineChanged = Boolean(window.RoutingEngine && window.RoutingEngine.consumeEngineChanged());
 
             this.profile = newProfile;
             this.updateDefaultProfileStatus();
@@ -587,7 +616,12 @@ const RoutePlanner = {
             if (this.applyOnlyToFuture) {
                 this.refreshPointsOutOfRangeState();
                 this.renderMarkers();
-                this.showToast(`Próximo tramo: ${newProfile}`);
+                if (engineChanged && this.points.length >= 2) {
+                    this.showToast("Motor de rutas cambiado: recalculando...");
+                    this.calcularRutaBRouter();
+                } else {
+                    this.showToast(`Próximo tramo: ${newProfile}`);
+                }
             } else {
                 this.segments.forEach(seg => {
                     seg.profile = this.profile;
@@ -1068,7 +1102,8 @@ const RoutePlanner = {
                 } else {
                     this.addPoint(targetCoords, "Punto");
                 }
-            } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+            } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !window.PlannerUndo) {
+                // Con planner-undo.js cargado, Ctrl+Z lo gestiona ese módulo (deshacer completo)
                 e.preventDefault();
                 if (this.points.length > 0) this.removePoint(this.points.length - 1);
             }
@@ -1082,6 +1117,7 @@ const RoutePlanner = {
         mapContainer.addEventListener('touchstart', (e) => {
             if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
             if (!this.isTouchAddEnabled) return;
+            if (e.target && e.target.closest && e.target.closest('.om-seg-handle')) return; // el tirador de inserción tiene su propio arrastre
             const panel = document.getElementById("route-planner-bottom-panel");
             if (!panel || panel.style.display === "none" || e.touches.length !== 1) return;
 
@@ -1122,60 +1158,63 @@ const RoutePlanner = {
     // points y segments deben mantenerse sincronizados: siempre hay (puntos - 1) tramos.
     // syncSegmentsArray() se encarga de ello tras cualquier cambio.
     // ------------------------------------------------------------------
-    // Inserta un punto en medio de la ruta: busca el tramo cuyo punto medio esté más cerca del clic,
-    // hereda el perfil de ese tramo, lo ajusta a carretera y recalcula. Con menos de 2 puntos solo añade un punto.
-    async insertIntermediatePoint(lngLat) {
+    // Inserta un punto en medio de la ruta: busca el tramo cuyo punto medio esté más cerca del clic (o usa 'segIndex' si se
+    // indica, como hace el tirador de inserción), hereda el perfil de ese tramo y recalcula. El punto aparece al instante en
+    // las coordenadas indicadas; el motor de rutas lo ajusta a la vía al calcular y después snapPointsToTrace() pega el
+    // marcador a la traza (sin peticiones extra). Con menos de 2 puntos solo añade un punto.
+    insertIntermediatePoint(lngLat, segIndex) {
         if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
         if (this.points.length < 2) {
             this.addPoint([lngLat.lng, lngLat.lat], "Punto");
             return;
         }
-
+        
         let insertIndex = 1;
         let minDst = Infinity;
-
-        for (let i = 0; i < this.points.length - 1; i++) {
+        
+        if (Number.isInteger(segIndex) && segIndex >= 0 && segIndex < this.points.length - 1) {
+            insertIndex = segIndex + 1; // tramo indicado (tirador de inserción)
+            minDst = 0;
+        }
+        for (let i = 0; i < this.points.length - 1 && minDst !== 0; i++) {
             const pA = this.points[i].coords;
             const pB = this.points[i + 1].coords;
             const midLat = (pA[1] + pB[1]) / 2;
             const midLng = (pA[0] + pB[0]) / 2;
             const d = this.haversine(lngLat.lat, lngLat.lng, midLat, midLng);
-
+            
             if (d < minDst) {
                 minDst = d;
                 insertIndex = i + 1;
             }
         }
-
-        const inheritedProfile = (this.segments[insertIndex - 1] && this.segments[insertIndex - 1].profile)
-            ? this.segments[insertIndex - 1].profile
-            : this.profile;
-
+        
+        const inheritedProfile = (this.segments[insertIndex - 1] && this.segments[insertIndex - 1].profile) ?
+            this.segments[insertIndex - 1].profile :
+            this.profile;
+        
         const rawCoords = [lngLat.lng, lngLat.lat];
-        const snapRes = this.isManualStraightProfile(inheritedProfile)
-            ? { coords: rawCoords, snapped: false, skippedManual: true, outOfRange: false }
-            : await this.snapToRoadResult(rawCoords, inheritedProfile);
-
+        
         this.points.splice(insertIndex, 0, {
-            coords: snapRes.coords,
+            coords: rawCoords,
             name: "",
             isCustomName: false,
-            outOfRange: Boolean(snapRes.outOfRange)
+            outOfRange: false
         });
-
+        
         this.segments.splice(insertIndex - 1, 0, {
             name: `Tramo ${insertIndex}`,
             color: '#00e5ff',
             profile: inheritedProfile
         });
-
+        
         this.syncSegmentsArray();
         this.refreshAutoPointNames();
         this.refreshPointsOutOfRangeState();
         this.renderMarkers();
         this.renderActiveDrawerTab();
-
-        this.showToast(snapRes.outOfRange ? "Punto fuera del camino" : "Punto intermedio insertado");
+        
+        this.showToast("Punto intermedio insertado");
         this.calcularRutaBRouter();
     },
 
@@ -1223,8 +1262,10 @@ const RoutePlanner = {
     },
 
     // Lista de perfiles agrupados (selector de cada tramo y de la barra de unión), derivada de OTROMUNDO_PROFILES.
+    // Con el motor alternativo activo devuelve los perfiles propios de OpenRouteService.
     getProfileGroups() {
-        return window.OTROMUNDO_PROFILES.groups.map(g => ({
+        const P = window.OTROMUNDO_PROFILES;
+        return (this.isAlternativeEngine() ? P.orsGroups : P.groups).map(g => ({
             label: g.label,
             options: g.options.map(o => ({ value: o.value, label: o.label }))
         }));
@@ -1258,6 +1299,8 @@ const RoutePlanner = {
     // Nombre legible de un perfil (para el selector de la unión). Si no está en la lista se devuelve tal cual.
     getProfileLabel(value) {
         if (value === 'original-track') return 'Track original';
+        const reg = window.OTROMUNDO_PROFILES.get(value);
+        if (reg && reg.label) return reg.label; // vale para perfiles de cualquiera de los dos motores
         for (const g of this.getProfileGroups()) {
             const o = g.options.find(x => x.value === value);
             if (o) return o.label;
@@ -1685,37 +1728,34 @@ const RoutePlanner = {
         });
     },
 
-    // Añade un punto al final (ajustándolo a carretera si el perfil no es manual).
-    // Con 2 o más puntos lanza el cálculo de la ruta.
+    // Añade un punto al final, que aparece al instante en las coordenadas indicadas (sin consultar al servidor).
+    // Con 2 o más puntos lanza el cálculo de la ruta; el motor lo ajusta a la vía y el marcador se pega a la traza al terminar.
     // Tercer parámetro opcional: { skipRouteCalc: true } añade el punto SIN calcular la ruta. Sirve para
     // añadir varios puntos seguidos (p. ej. la ruta circular) y llamar a calcularRutaBRouter() una sola vez
     // al final. Si se omite, el comportamiento es el de siempre.
-    async addPoint(lngLat, defaultName = "Punto", options = {}) {
+    addPoint(lngLat, defaultName = "Punto", options = {}) {
         if (this.statsManager && this.statsManager.isOpen) return; // edición congelada en modo análisis
         const rawCoords = Array.isArray(lngLat) ? [lngLat[0], lngLat[1]] : [lngLat.lng, lngLat.lat];
-        const snapRes = this.isManualStraightProfile(this.profile)
-            ? { coords: rawCoords, snapped: false, skippedManual: true, outOfRange: false }
-            : await this.snapToRoadResult(rawCoords, this.profile);
-
+        
         this.points.push({
-            coords: snapRes.coords,
+            coords: rawCoords,
             name: "",
             isCustomName: false,
-            outOfRange: Boolean(snapRes.outOfRange)
+            outOfRange: false
         });
         this.syncSegmentsArray();
         this.refreshAutoPointNames();
-
+        
         this.renderMarkers();
         this.renderActiveDrawerTab();
-
+        
         if (options && options.skipRouteCalc) {
-            if (snapRes.outOfRange) this.showToast("Punto fuera del camino");
+            // El llamante calculará la ruta al final
         } else if (this.points.length >= 2) {
-            this.showToast(snapRes.outOfRange ? "Punto fuera del camino" : "Calculando...");
+            this.showToast("Calculando...");
             this.calcularRutaBRouter();
         } else {
-            this.showToast(snapRes.outOfRange ? "Punto fuera del camino" : "Punto inicial fijado.");
+            this.showToast("Punto inicial fijado.");
         }
         this.updateDynamicCursorLine();
     },
@@ -1811,18 +1851,66 @@ const RoutePlanner = {
         }
     },
 
-    // Petición a BRouter con control de ráfagas: máximo 4 a la vez (cola) y UN reintento tras 1,2 s si el servidor
+    // ¿Está activo el motor alternativo (OpenRouteService)? Lo elige el usuario en el panel de perfiles (routing-engine.js).
+    isAlternativeEngine() {
+        return Boolean(window.RoutingEngine && window.RoutingEngine.isORS());
+    },
+
+    // Vigilancia de la velocidad del servidor de rutas. Cada petición llama a _routerWatchStart() y al terminar a done().
+    // Si una petición tarda más de ROUTER_SLOW_MS se emite 'router:slow' (routing-engine.js muestra el aviso "servidor lento");
+    // cuando ya no queda ninguna lenta pendiente se emite 'router:ok'. Con un tiempo agotado se emite 'router:timeout'.
+    ROUTER_SLOW_MS: 6000,
+    ROUTER_TIMEOUT_MS: 45000,
+    _routerWatchStart() {
+        const w = this._routerWatch = this._routerWatch || { pending: 0, slow: 0, announced: false };
+        w.pending++;
+        let isSlow = false, finished = false;
+        const engine = this.isAlternativeEngine() ? 'ors' : 'brouter';
+        const t = setTimeout(() => {
+            if (finished) return;
+            isSlow = true; w.slow++;
+            if (!w.announced) { w.announced = true; this.emit('router:slow', { engine }); }
+        }, this.ROUTER_SLOW_MS);
+        return (outcome) => {
+            if (finished) return;
+            finished = true; clearTimeout(t);
+            w.pending--;
+            if (isSlow) w.slow--;
+            if (outcome === 'timeout') {
+                // El aviso de 'no respondió a tiempo' se queda visible (no se emite router:ok)
+                w.announced = false; w.timedOut = true; if (w.slow < 0) w.slow = 0;
+                this.emit('router:timeout', { engine });
+                return;
+            }
+            if ((w.slow <= 0 && w.announced) || (w.timedOut && outcome === 'ok')) {
+                w.announced = false; w.timedOut = false; w.slow = 0;
+                this.emit('router:ok', { engine });
+            }
+        };
+    },
+
+    // Petición de ruta con control de ráfagas: máximo 4 a la vez (cola) y UN reintento tras 1,2 s si el servidor
     // limita (403/429/5xx) o la red falla. Devuelve el JSON o lanza un error con e.throttled = true cuando el fallo
     // es de servidor/red (no de contenido), para distinguirlo de un 'no hay ruta'.
+    // Con el motor alternativo activo, la petición (que sigue llegando con formato de URL de BRouter) se traduce a
+    // OpenRouteService y la respuesta se devuelve con formato BRouter, así el resto del planificador no cambia.
+    // Cada petición tiene un tiempo máximo (ROUTER_TIMEOUT_MS): al agotarse se corta y NO se reintenta.
     async fetchBRouterJson(url) {
         this._brQueue = this._brQueue || { active: 0, waiting: [] };
         const q = this._brQueue;
         if (q.active >= 4) await new Promise(r => q.waiting.push(r));
         q.active++;
+        const done = this._routerWatchStart();
+        let outcome = 'ok';
         try {
             for (let attempt = 0; attempt < 2; attempt++) {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), this.ROUTER_TIMEOUT_MS);
                 try {
-                    const res = await fetch(url);
+                    if (this.isAlternativeEngine()) {
+                        return await window.RoutingEngine.fetchAsBRouterJson(url, controller.signal);
+                    }
+                    const res = await fetch(url, { signal: controller.signal });
                     if (res.status === 403 || res.status === 429 || res.status >= 500) {
                         const err = new Error(`HTTP ${res.status}`);
                         err.throttled = true;
@@ -1830,17 +1918,73 @@ const RoutePlanner = {
                     }
                     return await res.json();
                 } catch (e) {
+                    if (e && e.name === "AbortError") {
+                        outcome = 'timeout';
+                        const te = new Error('Tiempo de espera agotado');
+                        te.throttled = true; te.timeout = true;
+                        throw te; // sin reintento: otro intento esperaría otros 45 s
+                    }
                     if (e && e.name === "SyntaxError") throw e; // respuesta no JSON con HTTP 200: no se reintenta
                     if (e && e.throttled === undefined) e.throttled = true; // fallo de red
+                    if (e && e.noRetry) throw e;
                     if (attempt === 1) throw e;
                     await new Promise(r => setTimeout(r, 1200));
+                } finally {
+                    clearTimeout(timer);
                 }
             }
         } finally {
+            done(outcome);
             q.active--;
             const next = q.waiting.shift();
             if (next) next();
         }
+    },
+
+    // Tras calcular por tramos, el primer punto de cada traza ya viene ajustado a la vía por el motor de rutas. Si el
+    // marcador está a menos de SNAP_TO_TRACE_M de ese punto, se mueve allí (el marcador queda sobre la ruta sin pedir nada
+    // más). No se toca: tramos 'Track original', manuales, fijados/unidos, con error, ni puntos vinculados a un POI.
+    // Las claves de la caché de tramos se recolocan para que el siguiente cálculo siga reutilizándolos.
+    // Emite 'points:snapped' ANTES de repintar para que planner-undo.js no lo cuente como un cambio del usuario.
+    SNAP_TO_TRACE_M: 40,
+    snapPointsToTrace(segmentResults, segKeys) {
+        const n = this.points.length;
+        if (!Array.isArray(segmentResults) || segmentResults.length !== n - 1) return;
+        const usable = (i) => {
+            const r = segmentResults[i], sg = this.segments[i];
+            if (!r || r.failed || !Array.isArray(r.coordinates) || r.coordinates.length < 2) return false;
+            const prof = (sg && sg.profile) || this.profile;
+            if (prof === 'original-track' || prof === 'manual-straight' || r.profile === 'original-track') return false;
+            return !this.isSegmentLocked(i);
+        };
+        let moved = 0;
+        this.points.forEach((pt, i) => {
+            if (pt.linkedPoiId) return;
+            let c = null;
+            if (i < n - 1) { if (usable(i)) c = segmentResults[i].coordinates[0]; }
+            else if (usable(i - 1)) { const cs = segmentResults[i - 1].coordinates; c = cs[cs.length - 1]; }
+            if (!c) return;
+            if (i > 0 && i < n - 1 && !usable(i - 1)) return; // punto entre un tramo ajustable y otro que no: se deja
+            const d = this.haversine(pt.coords[1], pt.coords[0], c[1], c[0]);
+            if (d < 0.5 || d > this.SNAP_TO_TRACE_M) return;
+            pt.coords = pt.coords.length > 2 ? [c[0], c[1], pt.coords[2]] : [c[0], c[1]];
+            moved++;
+        });
+        if (!moved) return;
+        // Recoloca la caché de tramos con los extremos ya ajustados
+        if (this._segCache) {
+            segmentResults.forEach((r, i) => {
+                const oldKey = segKeys && segKeys[i];
+                if (!oldKey) return;
+                const entry = this._segCache.get(oldKey);
+                if (!entry) return;
+                const p1 = this.points[i].coords, p2 = this.points[i + 1].coords;
+                const prof = (this.segments[i] && this.segments[i].profile) || this.profile;
+                const newKey = `${this.isAlternativeEngine() ? 'ors:' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${prof}`;
+                if (newKey !== oldKey) this._segCache.set(newKey, entry);
+            });
+        }
+        this.emit('points:snapped', { count: moved });
     },
 
     // calcularRutaBRouter(): calcula la ruta completa y actualiza la interfaz.
@@ -1875,7 +2019,7 @@ const RoutePlanner = {
 
             // --- MODO A: ruta única con alternativas ---
             // Con tramos unidos/fijados NO se usa el modo A: pediría la ruta entera y cambiaría su trazado.
-            if (this.maxAlternatives > 0 && allSameProfile && !isManual && !this.hasLockedSegments()) {
+            if (this.maxAlternatives > 0 && allSameProfile && !isManual && !this.hasLockedSegments() && !this.isAlternativeEngine()) {
                 const lonlatsStr = this.points.map(p => `${p.coords[0]},${p.coords[1]}`).join('|');
                 const altPromises = [];
 
@@ -1958,6 +2102,7 @@ const RoutePlanner = {
 
             // --- MODO B: una petición por tramo (o línea recta si el tramo es manual) ---
             const segmentFetchPromises = [];
+            const segKeys = []; // clave de caché de cada tramo (para recolocarla si luego se ajustan los marcadores)
 
             for (let i = 0; i < this.points.length - 1; i++) {
                 const p1 = this.points[i].coords;
@@ -2010,7 +2155,8 @@ const RoutePlanner = {
 
                     // Caché de tramos ya calculados (mismos dos puntos y mismo perfil => mismo resultado).
                     // Al borrar/mover un punto solo hay que pedir los tramos nuevos; el resto sale de aquí al instante.
-                    const segKey = `${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${segProfile}`;
+                    const segKey = `${this.isAlternativeEngine() ? 'ors:' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${segProfile}`;
+                    segKeys[i] = segKey;
                     this._segCache = this._segCache || new Map();
                     const cachedSeg = this._segCache.get(segKey);
                     if (cachedSeg) {
@@ -2069,6 +2215,9 @@ const RoutePlanner = {
                 return;
             }
             const failedSegs = segmentResults.filter(r => r.failed).length;
+
+            // Pega los marcadores a la vía usando la traza recién calculada (cero peticiones extra).
+            this.snapPointsToTrace(segmentResults, segKeys);
 
             let combinedCoordinates = [];
             let totalDistM = 0;
@@ -2394,7 +2543,7 @@ const RoutePlanner = {
             `;
             el.innerText = distStr;
 
-            const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+            const marker = new maplibregl.Marker({ element: el, anchor: 'center', offset: [0, -15] })
                 .setLngLat(closestCoord)
                 .addTo(map);
 
@@ -2790,7 +2939,8 @@ const RoutePlanner = {
         const statusTextEl = document.getElementById("banner-status-text");
         if (!statusTextEl) return;
 
-        statusTextEl.innerText = window.OTROMUNDO_PROFILES.statusName(this.profile) || "Planificador";
+        statusTextEl.innerText = (window.OTROMUNDO_PROFILES.statusName(this.profile) || "Planificador")
+            + (this.isAlternativeEngine() ? " · ORS" : "");
         statusTextEl.style.color = "var(--primary-cyan)";
     },
 
@@ -2836,6 +2986,7 @@ const RoutePlanner = {
     // Activa o desactiva el arrastre de todos los marcadores y cambia el cursor (mano / puntero).
     updateMarkersDraggableState() {
         const canDrag = this.isPointDraggingAllowed();
+        this.emit('edit:lock-changed', { canEdit: canDrag });
         (this.markers || []).forEach((marker) => {
             if (marker && typeof marker.setDraggable === 'function') {
                 marker.setDraggable(canDrag);
@@ -2886,7 +3037,14 @@ const RoutePlanner = {
             marker.on('dragstart', () => {
                 if (!this.isPointDraggingAllowed()) return;
                 this.isDraggingMarker = true;
+                document.body.classList.add('om-dragging-point'); // oculta los tiradores de inserción mientras se arrastra
                 el.style.borderWidth = "3px";
+                // Guías discontinuas con distancia hacia los dos vecinos (uno solo en los extremos)
+                if (this._dragGuide) { this._dragGuide.end(); this._dragGuide = null; }
+                if (window.DragGuide) {
+                    const refs = [this.points[index - 1], this.points[index + 1]].filter(Boolean).map(p => p.coords);
+                    this._dragGuide = window.DragGuide.start(refs);
+                }
                 this.showToast(`Moviendo punto ${index + 1}...`);
             });
 
@@ -2894,12 +3052,15 @@ const RoutePlanner = {
                 if (!this.isPointDraggingAllowed()) return;
                 const lngLat = marker.getLngLat();
                 this.points[index].coords = [lngLat.lng, lngLat.lat];
+                if (this._dragGuide) this._dragGuide.update(lngLat);
                 this.updateDynamicCursorLine();
             });
 
             // Al soltar el marcador: ajuste a carretera, actualización del punto y recálculo de la ruta.
             // isDraggingMarker se mantiene 300 ms para que el clic de soltar no añada un punto nuevo.
-            marker.on('dragend', async () => {
+            marker.on('dragend', () => {
+                if (this._dragGuide) { this._dragGuide.end(); this._dragGuide = null; }
+                document.body.classList.remove('om-dragging-point');
                 // En modo análisis la edición está congelada: el marcador vuelve a su sitio sin tocar la ruta
                 if (this.statsManager && this.statsManager.isOpen) {
                     if (this.points[index]) marker.setLngLat(this.points[index].coords);
@@ -2907,28 +3068,16 @@ const RoutePlanner = {
                 }
                 el.style.borderWidth = "2px";
                 const lngLat = marker.getLngLat();
-                let finalCoords = [lngLat.lng, lngLat.lat];
-                let isOutOfRoadRange = false;
-
-                const segProfile = this.segments[index]?.profile || this.segments[index - 1]?.profile || this.profile;
-                if (this.shouldSnapForPointIndex(index, segProfile)) {
-                    const snapRes = await this.snapToRoadResult(finalCoords, segProfile);
-                    finalCoords = snapRes.coords;
-                    isOutOfRoadRange = Boolean(snapRes.outOfRange);
-                    marker.setLngLat(finalCoords);
-                }
+                const finalCoords = [lngLat.lng, lngLat.lat];
 
                 this.points[index].coords = finalCoords;
-                this.points[index].outOfRange = isOutOfRoadRange;
+                this.points[index].outOfRange = false;
                 this.renderMarkers();
 
                 if (this.points.length >= 2) {
-                    this.showToast(isOutOfRoadRange ? "Punto fuera del camino" : "Recalculando...");
+                    this.showToast("Recalculando...");
                     this.calcularRutaBRouter();
                 } else {
-                    if (isOutOfRoadRange) {
-                        this.showToast("Punto fuera del camino");
-                    }
                     this.clearRoute();
                     this.routesList = [];
                     this.currentRouteIndex = 0;

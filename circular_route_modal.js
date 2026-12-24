@@ -23,6 +23,12 @@
 //     'side-panel-planner-options'. El modal se crea por código (initUI) y se añade al <body>.
 //   - Icono: ./ui-icons/fi-rr-rotate-right.svg.
 //
+// Puntos de referencia: el modal permite 3, 4 (por defecto) o 5 puntos de paso. Menos puntos = bucle más natural y
+// más fiel a los caminos; más puntos = forma más circular pero con más desvíos forzados.
+// Ajuste a vía: sin sondeos aparte. La calibración
+// de distancia se mide con la ruta real del motor y los puntos finales se pegan a la traza medida (refineWaypointsWithTrace),
+// SIN peticiones extra: BRouter ya ajusta cada punto a su vía más cercana.
+//
 // Perfiles: el selector del modal se genera desde RoutePlanner.getProfileGroups() y la sinuosidad se lee de
 // window.OTROMUNDO_PROFILES (app-planner.js); si un perfil no define 'tortuosity' se usa 1,40. Si el planificador
 // tiene activo un perfil que no está en el selector (p. ej. 'manual-straight'), el modal lo añade como opción temporal.
@@ -47,6 +53,7 @@ class CircularRouteManager {
         this.currentDist = 15;
         this.currentProfile = planner.profile || 'hiking-mountain';
         this.isSelectingStart = false;
+        this.numWaypoints = 4; // puntos de paso (3, 4 o 5), sin contar inicio y fin
 
         this.initUI();
     }
@@ -102,6 +109,16 @@ class CircularRouteManager {
                         <strong id="dist-value" style="color: #00e5ff;">15 km</strong>
                     </div>
                     <input type="range" id="loop-distance-slider" min="5" max="200" value="15" step="1" style="width: 100%; accent-color: #00e5ff; cursor: pointer;">
+                </div>
+
+                <!-- Puntos de referencia -->
+                <div style="width: 100%; display: flex; flex-direction: column; gap: 4px;">
+                    <label style="font-size: 0.78rem; color: #ddd; font-weight: 500;">Puntos de referencia:</label>
+                    <select id="loop-points-select" style="width: 100%; background: rgba(18, 18, 20, 0.85); color: #fff; border: 1px solid rgba(0,229,255,0.4); padding: 7px; border-radius: 8px; font-size: 0.8rem; outline: none;">
+                        <option value="3">3 puntos · más libre y natural</option>
+                        <option value="4" selected>4 puntos · equilibrado</option>
+                        <option value="5">5 puntos · más circular</option>
+                    </select>
                 </div>
 
                 <!-- Selector de Perfil Sincronizado -->
@@ -174,6 +191,10 @@ class CircularRouteManager {
             this.currentDist = parseFloat(e.target.value);
             distValueLabel.innerText = `${this.currentDist} km`;
             this.updateInfoText(radarInfo);
+        });
+
+        document.getElementById('loop-points-select').addEventListener('change', (e) => {
+            this.numWaypoints = parseInt(e.target.value, 10) || 4;
         });
 
         // Cambiar el perfil en el modal lo cambia también en toda la aplicación (syncProfileWithApp).
@@ -313,28 +334,59 @@ class CircularRouteManager {
         return [ (destLng * 180) / Math.PI, (destLat * 180) / Math.PI ];
     }
 
-    // Genera los 4 puntos perimetrales para un radio dado en km
+    // Genera los puntos de paso perimetrales para un radio dado en km.
     // Método: se coloca el centro de un círculo a 'radiusKm' del inicio en la dirección elegida, de modo que el
-    // inicio quede sobre el círculo; luego se reparten 4 puntos más en el resto del perímetro (5 puntos
-    // en total, separados 72°).
-    buildLoopWaypoints(startLng, startLat, radiusKm) {
-        const centerCoords = this.computeDestinationPoint(startLng, startLat, radiusKm, this.currentAngle);
+    // inicio quede sobre el círculo; luego se reparten 'numWaypoints' puntos más en el resto del perímetro
+    // (numWaypoints + 1 puntos en total, equiespaciados). Devuelve { center, angles }, donde 'angles' son los
+    // rumbos (desde el centro) de cada punto de paso.
+    buildLoopGeometry(startLng, startLat, radiusKm) {
+        const center = this.computeDestinationPoint(startLng, startLat, radiusKm, this.currentAngle);
         const initialAngleFromCenter = (this.currentAngle + 180) % 360;
-
-        const waypoints = [];
-        const numWaypoints = 4;
-        const stepAngle = 360 / (numWaypoints + 1);
-
-        for (let i = 1; i <= numWaypoints; i++) {
-            const currentWaypointAngle = (initialAngleFromCenter + (i * stepAngle)) % 360;
-            const wpCoords = this.computeDestinationPoint(centerCoords[0], centerCoords[1], radiusKm, currentWaypointAngle);
-            waypoints.push(wpCoords);
-        }
-        return waypoints;
+        const n = this.numWaypoints;
+        const stepAngle = 360 / (n + 1);
+        const angles = [];
+        for (let i = 1; i <= n; i++) angles.push((initialAngleFromCenter + i * stepAngle) % 360);
+        return { center, angles };
     }
 
-    // Consulta rápida a BRouter para medir la distancia real del bucle propuesto
-    // Pide a BRouter la ruta inicio -> 4 puntos -> inicio y devuelve su longitud en km (null si falla).
+    // Punto de paso 'i' con variación opcional: rScale (multiplica el radio) y dAng (grados de giro).
+    loopPoint(geo, radiusKm, i, rScale = 1, dAng = 0) {
+        return this.computeDestinationPoint(geo.center[0], geo.center[1], radiusKm * rScale, (geo.angles[i] + dAng + 360) % 360);
+    }
+
+    // Puntos de paso sin ajustar (círculo teórico).
+    buildLoopWaypoints(startLng, startLat, radiusKm) {
+        const geo = this.buildLoopGeometry(startLng, startLat, radiusKm);
+        return geo.angles.map((_, i) => this.loopPoint(geo, radiusKm, i));
+    }
+
+    // Ajusta los puntos de paso a la vía SIN peticiones extra: BRouter ya ajusta cada punto a su vía más cercana al
+    // medir, así que la propia traza medida dice dónde cae cada uno. Cada punto se sustituye por el punto de la traza más
+    // cercano si está a menos de SNAP_ACCEPT_M; si queda más lejos se deja tal cual. Se descartan los puntos que
+    // acaban a menos de MIN_SEP_M del anterior (o del inicio). Devuelve { waypoints, dropped }.
+    refineWaypointsWithTrace(startPt, waypoints, trace) {
+        const SNAP_ACCEPT_M = 150, MIN_SEP_M = 250;
+        const near = (wp) => {
+            let best = null;
+            for (const c of trace) {
+                const d = this.planner.haversine(wp[1], wp[0], c[1], c[0]);
+                if (!best || d < best.d) best = { c, d };
+            }
+            return best && best.d <= SNAP_ACCEPT_M ? [best.c[0], best.c[1]] : wp;
+        };
+        const refined = Array.isArray(trace) && trace.length > 1 ? waypoints.map(near) : waypoints.slice();
+        const kept = [];
+        let dropped = 0, prev = startPt;
+        for (const c of refined) {
+            if (this.planner.haversine(prev[1], prev[0], c[1], c[0]) < MIN_SEP_M) { dropped++; continue; }
+            kept.push(c);
+            prev = c;
+        }
+        return { waypoints: kept, dropped };
+    }
+
+    // Consulta rápida al motor de rutas para medir la distancia real del bucle propuesto
+    // Pide la ruta inicio -> puntos -> inicio y devuelve { km, trace } (longitud en km y traza calculada), o null si falla.
     // Usa planner.brouterUrl() y planner.fetchBRouterJson() (cliente único de BRouter).
     async measureLoopDistanceKm(startPt, waypoints, profile) {
         const allPts = [startPt, ...waypoints, startPt];
@@ -354,7 +406,7 @@ class CircularRouteManager {
                     totalDistM += this.planner.haversine(coords[i][1], coords[i][0], coords[i + 1][1], coords[i + 1][0]);
                 }
             }
-            return totalDistM / 1000;
+            return { km: totalDistM / 1000, trace: feature.geometry?.coordinates || [] };
         } catch (e) {
             return null;
         }
@@ -388,55 +440,53 @@ class CircularRouteManager {
         const startPt = [startLng, startLat];
 
         // 1. Factor de sinuosidad inicial según el perfil (caminos reales vs línea recta).
-        // Un valor mayor genera un radio menor. Se afina en OTROMUNDO_PROFILES (app-planner.js).
         // La sinuosidad sale del registro central (OTROMUNDO_PROFILES.tortuosity); si el perfil no la define se usa 1,40.
         const initialFactor = window.OTROMUNDO_PROFILES ? window.OTROMUNDO_PROFILES.tortuosity(this.currentProfile, 1.40) : 1.40;
-        
-        // Radio inicial compensado por sinuosidad
-        // Perímetro del círculo = 2 * pi * radio -> radio = distancia / (2 * pi), dividido por la sinuosidad.
-        let radiusKm = (this.currentDist / (2 * Math.PI)) / initialFactor;
-        let waypoints = this.buildLoopWaypoints(startLng, startLat, radiusKm);
 
-        // 2. Calibración iterativa: hasta 3 mediciones y 2 ajustes. La tercera medición comprueba el resultado
-        // del último ajuste. Se guarda la mejor opción medida (la más cercana a la distancia pedida) y es la
-        // que se usa al final, de modo que un ajuste que empeore el resultado nunca sustituye a uno mejor.
+        // Radio inicial: perímetro del polígono de (n+1) lados inscrito en el círculo = (n+1)*2*r*sin(pi/(n+1)),
+        // dividido por la sinuosidad. Con pocos puntos el perímetro es menor que el del círculo, por eso se corrige.
+        const sides = this.numWaypoints + 1;
+        const perimPerRadius = sides * 2 * Math.sin(Math.PI / sides);
+        let radiusKm = (this.currentDist / perimPerRadius) / initialFactor;
+
+        // 2. Calibración iterativa con los puntos YA AJUSTADOS a vía: hasta 3 mediciones y 2 ajustes de radio.
+        // Se guarda la mejor opción medida (la más cercana a la distancia pedida) y es la que se carga.
         let best = null;
         for (let attempt = 0; attempt < 3; attempt++) {
-            const actualDistKm = await this.measureLoopDistanceKm(startPt, waypoints, this.currentProfile);
-            // Si BRouter no responde o no da distancia, se deja de calibrar y se usa la mejor opción medida
-            // (o el radio inicial si ninguna medición funcionó).
-            if (!actualDistKm || actualDistKm <= 0) break;
-
-            // ratio = distancia real / distancia pedida.
-            const ratio = actualDistKm / this.currentDist;
-            const err = Math.abs(ratio - 1);
-            if (!best || err < best.err) best = { radiusKm, waypoints, err };
-
-            // Si está dentro de un margen aceptable (-10% a +8% respecto al máximo deseado), damos por bueno el cálculo
-            if (ratio >= 0.90 && ratio <= 1.08) {
+            const geo = this.buildLoopGeometry(startLng, startLat, radiusKm);
+            const rawWaypoints = geo.angles.map((_, i) => this.loopPoint(geo, radiusKm, i));
+            const measured = await this.measureLoopDistanceKm(startPt, rawWaypoints, this.currentProfile);
+            // Si el servidor no responde o no da distancia, se deja de calibrar y se usa la mejor opción medida
+            // (o los puntos de esta vuelta si ninguna medición funcionó).
+            if (!measured || !(measured.km > 0)) {
+                if (!best) best = { radiusKm, waypoints: rawWaypoints, trace: null, err: Infinity };
                 break;
             }
 
-            // Tras 2 ajustes ya no se corrige más: la última medición solo sirve para comparar.
+            const actualDistKm = measured.km;
+            const ratio = actualDistKm / this.currentDist;
+            const err = Math.abs(ratio - 1);
+            if (!best || err < best.err) best = { radiusKm, waypoints: rawWaypoints, trace: measured.trace, err };
+
+            // Dentro del margen aceptable (-10% a +8%) se da por bueno
+            if (ratio >= 0.90 && ratio <= 1.08) break;
             if (attempt === 2) break;
 
-            // Se corrige el radio proporcionalmente a lo que se desvió; el 0,96 lo deja algo por debajo
-            // para no pasarse del límite.
+            // Se corrige el radio proporcionalmente a lo que se desvió; el 0,96 lo deja algo por debajo del límite.
             radiusKm = radiusKm * (this.currentDist / actualDistKm) * 0.96;
-            waypoints = this.buildLoopWaypoints(startLng, startLat, radiusKm);
         }
-        if (best) {
-            radiusKm = best.radiusKm;
-            waypoints = best.waypoints;
-        }
+        // Puntos finales: los de la mejor medición, pegados a la traza que se midió (sin peticiones extra)
+        const refined = this.refineWaypointsWithTrace(startPt, best.waypoints, best.trace);
+        best.waypoints = refined.waypoints;
+        best.dropped = refined.dropped;
+        const waypoints = best.waypoints;
+        if (best.dropped) this.planner.showToast(`${best.dropped} punto(s) de paso descartado(s) por quedar muy cerca de otro`);
 
         // 3. Aplicar los puntos calibrados al planificador
         // Se vacía el planificador y se añaden los puntos: Inicio, Vía 1-4 y Fin (igual que el inicio).
-        // planner.addPoint es asíncrona (ajusta cada punto a la carretera), por eso se espera con 'await' en
-        // cada llamada: así los puntos se añaden siempre en orden. Se pasa { skipRouteCalc: true } para que
-        // el planificador NO calcule la ruta tras cada punto; al terminar se calcula una sola vez con los 6.
-        // (Si app-planner.js fuera una versión antigua sin esta opción, el parámetro se ignora y funciona
-        // igual, solo que con un cálculo por punto.)
+        // planner.addPoint pinta el punto al instante (no consulta al servidor); se espera con 'await' por si en el futuro
+        // fuera asíncrona, y así los puntos se añaden siempre en orden. Se pasa { skipRouteCalc: true } para que
+        // el planificador NO calcule la ruta tras cada punto; al terminar se calcula una sola vez con todos.
         this.planner.clearAllPoints();
         this.planner.profile = this.currentProfile;
         this.planner.updateDefaultProfileStatus();
