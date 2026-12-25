@@ -35,11 +35,11 @@
     const bandOf = (s) => (s < -3 ? 0 : s < 3 ? 1 : s < 7 ? 2 : s < 12 ? 3 : 4);
 
     // ==== DIFICULTAD ESTIMADA (bloque idéntico en route-stats-manager.js y orux-analyzer.js) ====
-    // Índice de esfuerzo parecido al IBP index (ibpindex.com), solo con geometría: distancia, desnivel y pendientes. Sin sensores.
-    // Se calcula para tres actividades (Senderismo, Trail, Bici) con la traza remuestreada a ≥ 30 m entre puntos, como hace IBP.
-    // Fórmulas ajustadas por mínimos cuadrados con 8 rutas reales comparadas con IBP (preparación media). Son PROVISIONALES:
+    // Índice de esfuerzo calculado solo con geometría: distancia, desnivel y pendientes. Sin sensores.
+    // Se calcula para tres actividades (Senderismo, Trail, Bici) con la traza remuestreada a ≥ 30 m entre puntos.
+    // Fórmulas ajustadas por mínimos cuadrados con 8 rutas reales de referencia (preparación media). Son PROVISIONALES:
     // cuantas más rutas se comparen, mejor se pueden afinar los coeficientes (solo hay que tocar DIFF_MODELS).
-    // Niveles como IBP (preparación media): ≤25 Muy fácil · ≤50 Fácil · ≤75 Media · ≤100 Dura · >100 Muy dura.
+    // Niveles (preparación media): ≤25 Muy fácil · ≤50 Fácil · ≤75 Media · ≤100 Dura · >100 Muy dura.
     const DIFF_LEVELS = [
         { name: 'Muy fácil', color: '#66bb6a', max: 25 },
         { name: 'Fácil',     color: '#42a5f5', max: 50 },
@@ -141,7 +141,7 @@
         }
         h += a.noEle
             ? `<div class="${px}-note">Sin datos de altitud: solo se valora la distancia.</div>`
-            : `<div class="${px}-note">Estimación provisional según distancia y desnivel, calibrada con el IBP index para una preparación física media. No incluye técnica, exposición, altitud ni condiciones.</div>`;
+            : `<div class="${px}-note">Estimación provisional según distancia y desnivel, pensada para una preparación física media. No incluye técnica, exposición, altitud ni condiciones.</div>`;
         return h;
     }
     const diffIsMotor = (src) => /car|moped|rail|coche|moto\b|kayak|canoa|vela|barco|esqu|ski|patin|skate|drive/i.test(String(src || ''));
@@ -205,7 +205,7 @@
             },
             bands: ['Bajada', 'Llano', 'Subida suave', 'Subida exigente', 'Rampa dura'],
             bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
-            diff: {"title": "Dificultad estimada", "levels": ["Muy fácil", "Fácil", "Media", "Dura", "Muy dura"], "tabs": {"hike": "Senderismo", "trail": "Trail", "bike": "Bici"}, "index": "Índice", "steep": "subida > 10 %", "estReal": "Tiempo estimado {est} · tiempo real en movimiento {real} ({pct})", "noEle": "Sin datos de altitud: solo se valora la distancia.", "note": "Estimación provisional según distancia y desnivel, calibrada con el IBP index para una preparación física media. No incluye técnica, exposición, altitud ni condiciones."},
+            diff: {"title": "Dificultad estimada", "levels": ["Muy fácil", "Fácil", "Media", "Dura", "Muy dura"], "tabs": {"hike": "Senderismo", "trail": "Trail", "bike": "Bici"}, "index": "Índice", "steep": "subida > 10 %", "estReal": "Tiempo estimado {est} · tiempo real en movimiento {real} ({pct})", "noEle": "Sin datos de altitud: solo se valora la distancia.", "note": "Estimación provisional según distancia y desnivel, pensada para una preparación física media. No incluye técnica, exposición, altitud ni condiciones."},
             estTimeNote: 'Tiempo estimado a {kmh} km/h{climb}. Estimación orientativa.',
             estClimbPart: ', incluidos {time} por desnivel (+1 h cada {climb} m de subida)',
             secElevation: 'Perfil de elevación',
@@ -248,7 +248,7 @@
             },
             bands: ['Downhill', 'Flat', 'Gentle climb', 'Steep climb', 'Hard ramp'],
             bandRange: ['-3 % to +3 %', '+3 % to +7 %', '+7 % to +12 %'],
-            diff: {"title": "Estimated difficulty", "levels": ["Very easy", "Easy", "Moderate", "Hard", "Very hard"], "tabs": {"hike": "Hiking", "trail": "Trail", "bike": "Bike"}, "index": "Index", "steep": "climbing > 10 %", "estReal": "Estimated time {est} · actual moving time {real} ({pct})", "noEle": "No elevation data: only distance is considered.", "note": "Provisional estimate based on distance and elevation, calibrated against the IBP index for average fitness. Does not include technique, exposure, altitude or conditions."},
+            diff: {"title": "Estimated difficulty", "levels": ["Very easy", "Easy", "Moderate", "Hard", "Very hard"], "tabs": {"hike": "Hiking", "trail": "Trail", "bike": "Bike"}, "index": "Index", "steep": "climbing > 10 %", "estReal": "Estimated time {est} · actual moving time {real} ({pct})", "noEle": "No elevation data: only distance is considered.", "note": "Provisional estimate based on distance and elevation, intended for average fitness. Does not include technique, exposure, altitude or conditions."},
             estTimeNote: 'Estimated time at {kmh} km/h{climb}. Approximate estimate.',
             estClimbPart: ', including {time} for climb (+1 h per {climb} m ascent)',
             secElevation: 'Elevation profile',
@@ -291,7 +291,7 @@
             },
             bands: ['Descente', 'Plat', 'Montée douce', 'Montée exigeante', 'Rampe raide'],
             bandRange: ['-3 % à +3 %', '+3 % à +7 %', '+7 % à +12 %'],
-            diff: {"title": "Difficulté estimée", "levels": ["Très facile", "Facile", "Moyenne", "Difficile", "Très difficile"], "tabs": {"hike": "Randonnée", "trail": "Trail", "bike": "Vélo"}, "index": "Indice", "steep": "montée > 10 %", "estReal": "Temps estimé {est} · temps réel en mouvement {real} ({pct})", "noEle": "Pas de données d'altitude : seule la distance est prise en compte.", "note": "Estimation provisoire basée sur la distance et le dénivelé, calibrée sur l'indice IBP pour une condition physique moyenne. Ne tient pas compte de la technique, de l'exposition, de l'altitude ni des conditions."},
+            diff: {"title": "Difficulté estimée", "levels": ["Très facile", "Facile", "Moyenne", "Difficile", "Très difficile"], "tabs": {"hike": "Randonnée", "trail": "Trail", "bike": "Vélo"}, "index": "Indice", "steep": "montée > 10 %", "estReal": "Temps estimé {est} · temps réel en mouvement {real} ({pct})", "noEle": "Pas de données d'altitude : seule la distance est prise en compte.", "note": "Estimation provisoire basée sur la distance et le dénivelé, prévue pour une condition physique moyenne. Ne tient pas compte de la technique, de l'exposition, de l'altitude ni des conditions."},
             estTimeNote: 'Temps estimé à {kmh} km/h{climb}. Estimation indicative.',
             estClimbPart: ', dont {time} pour le dénivelé (+1 h par {climb} m de montée)',
             secElevation: 'Profil altimétrique',
@@ -334,7 +334,7 @@
             },
             bands: ['Gefälle', 'Flach', 'Leichter Anstieg', 'Steiler Anstieg', 'Harte Rampe'],
             bandRange: ['-3 % bis +3 %', '+3 % bis +7 %', '+7 % bis +12 %'],
-            diff: {"title": "Geschätzter Schwierigkeitsgrad", "levels": ["Sehr leicht", "Leicht", "Mittel", "Schwer", "Sehr schwer"], "tabs": {"hike": "Wandern", "trail": "Trail", "bike": "Rad"}, "index": "Index", "steep": "Anstieg > 10 %", "estReal": "Geschätzte Zeit {est} · tatsächliche Bewegungszeit {real} ({pct})", "noEle": "Keine Höhendaten: nur die Distanz wird bewertet.", "note": "Vorläufige Schätzung nach Distanz und Höhenmetern, am IBP-Index für durchschnittliche Fitness kalibriert. Ohne Technik, Ausgesetztheit, Höhenlage und Bedingungen."},
+            diff: {"title": "Geschätzter Schwierigkeitsgrad", "levels": ["Sehr leicht", "Leicht", "Mittel", "Schwer", "Sehr schwer"], "tabs": {"hike": "Wandern", "trail": "Trail", "bike": "Rad"}, "index": "Index", "steep": "Anstieg > 10 %", "estReal": "Geschätzte Zeit {est} · tatsächliche Bewegungszeit {real} ({pct})", "noEle": "Keine Höhendaten: nur die Distanz wird bewertet.", "note": "Vorläufige Schätzung nach Distanz und Höhenmetern, für durchschnittliche Fitness ausgelegt. Ohne Technik, Ausgesetztheit, Höhenlage und Bedingungen."},
             estTimeNote: 'Geschätzte Zeit bei {kmh} km/h{climb}. Richtwert.',
             estClimbPart: ', inkl. {time} für Höhenmeter (+1 Std. pro {climb} m Anstieg)',
             secElevation: 'Höhenprofil',
@@ -377,7 +377,7 @@
             },
             bands: ['Descida', 'Plano', 'Subida suave', 'Subida exigente', 'Rampa dura'],
             bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
-            diff: {"title": "Dificuldade estimada", "levels": ["Muito fácil", "Fácil", "Média", "Difícil", "Muito difícil"], "tabs": {"hike": "Caminhada", "trail": "Trail", "bike": "Bicicleta"}, "index": "Índice", "steep": "subida > 10 %", "estReal": "Tempo estimado {est} · tempo real em movimento {real} ({pct})", "noEle": "Sem dados de altitude: só se avalia a distância.", "note": "Estimativa provisória com base na distância e no desnível, calibrada com o índice IBP para condição física média. Não inclui técnica, exposição, altitude nem condições."},
+            diff: {"title": "Dificuldade estimada", "levels": ["Muito fácil", "Fácil", "Média", "Difícil", "Muito difícil"], "tabs": {"hike": "Caminhada", "trail": "Trail", "bike": "Bicicleta"}, "index": "Índice", "steep": "subida > 10 %", "estReal": "Tempo estimado {est} · tempo real em movimento {real} ({pct})", "noEle": "Sem dados de altitude: só se avalia a distância.", "note": "Estimativa provisória com base na distância e no desnível, pensada para condição física média. Não inclui técnica, exposição, altitude nem condições."},
             estTimeNote: 'Tempo estimado a {kmh} km/h{climb}. Estimativa orientativa.',
             estClimbPart: ', incluindo {time} pelo desnível (+1 h por cada {climb} m de subida)',
             secElevation: 'Perfil de elevação',
@@ -420,7 +420,7 @@
             },
             bands: ['Discesa', 'Pianura', 'Salita dolce', 'Salita impegnativa', 'Rampa dura'],
             bandRange: ['-3 % a +3 %', '+3 % a +7 %', '+7 % a +12 %'],
-            diff: {"title": "Difficoltà stimata", "levels": ["Molto facile", "Facile", "Media", "Impegnativa", "Molto impegnativa"], "tabs": {"hike": "Escursionismo", "trail": "Trail", "bike": "Bici"}, "index": "Indice", "steep": "salita > 10 %", "estReal": "Tempo stimato {est} · tempo reale in movimento {real} ({pct})", "noEle": "Nessun dato di quota: si valuta solo la distanza.", "note": "Stima provvisoria basata su distanza e dislivello, calibrata sull'indice IBP per una preparazione media. Non include tecnica, esposizione, quota né condizioni."},
+            diff: {"title": "Difficoltà stimata", "levels": ["Molto facile", "Facile", "Media", "Impegnativa", "Molto impegnativa"], "tabs": {"hike": "Escursionismo", "trail": "Trail", "bike": "Bici"}, "index": "Indice", "steep": "salita > 10 %", "estReal": "Tempo stimato {est} · tempo reale in movimento {real} ({pct})", "noEle": "Nessun dato di quota: si valuta solo la distanza.", "note": "Stima provvisoria basata su distanza e dislivello, pensata per una preparazione media. Non include tecnica, esposizione, quota né condizioni."},
             estTimeNote: 'Tempo stimato a {kmh} km/h{climb}. Stima indicativa.',
             estClimbPart: ', inclusi {time} per il dislivello (+1 h ogni {climb} m di salita)',
             secElevation: 'Profilo altimetrico',

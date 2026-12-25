@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.4.6.';
+const CACHE_NAME = 'otromundo-v2.4.7.';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
