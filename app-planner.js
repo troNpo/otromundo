@@ -128,32 +128,32 @@ window.OTROMUNDO_PROFILES = (function () {
     // No necesitan HTML: routing-engine.js los pinta en el panel de perfiles.
     const orsGroups = [
         { label: "A pie", options: [
-            { value: "ors-foot-hiking", label: "Senderismo", note: "Equivale a Senderismo (Montaña estándar)", status: "Senderismo", speedKmh: 4.0, tortuosity: 1.50 },
-            { value: "ors-foot-walking", label: "Caminar", note: "Equivale a Senderismo, para rutas a pie en general", status: "Caminar", speedKmh: 4.5, tortuosity: 1.30 },
-            { value: "ors-wheelchair", label: "Silla de ruedas", note: "Sin equivalente en BRouter", status: "Silla de ruedas", speedKmh: 3.5, tortuosity: 1.30 }
+            { value: "ors-foot-hiking", label: "Senderismo", note: "Perfil de senderismo y montaña: evita las carreteras principales y prefiere senderos, caminos y pistas. Velocidad base 5 km/h, y 2 km/h en senderos difíciles. Equivale a Senderismo (Montaña estándar)", status: "Senderismo", speedKmh: 4.0, tortuosity: 1.50 },
+            { value: "ors-foot-walking", label: "Caminar", note: "Perfil peatonal de uso general (por ejemplo, ciudad y pueblos). Comparte las reglas básicas del de senderismo: evita carreteras principales y escalones, 5 km/h. Equivale a Senderismo", status: "Caminar", speedKmh: 4.5, tortuosity: 1.30 },
+            { value: "ors-wheelchair", label: "Silla de ruedas", note: "Evita escalones y exige vías con firme liso, bien conservado y de pendiente y anchura aptas. Velocidad base 4 km/h. Sin equivalente en BRouter: al volver a BRouter pasa a Senderismo, que no garantiza accesibilidad", status: "Silla de ruedas", speedKmh: 3.5, tortuosity: 1.30 }
         ] },
         { label: "Bicicleta", options: [
-            { value: "ors-cycling-regular", label: "Bici normal", note: "Equivale a Trekking", status: "Bici normal", speedKmh: 14.0, tortuosity: 1.40 },
-            { value: "ors-cycling-mountain", label: "Bici de montaña", note: "Equivale a MTB y Gravel", status: "Bici de montaña", speedKmh: 12.0, tortuosity: 1.40 },
-            { value: "ors-cycling-road", label: "Bici de carretera", note: "Equivale a Carretera", status: "Bici de carretera", speedKmh: 22.0, tortuosity: 1.25 },
-            { value: "ors-cycling-electric", label: "Bici eléctrica", note: "Sin equivalente en BRouter (se traduce a Trekking)", status: "Bici eléctrica", speedKmh: 18.0, tortuosity: 1.40 }
+            { value: "ors-cycling-regular", label: "Bici normal", note: "Bici estándar tipo trekking, sin preferencia especial de terreno; evita escalones. Equivale a Trekking", status: "Bici normal", speedKmh: 14.0, tortuosity: 1.40 },
+            { value: "ors-cycling-mountain", label: "Bici de montaña", note: "Bici de montaña: admite caminos y senderos de tierra que otros perfiles de bici evitan. Equivale a MTB y Gravel", status: "Bici de montaña", speedKmh: 12.0, tortuosity: 1.40 },
+            { value: "ors-cycling-road", label: "Bici de carretera", note: "Bici de carretera, pensada para vías asfaltadas. Equivale a Carretera", status: "Bici de carretera", speedKmh: 22.0, tortuosity: 1.25 },
+            { value: "ors-cycling-electric", label: "Bici eléctrica", note: "Bici eléctrica: mismas reglas que la bici normal, con velocidades propias. Sin equivalente en BRouter: al volver pasa a Trekking", status: "Bici eléctrica", speedKmh: 18.0, tortuosity: 1.40 }
         ] },
         { label: "Vehículo", options: [
-            { value: "ors-driving-car", label: "Coche", note: "Equivale a Coche rápido", status: "Coche", speedKmh: 70.0, tortuosity: 1.30 },
-            { value: "ors-driving-hgv", label: "Camión", note: "Sin equivalente en BRouter (se traduce a Coche)", status: "Camión", speedKmh: 55.0, tortuosity: 1.30 }
+            { value: "ors-driving-car", label: "Coche", note: "Coche estándar por vías con acceso a vehículos. Equivale a Coche rápido", status: "Coche", speedKmh: 70.0, tortuosity: 1.30 },
+            { value: "ors-driving-hgv", label: "Camión", note: "Camión: solo vías permitidas a vehículos pesados. La app no envía peso ni dimensiones, así que no valida pasos con límites concretos. Sin equivalente en BRouter: al volver pasa a Coche", status: "Camión", speedKmh: 55.0, tortuosity: 1.30 }
         ] },
         groups[groups.length - 1] // Manual
     ];
     // Perfiles PROPIOS de GraphHopper (ids 'gh-...'). El plan gratuito solo incluye foot, bike y car.
     const ghGroups = [
         { label: "A pie", options: [
-            { value: "gh-foot", label: "Andando", note: "Equivale a Senderismo (Montaña estándar)", status: "Andando", speedKmh: 4.5, tortuosity: 1.40 }
+            { value: "gh-foot", label: "Andando", note: "Rutas peatonales por vías con acceso a pie. Equivale a Senderismo, pero más prudente: no incluye los senderos difíciles (escala SAC) que sí admite el perfil de senderismo de pago", status: "Andando", speedKmh: 4.5, tortuosity: 1.40 }
         ] },
         { label: "Bicicleta", options: [
-            { value: "gh-bike", label: "Bici normal", note: "Equivale a Trekking. Sin variantes de MTB ni carretera en el plan gratuito", status: "Bici normal", speedKmh: 14.0, tortuosity: 1.40 }
+            { value: "gh-bike", label: "Bici normal", note: "Bici de trekking que evita las pendientes pronunciadas y exige vías con acceso en bici. Equivale a Trekking; no hay variantes de montaña ni de carretera en el plan gratuito", status: "Bici normal", speedKmh: 14.0, tortuosity: 1.40 }
         ] },
         { label: "Vehículo", options: [
-            { value: "gh-car", label: "Coche", note: "Equivale a Coche rápido", status: "Coche", speedKmh: 70.0, tortuosity: 1.30 }
+            { value: "gh-car", label: "Coche", note: "Coche estándar por vías con acceso a vehículos (hasta 2500 kg, 2 m de ancho y 2 m de alto). Equivale a Coche rápido", status: "Coche", speedKmh: 70.0, tortuosity: 1.30 }
         ] },
         groups[groups.length - 1] // Manual
     ];

@@ -65,8 +65,9 @@
             id: 'graphhopper', label: 'GraphHopper', long: 'GraphHopper', prefix: 'gh-', lsKey: 'otromundo_gh_key', sharedVar: 'OTROMUNDO_GH_KEY',
             signup: 'https://www.graphhopper.com/dashboard/', signupText: 'graphhopper.com/dashboard', tag: 'GH',
             credit: 'Rutas © GraphHopper · Datos © OpenStreetMap contributors',
-            info: 'Perfiles propios de GraphHopper. El plan gratuito incluye solo Andando, Bici normal y Coche; por eso las bicis de montaña y de carretera '
-                + 'pasan a Bici normal. Bajo cada perfil se indica su equivalente aproximado en BRouter. Hay 500 créditos al día y es solo para uso no comercial. '
+            info: 'Perfiles propios de GraphHopper. El plan gratuito incluye solo tres: Andando (rutas peatonales, sin los senderos difíciles que admite su perfil de senderismo de pago), '
+                + 'Bici normal (trekking, evita pendientes pronunciadas) y Coche. Por eso las bicis de montaña y de carretera pasan a Bici normal. '
+                + 'Bajo cada perfil se indica su equivalente aproximado en BRouter. Hay 500 créditos al día y es solo para uso no comercial. '
                 + 'Las rutas largas se piden por trozos. No hay rutas alternativas.'
         }
     };
