@@ -1,0 +1,31 @@
+# .github/workflows/deploy-pages.yml  (ejemplo)
+# Genera 'ors-config.js' con la clave guardada como secreto del repositorio (ORS_API_KEY) y publica el sitio en GitHub Pages.
+# Requiere: Settings > Pages > Source = "GitHub Actions", y Settings > Secrets and variables > Actions > New secret: ORS_API_KEY.
+name: Deploy Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generar ors-config.js con la clave
+        env:
+          ORS_API_KEY: ${{ secrets.ORS_API_KEY }}
+        run: |
+          printf 'window.OTROMUNDO_ORS_KEY = "%s";\n' "$ORS_API_KEY" > ors-config.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4

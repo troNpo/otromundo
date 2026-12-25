@@ -144,12 +144,30 @@ window.OTROMUNDO_PROFILES = (function () {
         ] },
         groups[groups.length - 1] // Manual
     ];
+    // Perfiles PROPIOS de GraphHopper (ids 'gh-...'). El plan gratuito solo incluye foot, bike y car.
+    const ghGroups = [
+        { label: "A pie", options: [
+            { value: "gh-foot", label: "Andando", note: "Equivale a Senderismo (Montaña estándar)", status: "Andando", speedKmh: 4.5, tortuosity: 1.40 }
+        ] },
+        { label: "Bicicleta", options: [
+            { value: "gh-bike", label: "Bici normal", note: "Equivale a Trekking. Sin variantes de MTB ni carretera en el plan gratuito", status: "Bici normal", speedKmh: 14.0, tortuosity: 1.40 }
+        ] },
+        { label: "Vehículo", options: [
+            { value: "gh-car", label: "Coche", note: "Equivale a Coche rápido", status: "Coche", speedKmh: 70.0, tortuosity: 1.30 }
+        ] },
+        groups[groups.length - 1] // Manual
+    ];
+    const engineGroups = { ors: orsGroups, graphhopper: ghGroups };
     const byValue = {};
     groups.forEach(g => g.options.forEach(o => { byValue[o.value] = o; }));
     orsGroups.forEach(g => g.options.forEach(o => { byValue[o.value] = o; }));
+    ghGroups.forEach(g => g.options.forEach(o => { byValue[o.value] = o; }));
     return {
         groups,
         orsGroups,
+        ghGroups,
+        engineGroups,
+        groupsFor: (e) => engineGroups[e] || groups,
         byValue,
         get: (v) => byValue[v] || null,
         speedKmh: (v, fallback = 4.5) => (byValue[v] && byValue[v].speedKmh) || fallback,
@@ -1265,7 +1283,7 @@ const RoutePlanner = {
     // Con el motor alternativo activo devuelve los perfiles propios de OpenRouteService.
     getProfileGroups() {
         const P = window.OTROMUNDO_PROFILES;
-        return (this.isAlternativeEngine() ? P.orsGroups : P.groups).map(g => ({
+        return P.groupsFor(this.currentEngine()).map(g => ({
             label: g.label,
             options: g.options.map(o => ({ value: o.value, label: o.label }))
         }));
@@ -1853,7 +1871,11 @@ const RoutePlanner = {
 
     // ¿Está activo el motor alternativo (OpenRouteService)? Lo elige el usuario en el panel de perfiles (routing-engine.js).
     isAlternativeEngine() {
-        return Boolean(window.RoutingEngine && window.RoutingEngine.isORS());
+        return Boolean(window.RoutingEngine && window.RoutingEngine.isAlternative());
+    },
+    // Id del motor activo: 'brouter' | 'ors' | 'graphhopper'
+    currentEngine() {
+        return (window.RoutingEngine && window.RoutingEngine.getEngine()) || 'brouter';
     },
 
     // Vigilancia de la velocidad del servidor de rutas. Cada petición llama a _routerWatchStart() y al terminar a done().
@@ -1865,7 +1887,7 @@ const RoutePlanner = {
         const w = this._routerWatch = this._routerWatch || { pending: 0, slow: 0, announced: false };
         w.pending++;
         let isSlow = false, finished = false;
-        const engine = this.isAlternativeEngine() ? 'ors' : 'brouter';
+        const engine = this.currentEngine();
         const t = setTimeout(() => {
             if (finished) return;
             isSlow = true; w.slow++;
@@ -1980,7 +2002,7 @@ const RoutePlanner = {
                 if (!entry) return;
                 const p1 = this.points[i].coords, p2 = this.points[i + 1].coords;
                 const prof = (this.segments[i] && this.segments[i].profile) || this.profile;
-                const newKey = `${this.isAlternativeEngine() ? 'ors:' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${prof}`;
+                const newKey = `${this.isAlternativeEngine() ? this.currentEngine() + ':' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${prof}`;
                 if (newKey !== oldKey) this._segCache.set(newKey, entry);
             });
         }
@@ -2155,7 +2177,7 @@ const RoutePlanner = {
 
                     // Caché de tramos ya calculados (mismos dos puntos y mismo perfil => mismo resultado).
                     // Al borrar/mover un punto solo hay que pedir los tramos nuevos; el resto sale de aquí al instante.
-                    const segKey = `${this.isAlternativeEngine() ? 'ors:' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${segProfile}`;
+                    const segKey = `${this.isAlternativeEngine() ? this.currentEngine() + ':' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${segProfile}`;
                     segKeys[i] = segKey;
                     this._segCache = this._segCache || new Map();
                     const cachedSeg = this._segCache.get(segKey);
@@ -2940,7 +2962,7 @@ const RoutePlanner = {
         if (!statusTextEl) return;
 
         statusTextEl.innerText = (window.OTROMUNDO_PROFILES.statusName(this.profile) || "Planificador")
-            + (this.isAlternativeEngine() ? " · ORS" : "");
+            + (this.isAlternativeEngine() ? " · " + window.RoutingEngine.engineTag() : "");
         statusTextEl.style.color = "var(--primary-cyan)";
     },
 

@@ -1,8 +1,38 @@
 window.PLANNER_CHANGELOG_DATA = {
     
-        "version": "V2.3",
+        "version": "V2.4",
         "title": "Novedades en OtroMundo",
         "sections": [
+                            {
+                    "isHeader": true,
+                    "title": "V2.4 (25/12/26) - Motores de rutas",
+                    "icon": "ui-icons/fi-rr-star.svg"
+                },
+                {
+                    "title": "Elige tu motor de rutas: BRouter, ORS o GraphHopper",
+                    "desc": "El panel de perfiles incorpora pestañas para elegir con qué motor se calculan las rutas: BRouter (el de siempre), OpenRouteService (ORS) o GraphHopper. La elección es tuya y explícita, nunca cambia sola: se aplica con el botón de confirmar, recalcula la ruta y se recuerda entre sesiones. Las rutas alternativas solo están disponibles con BRouter.",
+                    "icon": "ui-icons/fi-rr-route.svg"
+                },
+                {
+                    "title": "Perfiles propios de cada motor con sus equivalencias",
+                    "desc": "ORS y GraphHopper muestran sus propios perfiles (a pie, bicicleta y vehículo), no los de BRouter. Un acordeón «Saber más» despliega la explicación del motor y, bajo cada perfil, su equivalente aproximado en BRouter. Al cambiar de motor, el perfil por defecto y el de cada tramo se traducen automáticamente al más parecido. En el plan gratuito de GraphHopper se ofrecen Andando, Bici normal y Coche.",
+                    "icon": "ui-icons/fi-rr-user-roadmap.svg"
+                },
+                {
+                    "title": "Clave de OtroMundo o tu propia clave",
+                    "desc": "OtroMundo te ofrece su clave de ORS y GraphHopper con una cuota diaria compartida por todos los usuarios. Si se agota, un aviso te permite seguir con tu propia clave gratuita (pegándola en el momento) o cambiar a BRouter. Tu clave se guarda solo en tu dispositivo y tiene prioridad sobre la de OtroMundo. Con GraphHopper, las rutas largas se piden por trozos para respetar su límite de 5 puntos por petición.",
+                    "icon": "ui-icons/fi-rr-lock.svg"
+                },
+                {
+                    "isHeader": true,
+                    "title": "V2.4 - Mejoras",
+                    "icon": "ui-icons/fi-rr-tools.svg"
+                },
+                {
+                    "title": "Aviso de servidor lento o sin respuesta",
+                    "desc": "Si el servidor de rutas tarda más de lo normal o no responde, la aplicación te lo indica para que sepas que no es un fallo propio y te ofrece cambiar de motor con un toque. Se conserva la ruta anterior mientras tanto.",
+                    "icon": "ui-icons/fi-rr-tools.svg"
+                },
                             {
                     "isHeader": true,
                     "title": "V2.3 (23/12/26) - Editor de Track",
