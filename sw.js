@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.4.8.';
+const CACHE_NAME = 'otromundo-v2.4.10.';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -28,6 +28,7 @@ const ASSETS_TO_CACHE = [
         './segment-handles.js', 
         './planner-undo.js', 
         './routing-engine.js',
+        './avoid-zones.js',
     // Capas DEM y leyenda
     './layer-order.js',
     './relief-layer.js',
@@ -73,6 +74,8 @@ const ASSETS_TO_CACHE = [
     './ui-icons/fi-rr-zoom-out.svg',
     './ui-icons/fi-rr-land-layer-location.svg',
     './ui-icons/fi-rr-hand-paper.svg',
+    './ui-icons/fi-rr-left.svg',
+    './ui-icons/fi-rr-right.svg',
     './ui-icons/sicami.png',
     './ui-icons/icon-192.png',
     './ui-icons/icon-512.png',

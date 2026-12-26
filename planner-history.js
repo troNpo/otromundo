@@ -29,7 +29,7 @@
         const step = Math.max(1, Math.floor(c.length / 200)); let s = String(c.length);
         for (let i = 0; i < c.length; i += step) s += '|' + c[i][0].toFixed(5) + ',' + c[i][1].toFixed(5);
         const l = c[c.length - 1]; s += '|' + l[0].toFixed(5) + ',' + l[1].toFixed(5);
-        return H().fingerprint(s);
+        return H().fingerprint(s + (window.AvoidZones ? window.AvoidZones.signature() + window.AvoidZones.getZones().map(z => z.name || '').join('\u0001') : ''));   // las zonas a evitar también cuentan como cambio
     }
     function canSave() {
         const p = planner(); if (!p || !H() || !H().available) return false;
@@ -51,13 +51,30 @@
         coords().forEach((c) => { g += '<trkpt lat="' + c[1] + '" lon="' + c[0] + '">' + (Number.isFinite(c[2]) ? '<ele>' + c[2] + '</ele>' : '') + '</trkpt>\n'; });
         return g + '</trkseg></trk>\n</gpx>';
     }
+    // Zonas a evitar: viajan con la ruta del historial como comentario XML al final del GPX (en base64: sin '--' ni '>').
+    // Los lectores de GPX lo ignoran; loadFromHistory lo lee y las restaura.
+    const ZONES_TAG = /<!--OTROMUNDO_ZONES:([A-Za-z0-9+/=]+)-->/;
+    function withZones(gpx) {
+        const AZ = window.AvoidZones;
+        if (!AZ || !AZ.getZones().length || typeof gpx !== 'string') return gpx;
+        try {
+            const b64 = btoa(unescape(encodeURIComponent(JSON.stringify({ active: AZ.isActive(), zones: AZ.getZones() }))));
+            const i = gpx.lastIndexOf('</gpx>');
+            return i < 0 ? gpx : gpx.slice(0, i) + '<!--OTROMUNDO_ZONES:' + b64 + '-->\n' + gpx.slice(i);
+        } catch (_) { return gpx; }
+    }
+    function zonesFromGpx(gpx) {
+        const m = typeof gpx === 'string' ? gpx.match(ZONES_TAG) : null;
+        if (!m) return null;
+        try { return JSON.parse(decodeURIComponent(escape(atob(m[1])))); } catch (_) { return null; }
+    }
 
     async function saveNow() {
         timer = null;
         if (!canSave()) return null;
         const c = coords(), f = fp(c);
         if (!f || f === lastSavedFp || (!sessionId && f === baseFp)) return null;   // sin cambios reales o ruta solo importada
-        const name = routeName(), gpx = buildGpx(name), st = H().statsFromCoords(c);
+        const name = routeName(), gpx = withZones(buildGpx(name)), st = H().statsFromCoords(c);
         if (!sessionId) sessionId = 'p_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
         try {
             await H().save({ id: sessionId, source: 'planner', name, gpx, distanceKm: st.distanceKm, elevationGain: st.elevationGain, hasSensors: false });
@@ -84,6 +101,7 @@
             if (Date.now() < quietUntil) { baseFp = fp(coords()); return; }   // cálculo propio de una importación: fija la base
             schedule();
         });
+        if (window.AvoidZones) window.AvoidZones.onChange(() => schedule());   // cambiar zonas es editar la ruta: se autoguarda
         p.on('route:cleared', (e) => {
             if (e && e.reason === 'clearAll') {
                 clearTimeout(timer); timer = null; sessionId = null; baseFp = null; lastSavedFp = null;
@@ -118,6 +136,11 @@
         if (!gpx) { alert('Esa ruta ya no está en el historial.'); return; }
         const safe = String(meta.name || 'Ruta').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'Ruta';
         const file = new File([gpx], safe + '.gpx', { type: 'application/gpx+xml' });
+        // Zonas a evitar guardadas con la ruta (sin recalcular: el track se carga tal cual). Sin zonas guardadas, se limpian las actuales.
+        if (window.AvoidZones) {
+            const z = zonesFromGpx(gpx);
+            window.AvoidZones.setZones(z && z.zones, { silent: true, active: !(z && z.active === false) });
+        }
         window.__WMT_RAW_TRACE__ = true;     // como wmt-client: track original editable, sin recalcular con BRouter
         try { await window.TrackImporter.processFile(file); }
         finally { setTimeout(() => { window.__WMT_RAW_TRACE__ = false; }, 1500); }

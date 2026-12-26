@@ -568,7 +568,30 @@
         else if (k === 'escape') { e.preventDefault(); if (E.bp) bpCancel(); else if (E.A != null || E.sel.size) { clearSelection(true); refresh(); } else close(false); }
     }
 
-    function open() {
+    // Rango de vértices [a, b] del track que corresponde a un tramo del planificador (sc = sus coordenadas).
+    // Candidatos a 'a' = vértices cercanos al primer punto del tramo; 'b' = el más cercano al último punto, después de 'a'.
+    // Gana el par cuya longitud se parece más a la del tramo (resuelve rutas que pasan dos veces por el mismo sitio).
+    function rangeOfSegment(pts, sc) {
+        if (!Array.isArray(sc) || sc.length < 2 || pts.length < 2) return null;
+        const cum = new Float64Array(pts.length);
+        for (let i = 1; i < pts.length; i++) cum[i] = cum[i - 1] + haversine(pts[i - 1], pts[i]);
+        const first = sc[0], last = sc[sc.length - 1], segLen = pathLength(sc);
+        const dF = pts.map(q => haversine(q, first));
+        const minF = Math.min.apply(null, dF), limF = Math.max(minF + 5, 15);
+        let best = null;
+        for (let a = 0; a < pts.length - 1; a++) {
+            if (dF[a] > limF) continue;
+            let b = -1, bd = Infinity;
+            for (let i = a + 1; i < pts.length; i++) { const d = haversine(pts[i], last); if (d < bd) { bd = d; b = i; } }
+            if (b < 0) continue;
+            const score = dF[a] + bd + Math.abs((cum[b] - cum[a]) - segLen) * 0.5;
+            if (!best || score < best.score) best = { a, b, score };
+        }
+        return best && best.b > best.a ? [best.a, best.b] : null;
+    }
+
+    // opts (opcional): { coords } = geometría de un tramo del planificador; el editor se abre con ese tramo ya marcado como A→B.
+    function open(opts) {
         const p = planner(), m = getMap();
         if (E.open) return;
         if (!p || !m) return;
@@ -597,6 +620,17 @@
         E.onClick = onMapClick; m.on('click', E.onClick);
         E.onKey = onKeyDown; document.addEventListener('keydown', E.onKey);
         try { m.getCanvas().style.cursor = 'pointer'; } catch (_) { /* ignorar */ }
+        if (opts && opts.coords) {
+            const r = rangeOfSegment(E.st.pts, opts.coords);
+            if (r) {
+                E.A = r[0]; E.B = r[1];
+                try {
+                    const b = new maplibregl.LngLatBounds();
+                    E.st.pts.slice(r[0], r[1] + 1).forEach(q => b.extend([q[0], q[1]]));
+                    m.fitBounds(b, { padding: { top: 90, left: 40, right: 40, bottom: 330 }, duration: 400, maxZoom: 17 });
+                } catch (_) { /* sin encuadre */ }
+            } else toast('No se pudo localizar el tramo en el track');
+        }
         refresh();
     }
 

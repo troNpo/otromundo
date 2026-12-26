@@ -1311,7 +1311,12 @@ const RoutePlanner = {
     // URL única de BRouter. 'lonlats' = "lng,lat|lng,lat|..." . Siempre pide indicaciones de giro (modo 6) salvo { turns:false }.
     brouterUrl(lonlats, profile, altIdx = 0, { turns = true } = {}) {
         return `https://brouter.de/brouter?lonlats=${lonlats}&profile=${profile}&alternativeidx=${altIdx}` +
-            (turns ? "&turnInstructionMode=6" : "") + "&format=geojson";
+            (turns ? "&turnInstructionMode=6" : "") + "&format=geojson" +
+            (window.AvoidZones ? window.AvoidZones.brouterParams() : "");
+    },
+    // Firma de las zonas a evitar activas ('' si no hay): se añade a la clave de la caché de tramos
+    zoneSig() {
+        return window.AvoidZones ? window.AvoidZones.signature() : "";
     },
 
     // Nombre legible de un perfil (para el selector de la unión). Si no está en la lista se devuelve tal cual.
@@ -2002,7 +2007,7 @@ const RoutePlanner = {
                 if (!entry) return;
                 const p1 = this.points[i].coords, p2 = this.points[i + 1].coords;
                 const prof = (this.segments[i] && this.segments[i].profile) || this.profile;
-                const newKey = `${this.isAlternativeEngine() ? this.currentEngine() + ':' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${prof}`;
+                const newKey = `${this.isAlternativeEngine() ? this.currentEngine() + ':' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${prof}${this.zoneSig()}`;
                 if (newKey !== oldKey) this._segCache.set(newKey, entry);
             });
         }
@@ -2177,7 +2182,7 @@ const RoutePlanner = {
 
                     // Caché de tramos ya calculados (mismos dos puntos y mismo perfil => mismo resultado).
                     // Al borrar/mover un punto solo hay que pedir los tramos nuevos; el resto sale de aquí al instante.
-                    const segKey = `${this.isAlternativeEngine() ? this.currentEngine() + ':' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${segProfile}`;
+                    const segKey = `${this.isAlternativeEngine() ? this.currentEngine() + ':' : ''}${p1[0]},${p1[1]}|${p2[0]},${p2[1]}|${segProfile}${this.zoneSig()}`;
                     segKeys[i] = segKey;
                     this._segCache = this._segCache || new Map();
                     const cachedSeg = this._segCache.get(segKey);
@@ -3301,6 +3306,26 @@ const RoutePlanner = {
             }
             topRow.appendChild(badge);
             topRow.appendChild(nameInput);
+            // Acceso directo al editor de track: abre el editor con este tramo ya marcado como A→B
+            if (window.TrackEditor && typeof window.TrackEditor.open === 'function') {
+                const editBtn = document.createElement("button");
+                editBtn.type = "button";
+                editBtn.title = "Editar este tramo en el editor de track";
+                editBtn.setAttribute("aria-label", `Editar tramo ${index + 1}`);
+                editBtn.style.cssText = `
+                    width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; cursor: pointer; padding: 0;
+                    background: rgba(0,229,255,0.1); border: 1px solid rgba(0,229,255,0.35);
+                    display: flex; align-items: center; justify-content: center;
+                `;
+                editBtn.innerHTML = '<img src="./ui-icons/fi-rr-pencil.svg" width="14" height="14" alt="" style="filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg); pointer-events: none;">';
+                ['click', 'touchstart', 'pointerdown'].forEach(evt => editBtn.addEventListener(evt, (e) => e.stopPropagation()));
+                editBtn.addEventListener("click", () => {
+                    const c = this.segments[index] && this.segments[index].coordinates;
+                    if (!Array.isArray(c) || c.length < 2) { this.showToast("Este tramo aún no tiene trazado calculado"); return; }
+                    window.TrackEditor.open({ coords: c });
+                });
+                topRow.appendChild(editBtn);
+            }
             topRow.appendChild(colorInput);
 
             const bottomRow = document.createElement("div");

@@ -1,9 +1,28 @@
-window.PLANNER_CHANGELOG_DATA = {
-    
-        "version": "V2.4",
+ window.PLANNER_CHANGELOG_DATA = {
+        "version": "V2.4.1",
         "title": "Novedades en OtroMundo",
         "sections": [
-                            {
+                {
+                    "isHeader": true,
+                    "title": "V2.4.1 (26/12/26) - Novedades",
+                    "icon": "ui-icons/fi-rr-star.svg"
+                },
+                {
+                    "title": "Zonas a evitar en la ruta",
+                    "desc": "Nueva tarjeta «Zonas a evitar» en la pestaña Acciones para dibujar sobre el mapa áreas que la ruta debe esquivar, con forma de círculo (arrastrando el radio) o a mano alzada con el lazo. Funciona con BRouter y con OpenRouteService; con GraphHopper (plan gratuito) no es posible esquivarlas, así que la aplicación te avisa y te indica si la ruta cruza alguna zona. Cada zona se puede renombrar y editar después (mover el círculo, cambiar su radio o ajustar los vértices del lazo). Un interruptor permite activarlas o desactivarlas sin borrarlas, la ruta se recalcula sola al cambiarlas se guardan con la ruta en el Historial y, al exportar en KML o KMZ, se incluyen como polígonos de referencia en la carpeta «Zonas a evitar».",
+                    "icon": "ui-icons/fi-rr-route.svg"
+                },
+                {
+                    "isHeader": true,
+                    "title": "V2.4.1 - Mejoras",
+                    "icon": "ui-icons/fi-rr-tools.svg"
+                },
+                {
+                    "title": "Acceso directo al Editor de track desde cada segmento",
+                    "desc": "Cada tarjeta de la pestaña Segmentos incorpora un botón de lápiz (entre el nombre y el color) que abre el Editor de track con ese tramo ya marcado como A→B en la herramienta Cortar y encuadrado en el mapa. La localización compara también la longitud del tramo para acertar en rutas de ida y vuelta por el mismo camino; si el segmento aún no tiene trazado calculado, avisa mediante un toast.",
+                    "icon": "ui-icons/fi-rr-pencil.svg"
+                },
+                {
                     "isHeader": true,
                     "title": "V2.4 (25/12/26) - Motores de rutas",
                     "icon": "ui-icons/fi-rr-star.svg"

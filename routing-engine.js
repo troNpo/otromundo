@@ -240,6 +240,10 @@
             throw failure(`${E.long}: límite de peticiones`, { throttled: true, noRetry: false });
         }
         if (res.status >= 500) throw failure(`${E.long} HTTP ${res.status}`, { throttled: true, noRetry: false });
+        if (eng === 'ors' && res.status === 400 && /avoid|polygon|exceed|limit/i.test(txt) && window.AvoidZones && window.AvoidZones.orsGeoJSON()) {
+            toast('OpenRouteService no ha aceptado las zonas a evitar (zona demasiado grande o ruta muy larga). Reduce las zonas o cambia de motor.');
+            throw failure('ORS: zonas a evitar no admitidas');
+        }
         if (eng === 'graphhopper' && res.status === 400 && /profile/i.test(txt)) {
             toast(`El perfil '${profileApi}' no está disponible en tu plan de GraphHopper. Elige otro perfil.`);
             throw failure(`GraphHopper: perfil no disponible (${profileApi})`);
@@ -247,14 +251,19 @@
         throw failure(`${E.long}: sin ruta (HTTP ${res.status})`);
     }
 
+    // Zonas a evitar (avoid-zones.js) -> options.avoid_polygons de ORS. Vacío si no hay zonas.
+    function avoidOptions() {
+        const g = window.AvoidZones && window.AvoidZones.orsGeoJSON ? window.AvoidZones.orsGeoJSON() : null;
+        return g ? { options: { avoid_polygons: g } } : {};
+    }
     async function requestORS(coordinates, profile, wantTurns, signal, key) {
         return fetch(`${ORS_BASE}/${profile}/geojson`, {
             method: 'POST', signal,
             headers: { 'Authorization': key, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+            body: JSON.stringify(Object.assign({
                 coordinates, elevation: true, instructions: wantTurns, language: 'es',
                 radiuses: coordinates.map(() => 1000) // metros máximos para encontrar vía cerca de cada punto
-            })
+            }, avoidOptions()))
         });
     }
     async function requestGH(points, profile, wantTurns, signal, key) {

@@ -160,6 +160,7 @@ const RouteExporter = {
         altName: "Alternativa",
         folderTrack: "Traza de Ruta (Mixta)",
         folderWaypoints: "Waypoints de Ruta",
+        folderAvoid: "Zonas a evitar",
         folderTurns: "Indicadores de Dirección",
         folderAlts: "Rutas Alternativas",
         folderPois: "Puntos de Interés (POIs)",
@@ -171,7 +172,7 @@ const RouteExporter = {
 
     // Opciones (formato y qué contenido se incluye): también se recuerdan
     OPTS_KEY: "otromundo_export_opts_v1",
-    DEFAULT_OPTS: { format: "kml", includeTurns: true, includePois: true, includeClimbs: true, includePdf: false },
+    DEFAULT_OPTS: { format: "kml", includeTurns: true, includePois: true, includeClimbs: true, includeAvoid: true, includePdf: false },
     _opts: null,
 
     getOpts() {
@@ -185,6 +186,7 @@ const RouteExporter = {
                 if (typeof saved.includeTurns === "boolean") o.includeTurns = saved.includeTurns;
                 if (typeof saved.includePois === "boolean") o.includePois = saved.includePois;
                 if (typeof saved.includeClimbs === "boolean") o.includeClimbs = saved.includeClimbs;
+                if (typeof saved.includeAvoid === "boolean") o.includeAvoid = saved.includeAvoid;
                 if (typeof saved.includePdf === "boolean") o.includePdf = saved.includePdf;
             }
         } catch (e) {}
@@ -198,6 +200,7 @@ const RouteExporter = {
         if (typeof partial.includeTurns === "boolean") o.includeTurns = partial.includeTurns;
         if (typeof partial.includePois === "boolean") o.includePois = partial.includePois;
         if (typeof partial.includeClimbs === "boolean") o.includeClimbs = partial.includeClimbs;
+        if (typeof partial.includeAvoid === "boolean") o.includeAvoid = partial.includeAvoid;
         if (typeof partial.includePdf === "boolean") o.includePdf = partial.includePdf;
         this._opts = o;
         try { window.localStorage && localStorage.setItem(this.OPTS_KEY, JSON.stringify(o)); } catch (e) {}
@@ -206,6 +209,15 @@ const RouteExporter = {
     // ¿Se exportan los POIs guardados? (lo consulta también poi-manager.js en su hook)
     includePois() {
         return this.getOpts().includePois;
+    },
+
+    // ¿Se exportan las zonas a evitar (avoid-zones.js) como polígonos de referencia? Solo KML/KMZ.
+    includeAvoid() {
+        return this.getOpts().includeAvoid !== false;
+    },
+    countAvoidZones() {
+        const AZ = window.AvoidZones;
+        try { return AZ && typeof AZ.getRings === "function" ? AZ.getRings().length : 0; } catch (e) { return 0; }
     },
 
     // ¿Se exportan las subidas destacadas como waypoints?
@@ -574,6 +586,7 @@ const RouteExporter = {
             originalTrack,
             alts: this.getAltRoutes(planner).length,
             pois: poiMgr && Array.isArray(poiMgr.pois) ? poiMgr.pois.length : 0,
+            avoid: this.countAvoidZones(),
             climbs: this.getClimbWaypoints(planner).length
         };
     },
@@ -697,11 +710,13 @@ const RouteExporter = {
         const turnsSw = mkSwitch(opts.includeTurns);
         const poisSw = mkSwitch(opts.includePois);
         const climbsSw = mkSwitch(opts.includeClimbs);
+        const avoidSw = mkSwitch(opts.includeAvoid !== false);
         const pdfOk = this.canExportPdf(planner);
         const pdfSw = mkSwitch(pdfOk && opts.includePdf);
         const turnsCheck = turnsSw.input;
         const poisCheck = poisSw.input;
         const climbsCheck = climbsSw.input;
+        const avoidCheck = avoidSw.input;
         const pdfCheck = pdfSw.input;
         const rowCss = "display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; padding:9px 11px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:10px; cursor:pointer;";
         const mkRow = (sw, titleEl, hint) => h("label", { style: rowCss },
@@ -713,6 +728,8 @@ const RouteExporter = {
         const turnsRow = mkRow(turnsSw, turnsTitle, "Giros de BRouter con su icono");
         const poisRow = mkRow(poisSw, poisTitle, "Tus POIs como marcas con icono");
         const climbsRow = mkRow(climbsSw, climbsTitle, "Inicio de cada subida con sus datos (como en OruxMaps)");
+        const avoidTitle = h("span", { style: "font-size:0.85rem; color:#eee; font-weight:bold;" });
+        const avoidRow = mkRow(avoidSw, avoidTitle, "Polígonos de referencia en rojo (solo KML y KMZ; no cambian la traza)");
         const pdfTitle = h("span", { style: "font-size:0.85rem; color:#eee; font-weight:bold;", text: "Informe PDF" });
         const pdfRow = mkRow(pdfSw, pdfTitle, "Mapa, perfil de altitud y estadísticas (2 páginas A4)");
         const pdfNote = h("div", { style: "margin:8px 0 0; padding:8px 10px; font-size:0.72rem; line-height:1.4; color:#cfd8dc; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:8px;",
@@ -731,7 +748,8 @@ const RouteExporter = {
             addField("folderTurns", "Indicaciones de giro", this.DEFAULT_NAMES.folderTurns),
             addField("folderAlts", "Rutas alternativas", this.DEFAULT_NAMES.folderAlts),
             addField("folderPois", "POIs guardados", this.DEFAULT_NAMES.folderPois),
-            addField("folderClimbs", "Subidas destacadas", this.DEFAULT_NAMES.folderClimbs));
+            addField("folderClimbs", "Subidas destacadas", this.DEFAULT_NAMES.folderClimbs),
+            addField("folderAvoid", "Zonas a evitar", this.DEFAULT_NAMES.folderAvoid));
         // Giros por ruta (solo si hay 2 o más rutas con giros): un interruptor por ruta
         const routeSwitches = sum.routes.length >= 2 ? sum.routes.map(r => ({ ...r, sw: mkSwitch(true) })) : [];
         const routeTitles = routeSwitches.map(r => h("span", { style: "font-size:0.8rem; color:#ddd; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;", text: `${r.label} (${r.count})` }));
@@ -743,7 +761,7 @@ const RouteExporter = {
             text: "GPX no permite agrupar los giros por ruta: se ven todos juntos en el mapa (los de cada alternativa llevan su nombre delante). Para tenerlos separados por ruta, usa KMZ o KML." });
         const originalNote = h("div", { style: "margin:10px 0 0; padding:8px 10px; font-size:0.72rem; line-height:1.4; color:#cfd8dc; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12); border-radius:8px;",
             text: "Track original: no incluye indicaciones de giro, porque el trazado sigue la geometría de tu archivo y no la de BRouter." });
-        const contenidoSec = h("div", {}, sectionTitle("Contenido"), turnsRow, turnRoutesBox, gpxNote, originalNote, poisRow, climbsRow, pdfRow, pdfNote);
+        const contenidoSec = h("div", {}, sectionTitle("Contenido"), turnsRow, turnRoutesBox, gpxNote, originalNote, poisRow, climbsRow, avoidRow, pdfRow, pdfNote);
         let lastFormat = null; // para fijar el valor por defecto de los interruptores solo al cambiar de formato
         const applyRouteDefaults = (f) => routeSwitches.forEach(r => { r.sw.input.checked = r.key === "main" || f !== "gpx"; });
 
@@ -761,6 +779,7 @@ const RouteExporter = {
             show(gpxNote, isGpx && turnsOn && sum.routes.some(r => r.key !== "main"));
             const poisOn = poisCheck.checked && sum.pois > 0;
             const climbsOn = climbsCheck.checked && sum.climbs > 0;
+            const avoidOn = !isGpx && avoidCheck.checked && sum.avoid > 0;
             // Puntos de ruta que irán como waypoint: los que no son POI (si los POIs se exportan)
             const wp = poisOn ? this.countPureWaypoints(planner) : sum.pointsAll;
             extLabel.textContent = "." + f;
@@ -774,18 +793,21 @@ const RouteExporter = {
             show(fields.folderAlts.row, sum.alts > 0);
             show(fields.folderPois.row, poisOn);
             show(fields.folderClimbs.row, climbsOn);
-            show(carpetasSec, !isGpx && (sum.track || wp > 0 || turnsSelCount > 0 || sum.alts > 0 || poisOn || climbsOn));
+            show(fields.folderAvoid.row, avoidOn);
+            show(carpetasSec, !isGpx && (sum.track || wp > 0 || turnsSelCount > 0 || sum.alts > 0 || poisOn || climbsOn || avoidOn));
             show(turnsRow, sum.turns > 0, "flex");
             show(poisRow, sum.pois > 0, "flex");
-            turnsSw.sync(); poisSw.sync(); climbsSw.sync(); pdfSw.sync();
+            turnsSw.sync(); poisSw.sync(); climbsSw.sync(); avoidSw.sync(); pdfSw.sync();
+            show(avoidRow, sum.avoid > 0 && !isGpx, "flex");
             show(climbsRow, sum.climbs > 0, "flex");
             show(pdfRow, pdfOk, "flex");
             show(pdfNote, pdfOk && pdfCheck.checked);
             show(originalNote, sum.originalTrack);
-            show(contenidoSec, sum.turns > 0 || sum.pois > 0 || sum.climbs > 0 || sum.originalTrack || pdfOk);
+            show(contenidoSec, sum.turns > 0 || sum.pois > 0 || sum.climbs > 0 || (sum.avoid > 0 && !isGpx) || sum.originalTrack || pdfOk);
             turnsTitle.textContent = `Indicaciones de giro (${sum.turns})`;
             poisTitle.textContent = `POIs guardados (${sum.pois})`;
             climbsTitle.textContent = `Subidas destacadas (${sum.climbs})`;
+            avoidTitle.textContent = `Zonas a evitar (${sum.avoid})`;
             const parts = [];
             if (sum.track) parts.push("1 ruta");
             if (wp) parts.push(`${wp} punto${wp === 1 ? "" : "s"} de ruta`);
@@ -793,6 +815,7 @@ const RouteExporter = {
             if (sum.alts) parts.push(`${sum.alts} alternativa${sum.alts === 1 ? "" : "s"}`);
             if (poisOn) parts.push(`${sum.pois} POI${sum.pois === 1 ? "" : "s"}`);
             if (climbsOn) parts.push(`${sum.climbs} subida${sum.climbs === 1 ? "" : "s"}`);
+            if (avoidOn) parts.push(`${sum.avoid} zona${sum.avoid === 1 ? "" : "s"} a evitar`);
             if (pdfOk && pdfCheck.checked) parts.push("informe PDF");
             summaryEl.textContent = `Se generará ${this.sanitizeFilename(fileInput.value, f)}: ` + (parts.length ? parts.join(" · ") : "sin contenido");
         };
@@ -805,7 +828,7 @@ const RouteExporter = {
             Object.keys(fields).forEach(k => { partial[k] = fields[k].input.value; });
             this.setNames(partial);
             const f = formatSel.value;
-            this.setOpts({ format: f, includeTurns: turnsCheck.checked, includePois: poisCheck.checked, includeClimbs: climbsCheck.checked, includePdf: pdfCheck.checked });
+            this.setOpts({ format: f, includeTurns: turnsCheck.checked, includePois: poisCheck.checked, includeClimbs: climbsCheck.checked, includeAvoid: avoidCheck.checked, includePdf: pdfCheck.checked });
             // Selección de rutas con giros (null = todas); no se recuerda entre sesiones, siempre empieza con todas marcadas
             let turnSel = null;
             if (routeSwitches.length >= 2) {
@@ -832,7 +855,7 @@ const RouteExporter = {
                 btn("Restablecer", () => {
                     Object.keys(fields).forEach(k => { fields[k].input.value = ""; });
                     fileInput.value = this.defaultFileBase(planner);
-                    turnsCheck.checked = true; poisCheck.checked = true; climbsCheck.checked = true; pdfCheck.checked = false;
+                    turnsCheck.checked = true; poisCheck.checked = true; climbsCheck.checked = true; avoidCheck.checked = true; pdfCheck.checked = false;
                     applyRouteDefaults(formatSel.value);
                     refresh();
                 }, secCss),
@@ -1266,6 +1289,19 @@ const RouteExporter = {
         altTurns.forEach((turns) => turns.forEach(t => allTurnKeys.add(t.iconKey)));
         kml += this.kmlTurnStyles([...allTurnKeys], isKmz);
 
+        // Zonas a evitar (avoid-zones.js): polígonos de referencia en su propia carpeta. Solo informativas: no afectan a la traza.
+        const avoidRings = (this.includeAvoid() && window.AvoidZones && typeof window.AvoidZones.getRings === "function") ? window.AvoidZones.getRings() : [];
+        if (avoidRings.length > 0) {
+            kml += `  <Style id="avoid_zone_style">\n`;
+            kml += `    <LineStyle><color>ff5252ff</color><width>2.5</width></LineStyle>\n`;
+            kml += `    <PolyStyle><color>55524cff</color><fill>1</fill><outline>1</outline></PolyStyle>\n`;
+            kml += `  </Style>\n`;
+            kml += `  <Style id="avoid_zone_off_style">\n`;
+            kml += `    <LineStyle><color>ff9e9e9e</color><width>2</width></LineStyle>\n`;
+            kml += `    <PolyStyle><color>449e9e9e</color><fill>1</fill><outline>1</outline></PolyStyle>\n`;
+            kml += `  </Style>\n`;
+        }
+
         const routeWaypoints = this.getPureRouteWaypoints(planner);
         if (routeWaypoints.length > 0) {
             kml += `  <Folder>\n`;
@@ -1370,6 +1406,22 @@ const RouteExporter = {
                     kml += this.kmlTurnFolder(turns, this.name("folderTurns"), "      ");
                     kml += `    </Folder>\n`;
                 }
+            });
+            kml += `  </Folder>\n`;
+        }
+
+        if (avoidRings.length > 0) {
+            kml += `  <Folder>\n`;
+            kml += `    <name>${this.cdata(this.name("folderAvoid"))}</name>\n`;
+            avoidRings.forEach(z => {
+                kml += `    <Placemark>\n`;
+                kml += `      <name>${this.cdata(z.name)}</name>\n`;
+                kml += `      <description>${this.cdata(z.desc + (z.on ? "" : " · desactivada (no se aplicó al calcular)"))}</description>\n`;
+                kml += `      <styleUrl>#${z.on ? "avoid_zone_style" : "avoid_zone_off_style"}</styleUrl>\n`;
+                kml += `      <Polygon>\n        <tessellate>1</tessellate>\n        <outerBoundaryIs><LinearRing><coordinates>\n          `;
+                kml += z.ring.map(c => `${(+c[0]).toFixed(6)},${(+c[1]).toFixed(6)},0`).join(" ");
+                kml += `\n        </coordinates></LinearRing></outerBoundaryIs>\n      </Polygon>\n`;
+                kml += `    </Placemark>\n`;
             });
             kml += `  </Folder>\n`;
         }

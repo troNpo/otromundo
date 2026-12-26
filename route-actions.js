@@ -10,6 +10,9 @@
 //        - Modo "same-path": duplica los puntos anteriores en orden inverso para volver por el mismo camino.
 //        - Modo "end-to-start": añade el punto inicial al final para cerrar el bucle directamente.
 //   2. Invertir sentido de la ruta (reverseRoute): invierte puntos, tramos y coordenadas y recalcula.
+//   5. Zonas a evitar (renderAvoidCard): tarjeta que usa window.AvoidZones (avoid-zones.js): dibujar círculo o lazo, lista,
+//        interruptor y «Borrar todas»; cada zona se puede renombrar y editar (mover / cambiar radio o vértices). Las zonas se envían a BRouter y a ORS; GraphHopper (plan gratuito) no puede esquivarlas
+//        (se avisa) y, con cualquier motor, se avisa si la ruta calculada cruza una zona.
 //   0. Nombre de la ruta (planner.routeName / isCustomRouteName): lo escribe el usuario en la tarjeta superior;
 //        los nombres automáticos entran por planner.setAutoRouteName(nombre) y nunca pisan uno manual.
 //   3. Ocultar puntos intermedios (toggleIntermediatePoints): oculta visualmente en el mapa los
@@ -30,6 +33,7 @@
 //      'planner.renderActiveDrawerTab' (para delegar el renderizado cuando 'planner.activeTab === "actions"').
 //
 // Dependencias externas:
+//   - window.AvoidZones (avoid-zones.js, opcional: sin él la tarjeta de zonas no se pinta).
 //   - planner (instancia de RoutePlanner en app-planner.js):
 //       * Propiedades: points, segments, markers, activeTab.
 //       * Métodos: on (bus de eventos), syncSegmentsArray, refreshAutoPointNames, refreshPointsOutOfRangeState
@@ -43,6 +47,7 @@
 //   - Interacción con 'poi-manager.js': tanto este módulo como 'PoiManager' inyectan botones
 //     en la barra de pestañas de '#side-panel-points-list' y envuelven 'renderActiveDrawerTab';
 //     al hacer clic en Puntos o Segmentos se resetean los estilos de los botones propios.
+//   - Zonas a evitar: el dibujo vive en avoid-zones.js; esta tarjeta solo lo dispara y lista (se repinta con AvoidZones.onChange).
 //   - Preservación de indicaciones (removeIntermediateKeepGeometry): las indicaciones de giro se desplazan
 //     al unir tramos (planner.getMergeBlock) para no perder la guía giro a giro ni el perfil altimétrico.
 // ------------------------------------------------------------------
@@ -166,6 +171,11 @@ class RouteActionsManager {
             }
             if ((isClearAll || wasPending) && p.activeTab === "actions") this.renderActionsDrawer();
         });
+
+        // Las zonas a evitar cambian (dibujar, borrar, cruce detectado): se repinta la pestaña si está abierta.
+        if (window.AvoidZones && typeof window.AvoidZones.onChange === "function") {
+            window.AvoidZones.onChange((kind) => { if (kind !== "rename" && p.activeTab === "actions") this.renderActionsDrawer(); });
+        }
 
         const originalRenderTab = p.renderActiveDrawerTab.bind(p);
         p.renderActiveDrawerTab = (...args) => {
@@ -361,6 +371,110 @@ class RouteActionsManager {
         if (p.activeTab === "actions") this.renderActionsDrawer();
     }
 
+    // Tarjeta «Zonas a evitar» (usa window.AvoidZones). Dibujar cierra el cajón; al terminar se reabre en esta pestaña.
+    renderAvoidCard(container) {
+        const AZ = window.AvoidZones;
+        if (!AZ) return;
+        const zones = AZ.getZones();
+        const crossing = AZ.getCrossing();
+        const card = document.createElement("div");
+        card.style.cssText = `
+            display: flex; flex-direction: column; gap: 9px;
+            background: rgba(255,255,255,0.04); border: 1px solid ${crossing.length ? "rgba(255,82,82,0.55)" : "rgba(255,255,255,0.08)"};
+            border-radius: 10px; padding: 12px; width: 100%; box-sizing: border-box;
+        `;
+        const head = document.createElement("div");
+        head.innerHTML = `
+            <div style="font-size: 0.86rem; font-weight: bold; color: #fff;">Zonas a evitar</div>
+            <div style="font-size: 0.74rem; color: #aaa; margin-top: 2px;">Dibuja zonas que la ruta debe esquivar (BRouter y OpenRouteService)</div>
+        `;
+        card.appendChild(head);
+
+        const mkBtn = (label, onClick, primary) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.innerText = label;
+            b.style.cssText = `flex: 1; padding: 8px; border-radius: 7px; font-size: 0.78rem; font-weight: bold; cursor: pointer;
+                border: 1px solid ${primary ? "rgba(255,82,82,0.6)" : "rgba(255,255,255,0.15)"};
+                background: ${primary ? "rgba(255,82,82,0.14)" : "rgba(255,255,255,0.06)"}; color: ${primary ? "#ff8a80" : "#ddd"};`;
+            b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+            return b;
+        };
+        const drawRow = document.createElement("div");
+        drawRow.style.cssText = "display: flex; gap: 6px;";
+        drawRow.appendChild(mkBtn("Círculo", () => AZ.startCircle(), true));
+        drawRow.appendChild(mkBtn("Lazo", () => AZ.startLasso(), true));
+        card.appendChild(drawRow);
+
+        if (AZ.isUnsupportedEngine && AZ.isUnsupportedEngine() && zones.length) {
+            const w = document.createElement("div");
+            w.style.cssText = "font-size: 0.74rem; color: #ffb300; background: rgba(255,179,0,0.08); border: 1px solid rgba(255,179,0,0.3); border-radius: 7px; padding: 6px 8px;";
+            w.innerText = "GraphHopper (plan gratuito) no puede esquivar zonas. Se avisa si la ruta las cruza; para esquivarlas usa BRouter u OpenRouteService.";
+            card.appendChild(w);
+        }
+        if (crossing.length) {
+            const w = document.createElement("div");
+            w.style.cssText = "font-size: 0.76rem; font-weight: bold; color: #ff8a80; background: rgba(255,82,82,0.1); border: 1px solid rgba(255,82,82,0.4); border-radius: 7px; padding: 6px 8px;";
+            w.innerText = crossing.length === 1 ? "La ruta cruza una zona a evitar (resaltada en el mapa)." : `La ruta cruza ${crossing.length} zonas a evitar (resaltadas en el mapa).`;
+            card.appendChild(w);
+        }
+
+        if (zones.length) {
+            const sw = document.createElement("button");
+            sw.type = "button";
+            const on = AZ.isActive();
+            sw.style.cssText = `display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; box-sizing: border-box; cursor: pointer;
+                background: ${on ? "rgba(0,229,255,0.1)" : "rgba(255,255,255,0.04)"}; border: 1px solid ${on ? "#00e5ff" : "rgba(255,255,255,0.1)"};
+                border-radius: 8px; padding: 8px 10px; color: #fff; text-align: left;`;
+            sw.innerHTML = `<span style="font-size: 0.8rem; font-weight: bold;">Aplicar las zonas al calcular</span>
+                <span style="font-size: 0.72rem; font-weight: bold; padding: 2px 8px; border-radius: 999px; background: ${on ? "#00e5ff" : "rgba(255,255,255,0.08)"}; color: ${on ? "#121212" : "#aaa"};">${on ? "ON" : "OFF"}</span>`;
+            sw.addEventListener("click", (e) => { e.stopPropagation(); AZ.setActive(!on); });
+            card.appendChild(sw);
+
+            zones.forEach((z, i) => {
+                const row = document.createElement("div");
+                const hit = crossing.indexOf(z.id) > -1;
+                row.style.cssText = `display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px;
+                    background: rgba(255,255,255,0.03); border: 1px solid ${hit ? "rgba(255,82,82,0.5)" : "rgba(255,255,255,0.06)"};`;
+                const dot = document.createElement("span");
+                dot.style.cssText = `width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: ${AZ.isActive() ? "#ff5252" : "#9e9e9e"};`;
+                const txt = document.createElement("div");
+                txt.style.cssText = "flex: 1; min-width: 0; font-size: 0.74rem; color: #aaa; display: flex; flex-direction: column; gap: 2px;";
+                const nameIn = document.createElement("input");
+                nameIn.type = "text";
+                nameIn.maxLength = 40;
+                nameIn.value = z.name || "";
+                nameIn.placeholder = `Zona ${i + 1}`;
+                nameIn.setAttribute("aria-label", `Nombre de la zona ${i + 1}`);
+                nameIn.style.cssText = "width: 100%; box-sizing: border-box; background: transparent; border: none; border-bottom: 1px dashed rgba(255,255,255,0.2); color: #fff; font-weight: bold; font-size: 16px; padding: 1px 0; outline: none;";
+                ["click", "touchstart", "pointerdown", "keydown"].forEach(evt => nameIn.addEventListener(evt, (e) => e.stopPropagation()));
+                nameIn.addEventListener("change", () => { AZ.rename(z.id, nameIn.value); const q = AZ.getZones().find(x => x.id === z.id); nameIn.value = (q && q.name) || ""; });
+                nameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") nameIn.blur(); });
+                const info = document.createElement("div");
+                info.innerHTML = `${AZ.describe(z)}${hit ? ' <span style="color:#ff8a80">· cruzada</span>' : ""}`;
+                txt.appendChild(nameIn); txt.appendChild(info);
+                const iconBtn = (title, svg) => {
+                    const b = document.createElement("button");
+                    b.type = "button"; b.title = title; b.setAttribute("aria-label", title + " " + (i + 1));
+                    b.innerHTML = svg;
+                    b.style.cssText = "flex-shrink: 0; border: none; border-radius: 7px; padding: 6px 8px; cursor: pointer; background: rgba(255,255,255,0.1); color: #ddd; display: flex;";
+                    return b;
+                };
+                const edit = iconBtn("Editar zona", '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>');
+                edit.style.color = "#00e5ff";
+                edit.addEventListener("click", (e) => { e.stopPropagation(); AZ.startEdit(z.id); });
+                const del = iconBtn("Borrar zona", '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>');
+                del.addEventListener("click", (e) => { e.stopPropagation(); AZ.remove(z.id); });
+                row.appendChild(dot); row.appendChild(txt); row.appendChild(edit); row.appendChild(del);
+                card.appendChild(row);
+            });
+            const clearBtn = mkBtn("Borrar todas las zonas", () => AZ.clear(), false);
+            clearBtn.style.flex = "none";
+            card.appendChild(clearBtn);
+        }
+        container.appendChild(card);
+    }
+
     // ------------------------------------------------------------------
     // SECCIÓN C: Renderizado de la pestaña "Acciones" en el panel lateral
     // ------------------------------------------------------------------
@@ -374,7 +488,7 @@ class RouteActionsManager {
         const countLabel = document.getElementById("planner-points-count");
         if (!container) return;
 
-        if (countLabel) countLabel.innerText = "(5)";
+        if (countLabel) countLabel.innerText = "(6)";
         container.innerHTML = "";
 
         // Tarjeta 0: nombre de la ruta (se usa en GPX/KML/KMZ y en el nombre del archivo al descargar)
@@ -559,6 +673,8 @@ class RouteActionsManager {
             active: this.hideIntermediatePoints,
             onClick: () => this.toggleIntermediatePoints()
         }));
+
+        this.renderAvoidCard(container);
 
         // Perfiles distintos: se elige aquí mismo el del tramo unido antes de confirmar
         const pl = this.planner;
