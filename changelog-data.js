@@ -13,6 +13,11 @@
                     "icon": "ui-icons/fi-rr-route.svg"
                 },
                 {
+                    "title": "Favoritos y papelera de POIs",
+                    "desc": "La pestaña POIs incorpora las subpestañas «Mis POIs», «Favoritos» y «Papelera». Marca un POI con la estrella (uno a uno o varios con «Seleccionar») y se guarda en tu biblioteca de favoritos, que se mantiene al día con tus ediciones y sobrevive aunque borres el POI o vacíes la lista; desde Favoritos lo devuelves al mapa cuando quieras. Los POIs no favoritos que borres van a la Papelera durante 30 días (hasta 100) para poder restaurarlos.",
+                    "icon": "ui-icons/fi-rr-map-marker-plus.svg"
+                },
+                {
                     "isHeader": true,
                     "title": "V2.4.1 - Mejoras",
                     "icon": "ui-icons/fi-rr-tools.svg"

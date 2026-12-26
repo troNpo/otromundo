@@ -44,6 +44,12 @@
 //   - Carpetas de iconos: 'pois_otromundo/<categoria>/<archivo>.svg' (69 iconos) y
 //     'turn-icons/<archivo>.svg'.
 //
+// Favoritos y papelera (localStorage, independientes de la lista de POIs del mapa):
+//   - otromundo_poi_favorites ...... copias de los POIs marcados con la estrella (poi.fav = true). Se mantienen al día solas
+//                                    (saveToStorage -> syncFavorites) y SOBREVIVEN a borrar el POI o vaciar la lista.
+//   - otromundo_poi_trash .......... POIs borrados que no eran favoritos { poi, deletedAt } (máx. 100 y 30 días).
+//   La subpestaña «Mis POIs | Favoritos | Papelera» de la pestaña POIs (listView) permite añadir de nuevo al mapa o restaurar.
+//
 // Almacenamiento local (localStorage):
 //   - otromundo_custom_pois ........ array JSON de objetos POI { id, name, category, customIcon,
 //                                    customColor, customLabel, description, asRoutePoint, osmId (opcional),
@@ -61,6 +67,13 @@ const PoiManager = {
     movingOrigin: null,         // posición, cota y opciones al empezar a mover (para «Cancelar»)
     alwaysShowLabels: false,
     storageKey: "otromundo_custom_pois",
+    favKey: "otromundo_poi_favorites",
+    trashKey: "otromundo_poi_trash",
+    TRASH_MAX: 100,
+    TRASH_DAYS: 30,
+    favorites: [],              // copias de los POIs favoritos (ver cabecera)
+    trash: [],                  // [{ poi, deletedAt }]
+    listView: "mine",           // subpestaña de la pestaña POIs: "mine" | "favs" | "trash"
     labelsPrefKey: "otromundo_pois_always_labels",
     publicBaseUrl: "https://tronpo.github.io/otromundo/",
     hoveredPoiId: null,
@@ -514,6 +527,13 @@ const PoiManager = {
                     // marcado como punto de ruta sin existir ese punto. Se parte siempre de 'fuera de la ruta'.
                     this.pois.forEach(poi => { if (poi && poi.asRoutePoint) poi.asRoutePoint = false; });
                 }
+                try {
+                    const f = JSON.parse(localStorage.getItem(this.favKey) || "[]");
+                    if (Array.isArray(f)) this.favorites = f.filter(x => x && x.id && Array.isArray(x.coords));
+                    const t = JSON.parse(localStorage.getItem(this.trashKey) || "[]");
+                    if (Array.isArray(t)) this.trash = t.filter(x => x && x.poi && x.poi.id && Array.isArray(x.poi.coords));
+                } catch (_) { this.favorites = []; this.trash = []; }
+                this.purgeTrash();
                 const savedLabelPref = localStorage.getItem(this.labelsPrefKey);
                 if (savedLabelPref !== null) {
                     this.alwaysShowLabels = savedLabelPref === "true";
@@ -527,11 +547,80 @@ const PoiManager = {
     // Persiste los POIs actuales y la preferencia de etiquetas en localStorage
     saveToStorage() {
         try {
+            this.syncFavorites();
             if (window.localStorage) {
                 localStorage.setItem(this.storageKey, JSON.stringify(this.pois));
+                localStorage.setItem(this.favKey, JSON.stringify(this.favorites));
+                localStorage.setItem(this.trashKey, JSON.stringify(this.trash));
                 localStorage.setItem(this.labelsPrefKey, String(this.alwaysShowLabels));
             }
         } catch (e) {}
+    },
+
+    // ==========================================
+    // FAVORITOS Y PAPELERA
+    // ==========================================
+    // Copia limpia de un POI para guardarla aparte (sin estado de ruta ni marca de favorito).
+    _snap(poi) {
+        const o = JSON.parse(JSON.stringify(poi));
+        delete o.asRoutePoint; delete o.fav;
+        return o;
+    },
+    isFavorite(poiId) { return this.favorites.some(f => f.id === poiId); },
+    // Mantiene las copias de los favoritos al día con los POIs vivos (se llama desde saveToStorage, así cubre cualquier edición).
+    syncFavorites() {
+        this.pois.forEach(poi => {
+            if (!poi.fav) return;
+            const snap = this._snap(poi);
+            const i = this.favorites.findIndex(f => f.id === poi.id);
+            if (i < 0) this.favorites.push({ ...snap, favAt: Date.now() });
+            else if (JSON.stringify({ ...this.favorites[i], favAt: 0 }) !== JSON.stringify({ ...snap, favAt: 0 })) this.favorites[i] = { ...snap, favAt: this.favorites[i].favAt || Date.now() };
+        });
+    },
+    setFavorite(ids, on) {
+        const set = new Set(Array.isArray(ids) ? ids : [ids]);
+        let n = 0;
+        this.pois.forEach(p => { if (set.has(p.id) && Boolean(p.fav) !== on) { p.fav = on; n++; } });
+        if (!on) this.favorites = this.favorites.filter(f => !(set.has(f.id) && !this.pois.some(p => p.id === f.id && p.fav)));
+        this.saveToStorage();
+        this.refreshDrawerListIfActive();
+        return n;
+    },
+    // Quita un favorito de la biblioteca aunque su POI ya no esté en el mapa
+    removeFavoriteById(id) {
+        const live = this.pois.find(p => p.id === id);
+        if (live) live.fav = false;
+        this.favorites = this.favorites.filter(f => f.id !== id);
+        this.saveToStorage();
+        this.refreshDrawerListIfActive();
+    },
+    purgeTrash() {
+        const limit = Date.now() - this.TRASH_DAYS * 86400000;
+        this.trash = this.trash.filter(t => (t.deletedAt || 0) >= limit).slice(-this.TRASH_MAX);
+    },
+    // Guarda en la papelera los POIs que se van a borrar (los favoritos ya están a salvo en la biblioteca)
+    _toTrash(list) {
+        list.forEach(p => {
+            if (!p || p.fav || this.isFavorite(p.id)) return;
+            this.trash = this.trash.filter(t => t.poi.id !== p.id);
+            this.trash.push({ poi: this._snap(p), deletedAt: Date.now() });
+        });
+        this.purgeTrash();
+    },
+    // Devuelve un POI guardado (favorito o de la papelera) al mapa con su mismo id
+    restorePoi(snap, { fromTrash = false } = {}) {
+        if (!snap || !snap.id) return null;
+        const exists = this.pois.find(p => p.id === snap.id);
+        if (exists) { window.map?.flyTo({ center: exists.coords, zoom: 16 }); return exists; }
+        const poi = { ...this._snap(snap), asRoutePoint: false };
+        delete poi.favAt;
+        if (this.isFavorite(poi.id)) poi.fav = true;
+        this.pois.push(poi);
+        if (fromTrash) this.trash = this.trash.filter(t => t.poi.id !== poi.id);
+        this.saveToStorage();
+        this.renderAllMarkers();
+        this.refreshDrawerListIfActive();
+        return poi;
     },
 
     getCategoryMeta(catId) {
@@ -1579,13 +1668,14 @@ const PoiManager = {
         if (target?.asRoutePoint) {
             this.syncPoiWithRoute(target, false);
         }
+        if (target) this._toTrash([target]);
         this.pois = this.pois.filter(p => p.id !== id);
         if (this.hoveredPoiId === id) this.hoveredPoiId = null;
         if (this.movingPoiId === id) this.stopMovingPoi();
         this.saveToStorage();
         this.renderAllMarkers();
         this.refreshDrawerListIfActive();
-        window.RoutePlanner?.showToast?.("Punto de interés eliminado");
+        window.RoutePlanner?.showToast?.(target && !target.fav ? "Punto de interés eliminado (recuperable en Papelera)" : "Punto de interés eliminado");
     },
 
     // Borra varios POIs de una vez. Si alguno estaba integrado en la ruta, se quitan TODOS sus puntos de
@@ -1608,6 +1698,7 @@ const PoiManager = {
         }
 
         const removedCount = this.pois.filter(p => idSet.has(p.id)).length;
+        this._toTrash(this.pois.filter(p => idSet.has(p.id)));
         this.pois = this.pois.filter(p => !idSet.has(p.id));
 
         if (this.hoveredPoiId && idSet.has(this.hoveredPoiId)) this.hoveredPoiId = null;
@@ -2123,6 +2214,95 @@ const PoiManager = {
         };
     },
 
+    // ==========================================
+    // SUBPESTAÑAS FAVORITOS / PAPELERA
+    // ==========================================
+    STAR_SVG(filled, size = 16) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${filled ? "#ffc107" : "none"}" stroke="${filled ? "#ffc107" : "#aaa"}" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2.5 14.9 8.7 21.5 9.5 16.6 14.1 17.9 20.8 12 17.5 6.1 20.8 7.4 14.1 2.5 9.5 9.1 8.7"></polygon></svg>`;
+    },
+    buildListTabs() {
+        const wrap = document.createElement("div");
+        wrap.style.cssText = "display: flex; gap: 4px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 3px; flex-shrink: 0;";
+        [["mine", `Mis POIs (${this.pois.length})`], ["favs", `Favoritos (${this.favorites.length})`], ["trash", `Papelera (${this.trash.length})`]].forEach(([id, label]) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = label;
+            const on = this.listView === id;
+            b.style.cssText = `flex: 1; border: none; border-radius: 8px; padding: 6px 4px; font-size: 0.72rem; font-weight: bold; cursor: pointer; white-space: nowrap;
+                background: ${on ? "#00e5ff" : "transparent"}; color: ${on ? "#121214" : "#bbb"};`;
+            b.addEventListener("click", () => {
+                if (this.listView === id) return;
+                this.listView = id;
+                this.isSelectMode = false; this.selectedPoiIds.clear(); this.confirmBulkDelete = false;
+                this.renderPoisListDrawer();
+            });
+            wrap.appendChild(b);
+        });
+        return wrap;
+    },
+    // Vista de Favoritos o Papelera dentro de la pestaña POIs
+    renderLibraryView(container) {
+        const isTrash = this.listView === "trash";
+        const items = isTrash ? this.trash.slice().reverse().map(t => ({ snap: t.poi, when: t.deletedAt })) : this.favorites.slice().sort((a, b) => (b.favAt || 0) - (a.favAt || 0)).map(f => ({ snap: f, when: f.favAt }));
+        const mkBtn = (label, css, fn) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.style.cssText = `border-radius: 7px; padding: 5px 9px; font-size: 0.72rem; font-weight: bold; cursor: pointer; ${css}`; b.addEventListener("click", (e) => { e.stopPropagation(); fn(); }); return b; };
+        const info = document.createElement("div");
+        info.style.cssText = "font-size: 0.72rem; color: #999; line-height: 1.4; flex-shrink: 0;";
+        info.textContent = isTrash
+            ? `Aquí quedan los POIs que borras (no favoritos) durante ${this.TRASH_DAYS} días, hasta un máximo de ${this.TRASH_MAX}.`
+            : "Marca un POI con la estrella en «Mis POIs»: se guarda aquí aunque lo borres o vacíes la lista y puedes volver a ponerlo en el mapa cuando quieras.";
+        container.appendChild(info);
+
+        const missing = items.filter(it => !this.pois.some(p => p.id === it.snap.id));
+        if (items.length) {
+            const bar = document.createElement("div");
+            bar.style.cssText = "display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0;";
+            if (missing.length) bar.appendChild(mkBtn(`${isTrash ? "Restaurar" : "Añadir al mapa"} todos (${missing.length})`, "background: rgba(0,229,255,0.14); border: 1px solid #00e5ff; color: #00e5ff;",
+                () => { missing.forEach(it => this.restorePoi(it.snap, { fromTrash: isTrash })); window.RoutePlanner?.showToast?.(`${missing.length} POI${missing.length === 1 ? "" : "s"} en el mapa`); }));
+            if (isTrash) bar.appendChild(mkBtn("Vaciar papelera", "background: rgba(255,59,48,0.14); border: 1px solid rgba(255,59,48,0.45); color: #ff3b30;",
+                () => { this.trash = []; this.saveToStorage(); this.renderPoisListDrawer(); }));
+            if (bar.childNodes.length) container.appendChild(bar);
+        } else {
+            const empty = document.createElement("div");
+            empty.style.cssText = "text-align: center; color: #777; font-size: 0.8rem; padding: 18px 8px;";
+            empty.textContent = isTrash ? "La papelera está vacía." : "Aún no tienes favoritos.";
+            container.appendChild(empty);
+        }
+
+        items.forEach(({ snap, when }) => {
+            const visual = this.getPoiVisualMeta(snap);
+            const live = this.pois.some(p => p.id === snap.id);
+            const row = document.createElement("div");
+            row.style.cssText = `display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-left: 3px solid ${visual.color}; border-radius: 10px; padding: 8px 10px; flex-shrink: 0;`;
+            const date = when ? new Date(when).toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit" }) : "";
+            row.innerHTML = `${this.renderIconPreviewHTML(visual.icon, 22)}
+                <div style="flex: 1; min-width: 0;">
+                    <div class="lib-name" style="font-size: 0.84rem; font-weight: bold; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></div>
+                    <div class="lib-sub" style="font-size: 0.7rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></div>
+                </div>`;
+            row.querySelector(".lib-name").textContent = snap.name || "POI";
+            row.querySelector(".lib-sub").textContent = `${visual.label}${live ? " · en el mapa" : ""}${date ? (isTrash ? " · borrado " : " · ") + date : ""}`;
+            const acts = document.createElement("div");
+            acts.style.cssText = "display: flex; align-items: center; gap: 5px; flex-shrink: 0;";
+            acts.appendChild(live
+                ? mkBtn("Centrar", "background: transparent; border: 1px solid rgba(255,255,255,0.2); color: #ddd;", () => window.map?.flyTo({ center: snap.coords, zoom: 16 }))
+                : mkBtn(isTrash ? "Restaurar" : "Al mapa", "background: rgba(0,229,255,0.14); border: 1px solid #00e5ff; color: #00e5ff;", () => {
+                    this.restorePoi(snap, { fromTrash: isTrash });
+                    window.map?.flyTo({ center: snap.coords, zoom: 16 });
+                    window.RoutePlanner?.showToast?.(`"${snap.name}" de nuevo en el mapa`);
+                }));
+            if (isTrash) {
+                acts.appendChild(mkBtn("✕", "background: transparent; border: 1px solid rgba(255,59,48,0.45); color: #ff3b30; padding: 5px 8px;", () => { this.trash = this.trash.filter(t => t.poi.id !== snap.id); this.saveToStorage(); this.renderPoisListDrawer(); }));
+                acts.lastChild.title = "Eliminar definitivamente";
+            } else {
+                const star = mkBtn("", "background: transparent; border: none; padding: 4px; display: flex;", () => this.removeFavoriteById(snap.id));
+                star.innerHTML = this.STAR_SVG(true, 18); star.title = "Quitar de favoritos";
+                acts.appendChild(star);
+            }
+            row.appendChild(acts);
+            container.appendChild(row);
+        });
+    },
+
     renderPoisListDrawer() {
         const container = document.getElementById("planner-points-items-container");
         const countEl = document.getElementById("planner-pois-count");
@@ -2132,6 +2312,14 @@ const PoiManager = {
         if (countEl) countEl.innerText = `(${this.pois.length})`;
         const prevScroll = container.scrollTop; // se conserva al repintar (marcar casillas, guardar POIs...)
         container.innerHTML = "";
+
+        // Subpestañas: Mis POIs | Favoritos | Papelera
+        container.appendChild(this.buildListTabs());
+        if (this.listView !== "mine") {
+            this.renderLibraryView(container);
+            container.scrollTop = prevScroll;
+            return;
+        }
 
         // Interruptor para mostrar / ocultar siempre los nombres de POIs
         const toggleLabelsCard = document.createElement("div");
@@ -2430,6 +2618,8 @@ const PoiManager = {
         } else if (this.isSelectMode) {
             const allSelected = this.selectedPoiIds.size === this.pois.length;
             const selCount = this.selectedPoiIds.size;
+            const selPois = this.pois.filter(p => this.selectedPoiIds.has(p.id));
+            const favAllSel = selPois.length > 0 && selPois.every(p => p.fav);
             const osmSelCount = this.pois.filter(p => this.selectedPoiIds.has(p.id) && this.parseOsmUid(p.osmId)).length;
 
             bulkBar.innerHTML = `
@@ -2441,6 +2631,7 @@ const PoiManager = {
                 </div>
                 <div style="display: flex; align-items: center; gap: 5px;">
                     ${osmSelCount > 0 ? `<button type="button" id="poi-bulk-osm-selected" ${this._osmBusy ? "disabled" : ""} style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">✨ OSM (${osmSelCount})</button>` : ""}
+                    <button type="button" id="poi-bulk-fav-selected" ${selCount === 0 ? "disabled" : ""} style="background: rgba(255, 193, 7, ${selCount > 0 ? "0.16" : "0.04"}); border: 1px solid ${selCount > 0 ? "#ffc107" : "rgba(255,255,255,0.1)"}; color: ${selCount > 0 ? "#ffc107" : "#666"}; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: ${selCount > 0 ? "pointer" : "default"};">${favAllSel ? "Quitar ★" : "★ Favoritos"} (${selCount})</button>
                     <button type="button" id="poi-bulk-delete-selected" ${selCount === 0 ? "disabled" : ""} style="background: ${selCount > 0 ? "rgba(255, 59, 48, 0.18)" : "rgba(255,255,255,0.04)"}; border: 1px solid ${selCount > 0 ? "#ff3b30" : "rgba(255,255,255,0.1)"}; color: ${selCount > 0 ? "#ff3b30" : "#666"}; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: ${selCount > 0 ? "pointer" : "default"};">
                         Borrar (${selCount})
                     </button>
@@ -2461,6 +2652,12 @@ const PoiManager = {
             bulkBar.querySelector("#poi-bulk-osm-selected")?.addEventListener("click", () => {
                 const ids = this.pois.filter(p => this.selectedPoiIds.has(p.id) && this.parseOsmUid(p.osmId)).map(p => p.id);
                 this.enrichMultiplePoisFromOsm(ids);
+            });
+            bulkBar.querySelector("#poi-bulk-fav-selected")?.addEventListener("click", () => {
+                if (this.selectedPoiIds.size === 0) return;
+                const on = !favAllSel;
+                this.setFavorite([...this.selectedPoiIds], on);
+                window.RoutePlanner?.showToast?.(on ? `${this.selectedPoiIds.size} POI${this.selectedPoiIds.size === 1 ? "" : "s"} añadidos a favoritos` : "Quitados de favoritos");
             });
             bulkBar.querySelector("#poi-bulk-delete-selected")?.addEventListener("click", () => {
                 if (this.selectedPoiIds.size === 0) return;
@@ -2540,6 +2737,7 @@ const PoiManager = {
                     ${routeInfoHtml}
                 </div>
                 <div class="poi-row-actions" style="display: flex; align-items: center; gap: 3px; flex-shrink: 0;">
+                    <button type="button" class="poi-btn-fav" title="${poi.fav ? "Quitar de favoritos" : "Marcar como favorito (se guarda aunque lo borres)"}" style="background: transparent; border: none; cursor: pointer; padding: 4px; display: flex;">${this.STAR_SVG(Boolean(poi.fav), 16)}</button>
                     <button type="button" class="poi-btn-route" title="${inRoute ? "Quitar punto del trazado" : "Integrar como punto de paso en la ruta"}" style="background: ${inRoute ? "rgba(0, 229, 255, 0.18)" : "transparent"}; border: 1px solid ${inRoute ? "rgba(0, 229, 255, 0.5)" : "transparent"}; border-radius: 6px; cursor: pointer; padding: 4px; display: flex; align-items: center; justify-content: center;">
                         <img src="ui-icons/fi-rr-route.svg" width="14" height="14" style="filter: ${inRoute ? "brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg)" : "brightness(0) saturate(100%) invert(65%)"};">
                     </button>
@@ -2579,6 +2777,11 @@ const PoiManager = {
                 this.openEditModal(poi.id);
             });
             row.querySelector(".poi-btn-edit")?.addEventListener("click", () => this.openEditModal(poi.id));
+            row.querySelector(".poi-btn-fav")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                this.setFavorite(poi.id, !poi.fav);
+                window.RoutePlanner?.showToast?.(poi.fav ? `"${poi.name}" añadido a favoritos` : `"${poi.name}" quitado de favoritos`);
+            });
             row.querySelector(".poi-btn-route")?.addEventListener("click", (e) => {
                 e.stopPropagation();
                 const nextState = !poi.asRoutePoint;
