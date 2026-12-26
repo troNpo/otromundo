@@ -15,7 +15,7 @@
 //   - Los vértices NUNCA se modifican (se conserva [lon, lat, ele]); cada operación devuelve un estado nuevo.
 //   - 'breaks' son vértices compartidos entre dos segmentos (0 < k < n-1). Segmentos = tramos entre breaks consecutivos.
 //   Operaciones: opBridge (borrar A→B con puente recto), opTrim (quedarse con A→B), opDeleteSet (lazo), opSplit (partir),
-//   opReplace (sustituir A→B por un tramo calculado con BRouter).
+//   opReplace (sustituir A→B por un tramo calculado con BRouter o dibujado a mano).
 //   Pila de deshacer/rehacer: estados ligeros (se comparten los arrays de coordenadas), máx. 25 pasos.
 //
 // Herramientas (modos excluyentes):
@@ -23,6 +23,8 @@
 //         A→B, recalcular con BRouter, limpiar. «Recalcular con BRouter»: 1) selector de perfil (planner.getProfileGroups),
 //         2) ruta de vista previa amarilla con un punto arrastrable en su centro; al soltarlo se recalcula A→punto→B.
 //         «Usar este tramo» sustituye A→B (opReplace); «Cancelar» lo descarta. Estado en E.bp.
+//         Perfil «Punto a punto (a mano)» (MANUAL): sin planificador ni conexión; cada toque en el mapa añade un punto entre A y B
+//         (líneas rectas, altitud interpolada entre A y B). Etapa E.bp.stage = 'manual', puntos en E.bp.manual.
 //   lasso Lazo libre: <canvas> encima del mapa (dragPan desactivado); al soltar se detectan los vértices dentro del polígono
 //         (ray-casting sobre map.project). Las selecciones se acumulan. Nunca deja menos de 2 puntos.
 //   split Partir: un toque en un vértice parte el track en ese punto; cada segmento tiene su color.
@@ -315,7 +317,7 @@
                 const a = Math.min(E.A, E.B), b = Math.max(E.A, E.B);
                 hint.textContent = 'Tramo A→B: ' + (b - a + 1) + ' puntos · ' + fmtKm(pathLength(st.pts.slice(a, b + 1))) + ' km';
                 add('Borrar A→B (recto)', doBridge, 'te-danger', 'fi-rr-trash'); add('Quedarse con A→B', doTrim);
-                add('Recalcular con BRouter', doBrouter, '', 'fi-rr-route'); add('Limpiar A/B', () => { clearSelection(); refresh(); });
+                add('Recalcular tramo', doBrouter, '', 'fi-rr-route'); add('Limpiar A/B', () => { clearSelection(); refresh(); });
             }
         } else if (E.tool === 'lasso') {
             if (!E.sel.size) hint.textContent = 'Dibuja con el dedo alrededor de los puntos a borrar';
@@ -340,6 +342,7 @@
     function screenPts() { const m = getMap(); return E.st.pts.map(p => { const q = m.project([p[0], p[1]]); return [q.x, q.y]; }); }
 
     function onMapClick(e) {
+        if (E.open && !E.busy && E.bp && E.bp.stage === 'manual') { manualAdd([e.lngLat.lng, e.lngLat.lat]); return; }
         if (!E.open || E.busy || E.bp || E.tool === 'lasso') return;
         const idx = nearestIndex(screenPts(), [e.point.x, e.point.y], SNAP_PX);
         if (idx < 0) { toast('Toca más cerca del track'); return; }
@@ -371,35 +374,52 @@
         if (!Array.isArray(g) || !g.length) g = [{ label: 'Perfiles', options: [['hiking-mountain', 'Senderismo'], ['trekking', 'Trekking'], ['mtb', 'MTB'], ['gravel', 'Gravel'], ['fastbike', 'Carretera']].map(o => ({ value: o[0], label: o[1] })) }];
         return g.map(x => ({ label: x.label, options: x.options.filter(o => o.value !== 'manual-straight' && o.value !== 'original-track') })).filter(x => x.options.length);
     }
-    function profileLabel(v) { let l = v; profileGroups().forEach(g => g.options.forEach(o => { if (o.value === v) l = o.label; })); return l; }
+    const MANUAL = 'manual-straight';   // perfil «Punto a punto»: sin planificador, los puntos se marcan a mano
+    function profileLabel(v) { if (v === MANUAL) return 'Punto a punto (a mano)'; let l = v; profileGroups().forEach(g => g.options.forEach(o => { if (o.value === v) l = o.label; })); return l; }
     function defaultProfile() {
+        if (E.profile === MANUAL) return MANUAL;
         const all = []; profileGroups().forEach(g => g.options.forEach(o => all.push(o.value)));
         const pr = planner().profile;
         return all.includes(E.profile) ? E.profile : (all.includes(pr) ? pr : (all[0] || 'hiking-mountain'));
     }
     function doBrouter() {
-        const p = planner(), [a, b] = range();
-        if (!navigator.onLine) { toast('Sin conexión: BRouter no está disponible'); return; }
-        if (!p || typeof p.brouterUrl !== 'function' || typeof p.fetchBRouterJson !== 'function') { toast('BRouter no disponible'); return; }
+        const [a, b] = range();
         E.bp = { a, b, stage: 'profile', profile: defaultProfile(), via: null, coords: null, handle: null, token: 0 };
         refresh();
     }
     function renderBrouterPanel(hint, ctx, add) {
         const bp = E.bp;
         if (bp.stage === 'profile') {
-            hint.textContent = 'Elige el perfil de BRouter para el tramo A→B';
+            hint.textContent = 'Elige el perfil para el tramo A→B';
             const sel = document.createElement('select'); sel.className = 'te-sel'; sel.id = 'te-profile';
             profileGroups().forEach(g => {
                 const og = document.createElement('optgroup'); og.label = g.label;
                 g.options.forEach(o => { const op = document.createElement('option'); op.value = o.value; op.textContent = o.label; if (o.value === bp.profile) op.selected = true; og.appendChild(op); });
                 sel.appendChild(og);
             });
-            sel.addEventListener('change', () => { bp.profile = sel.value; });
+            const mg = document.createElement('optgroup'); mg.label = 'Manual';
+            const mo = document.createElement('option'); mo.value = MANUAL; mo.textContent = profileLabel(MANUAL); if (bp.profile === MANUAL) mo.selected = true;
+            mg.appendChild(mo); sel.insertBefore(mg, sel.firstChild);
+            sel.addEventListener('change', () => { bp.profile = sel.value; refreshPanel(); });
             ctx.appendChild(sel);
-            add(bp.coords ? 'Recalcular' : 'Calcular', () => { E.profile = bp.profile = sel.value; bp.stage = 'preview'; bpRoute(); }, 'te-apply', 'fi-rr-route');
+            if (bp.profile === MANUAL) add('Dibujar a mano', () => { E.profile = MANUAL; if (bp.handle) { try { bp.handle.remove(); } catch (_) { /* ignorar */ } bp.handle = null; } clearGuides(); bp.via = null; bp.stage = 'manual'; bp.manual = bp.manual || []; manualUpdate(); refresh(); }, 'te-apply', 'fi-rr-pencil');
+            else add(bp.coords ? 'Recalcular' : 'Calcular', () => {
+                const p = planner();
+                if (!navigator.onLine) { toast('Sin conexión: el cálculo de ruta no está disponible'); return; }
+                if (!p || typeof p.brouterUrl !== 'function' || typeof p.fetchBRouterJson !== 'function') { toast('Cálculo de ruta no disponible'); return; }
+                E.profile = bp.profile = sel.value; bp.stage = 'preview'; bpRoute();
+            }, 'te-apply', 'fi-rr-route');
             add('Volver', bpCancel);
+        } else if (bp.stage === 'manual') {
+            const n = (bp.manual || []).length;
+            hint.textContent = n ? 'Toca el mapa para seguir añadiendo puntos · ' + n + (n === 1 ? ' punto · ' : ' puntos · ') + fmtKm(pathLength(bp.coords)) + ' km' : 'Toca el mapa para añadir puntos entre A y B (líneas rectas, sin planificador)';
+            add('Usar este tramo', bpAccept, 'te-apply');
+            add('Quitar último punto', () => { if (bp.manual.length) { bp.manual.pop(); manualUpdate(); refresh(); } });
+            add('Perfil: ' + profileLabel(MANUAL), () => { bp.stage = 'profile'; refreshPanel(); });
+            add('Descartar tramo', bpCancel);
+            ctx.querySelectorAll('button')[1].disabled = !n;
         } else {
-            hint.textContent = E.busy ? 'Calculando con BRouter…' : (bp.coords ? 'Arrastra el punto amarillo (verás la distancia a A y a B) y suéltalo donde quieras que pase la ruta · ' + fmtKm(pathLength(bp.coords)) + ' km' : '');
+            hint.textContent = E.busy ? 'Calculando ruta…' : (bp.coords ? 'Arrastra el punto amarillo (verás la distancia a A y a B) y suéltalo donde quieras que pase la ruta · ' + fmtKm(pathLength(bp.coords)) + ' km' : '');
             add('Usar este tramo', bpAccept, 'te-apply');
             add('Perfil: ' + profileLabel(bp.profile), () => { bp.stage = 'profile'; refreshPanel(); });
             add('Descartar tramo', bpCancel);
@@ -430,7 +450,7 @@
             ok = true;
         } catch (err) {
             if (!E.open || E.bp !== bp || tok !== bp.token) return;
-            toast('BRouter no pudo calcular ese tramo');
+            toast('No se pudo calcular ese tramo');
         }
         E.busy = false;
         if (ok) placeHandle(bp.via ? closestOf(bp.coords, bp.via) : midOf(bp.coords));
@@ -477,6 +497,22 @@
             const v = bp.handle.getLngLat(); bp.via = [v.lng, v.lat]; bpRoute();
         });
     }
+    // ---- Punto a punto: los puntos se marcan a mano sobre el mapa; la altitud se interpola entre A y B según la distancia ----
+    function manualUpdate() {
+        const bp = E.bp; if (!bp) return;
+        const pa = E.st.pts[bp.a], pb = E.st.pts[bp.b], ll = [pa].concat(bp.manual, [pb]);
+        const ea = pa[2] !== undefined ? pa[2] : 0, eb = pb[2] !== undefined ? pb[2] : ea, total = pathLength(ll) || 1;
+        let acc = 0;
+        bp.coords = ll.map((q, i) => {
+            if (i > 0) acc += haversine(ll[i - 1], q);
+            if (i === 0) return pa; if (i === ll.length - 1) return pb;
+            return [q[0], q[1], Math.round((ea + (eb - ea) * (acc / total)) * 10) / 10];
+        });
+    }
+    function manualAdd(lngLat) {
+        const bp = E.bp; if (!bp || bp.stage !== 'manual') return;
+        bp.manual.push(lngLat); manualUpdate(); refresh();
+    }
     function bpClear() {
         const bp = E.bp; if (!bp) return;
         clearGuides();
@@ -486,6 +522,7 @@
     function bpCancel() { bpClear(); refresh(); }
     function bpAccept() {
         const bp = E.bp; if (!bp || !bp.coords || E.busy) return;
+        if (bp.stage === 'manual' && !bp.manual.length) { toast('Añade al menos un punto'); return; }
         const a = bp.a, b = bp.b, mid = bp.coords.slice(1, -1);
         bpClear();
         commit(opReplace(E.st, a, b, mid));
