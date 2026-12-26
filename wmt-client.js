@@ -8,6 +8,8 @@
  * - Búsqueda por nombre y por zona visible, con filtros por tipo de red.
  * - Un toque en la ruta la previsualiza; la barra inferior fija permite cargarla (o elegir etapa).
  * - Caché de rutas, cancelación de peticiones y encadenado de tramos en una sola línea continua.
+ * - Rutas con huecos en OSM: los tramos se unen con tolerancia (25 m) y se ordenan por cercanía; los huecos que quedan se
+ *   dibujan en rojo discontinuo y al cargar se elige: cubrirlos con BRouter, cargar solo el tramo más largo o unir con rectas.
  * - La carga al planificador (importador de GPX) también vive aquí: sobrescribe con
  *   WmtClient.configure({ onLoadGpx(gpxString, meta) { … } }) si hay una función directa.
  */
@@ -24,6 +26,8 @@
   var PREVIEW_SOURCE_ID = 'wmt-preview-source';
   var PREVIEW_LAYER_ID = 'wmt-preview-layer';
   var PREVIEW_CASING_ID = 'wmt-preview-casing';
+  var GAPS_SOURCE_ID = 'wmt-gaps-source';
+  var GAPS_LAYER_ID = 'wmt-gaps-layer';
   var LS_KEY = 'wmt-last';
   var MERC = 20037508.34;
 
@@ -127,6 +131,55 @@
     return lines;
   }
 
+  // Une las cadenas que quedan con tolerancia y las ordena geográficamente. En OSM hay relaciones con huecos (un tramo que no
+  // llega a tocar al siguiente), tramos sin ordenar o variantes: encadenar solo por nodos idénticos las deja en varias líneas
+  // y al cargarlas el importador las unía con rectas. Aquí:
+  //   - extremos a <= JOIN_TOL_M se funden en una sola línea (sin salto);
+  //   - el resto se ordena con «el extremo más cercano», orientando cada cadena para que el salto sea el menor posible;
+  //   - cada salto que queda se devuelve en 'gaps' ({ from, to, m }) para avisar, dibujarlo y decidir cómo cubrirlo.
+  var JOIN_TOL_M = 25;
+  function orderChains(chains) {
+    var lines = chains.filter(function (l) { return l && l.length > 1; }).map(function (l) { return l.slice(); });
+    var end = function (l) { return l[l.length - 1]; };
+    for (var guard = 0; guard < 5000 && lines.length > 1; guard++) {       // 1) fundir extremos a <= JOIN_TOL_M
+      var best = null;
+      for (var i = 0; i < lines.length; i++) for (var j = 0; j < lines.length; j++) {
+        if (i === j) continue;
+        // "i" se queda como está y "j" se le añade por el final (invertida o no)
+        var d1 = hav(end(lines[i]), lines[j][0]), d2 = hav(end(lines[i]), end(lines[j]));
+        if (d1 <= JOIN_TOL_M && (!best || d1 < best.d)) best = { i: i, j: j, rev: false, d: d1 };
+        if (d2 <= JOIN_TOL_M && (!best || d2 < best.d)) best = { i: i, j: j, rev: true, d: d2 };
+      }
+      if (!best) break;
+      var a2 = lines[best.i], b2 = best.rev ? lines[best.j].slice().reverse() : lines[best.j];
+      var merged = a2.concat(best.d < 1 ? b2.slice(1) : b2);
+      lines = lines.filter(function (_, k) { return k !== best.i && k !== best.j; });
+      lines.push(merged);
+    }
+    return finalizeOrder(lines);                                         // 2) ordenar y listar los saltos que quedan
+  }
+  // Ordena las líneas ya unidas siguiendo el extremo más cercano a partir de la primera y recalcula los saltos.
+  function finalizeOrder(lines) {
+    if (lines.length <= 1) return { lines: lines, gaps: [] };
+    var rest = lines.slice(), start = 0;
+    rest.forEach(function (l, i) { if (l.length > rest[start].length) start = i; });
+    var chain = [rest.splice(start, 1)[0]], gaps = [];
+    var end = function (l) { return l[l.length - 1]; };
+    while (rest.length) {
+      var b = null, a = chain[chain.length - 1], h = chain[0];
+      rest.forEach(function (c, i) {
+        [[true, false, hav(end(a), c[0])], [true, true, hav(end(a), end(c))], [false, false, hav(h[0], end(c))], [false, true, hav(h[0], c[0])]].forEach(function (o) {
+          if (!b || o[2] < b.d) b = { i: i, tail: o[0], rev: o[1], d: o[2] };
+        });
+      });
+      var c2 = rest.splice(b.i, 1)[0];
+      var sg = b.rev ? c2.slice().reverse() : c2;
+      if (b.tail) chain.push(sg); else chain.unshift(sg);
+    }
+    for (var k = 0; k < chain.length - 1; k++) gaps.push({ from: end(chain[k]), to: chain[k + 1][0], m: hav(end(chain[k]), chain[k + 1][0]) });
+    return { lines: chain, gaps: gaps };
+  }
+
   function buildGpx(name, type, lines) {
     var segs = lines.map(function (line) {
       return '<trkseg>\n' + line.map(function (p) { return '  <trkpt lat="' + p[1] + '" lon="' + p[0] + '">' + (p.length > 2 && isFinite(p[2]) ? '<ele>' + (Math.round(p[2] * 10) / 10) + '</ele>' : '') + '</trkpt>'; }).join('\n') + '\n</trkseg>';
@@ -203,7 +256,8 @@
     var url = 'https://' + type + '.waymarkedtrails.org/api/v1/details/relation/' + id;
     return getJson(url, 'detail').then(function (d) {
       var route = d.route || {};
-      var lines = chainSegments(extractWays(route.main || []));
+      var ordered = orderChains(chainSegments(extractWays(route.main || [])));
+      var lines = ordered.lines, gaps = ordered.gaps;
       var name = [d.ref, d.name].filter(Boolean).join(' · ') || ('Ruta ' + id);
       var geojson = {
         type: 'Feature',
@@ -228,7 +282,7 @@
         url: d.url || (d.tags && d.tags.website) || '',
         tags: d.tags || {},
         subroutes: d.subroutes || {},
-        lines: lines, bbox: bbox, geojson: geojson,
+        lines: lines, gaps: gaps, bbox: bbox, geojson: geojson,
         gpx: buildGpx(name, type, lines)
       };
       routeCache.set(ck, data);
@@ -257,6 +311,17 @@
           layout: { 'line-join': 'round', 'line-cap': 'round' },
           paint: { 'line-color': '#ffab00', 'line-width': 4, 'line-opacity': 0.95 } });
       }
+      // Saltos sin trazado (huecos de la relación en OSM): línea roja discontinua
+      var gj = { type: 'FeatureCollection', features: (previewData.gaps || []).map(function (g) {
+        return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [g.from, g.to] } };
+      }) };
+      if (map.getSource(GAPS_SOURCE_ID)) map.getSource(GAPS_SOURCE_ID).setData(gj);
+      else {
+        map.addSource(GAPS_SOURCE_ID, { type: 'geojson', data: gj });
+        map.addLayer({ id: GAPS_LAYER_ID, type: 'line', source: GAPS_SOURCE_ID,
+          layout: { 'line-cap': 'butt' },
+          paint: { 'line-color': '#ff3b30', 'line-width': 3, 'line-dasharray': [1.5, 1.5], 'line-opacity': 0.95 } });
+      }
     } catch (e) { console.warn('WMT: no se pudo dibujar la vista previa', e); }
   }
 
@@ -275,6 +340,8 @@
     previewData = null;
     if (!map) return;
     try {
+      if (map.getLayer(GAPS_LAYER_ID)) map.removeLayer(GAPS_LAYER_ID);
+      if (map.getSource(GAPS_SOURCE_ID)) map.removeSource(GAPS_SOURCE_ID);
       if (map.getLayer(PREVIEW_LAYER_ID)) map.removeLayer(PREVIEW_LAYER_ID);
       if (map.getLayer(PREVIEW_CASING_ID)) map.removeLayer(PREVIEW_CASING_ID);
       if (map.getSource(PREVIEW_SOURCE_ID)) map.removeSource(PREVIEW_SOURCE_ID);
@@ -418,16 +485,68 @@
   }
 
   // Devuelve (promesa) el GPX a cargar: con altitudes si se pudieron calcular, y si no el GPX plano.
-  function ensureElevations(data) {
-    if (data.gpxEle) return Promise.resolve(data.gpxEle);
-    if (!cfg.elevations || !data.lines || !data.lines.length) return Promise.resolve(data.gpx);
-    return elevateLines(data.lines).then(function (lines) {
-      data.gpxEle = buildGpx(data.name, data.type, lines);
-      return data.gpxEle;
+  // 'variant' distingue las formas de cargar una ruta con huecos ('', 'fill', 'longest'); 'lines' son las líneas a cargar.
+  function ensureElevations(data, lines, variant) {
+    lines = lines || data.lines;
+    var ck = 'gpxEle' + (variant || ''), plain = buildGpx(data.name, data.type, lines);
+    if (data[ck]) return Promise.resolve(data[ck]);
+    if (!cfg.elevations || !lines || !lines.length) return Promise.resolve(plain);
+    return elevateLines(lines).then(function (el) {
+      data[ck] = buildGpx(data.name, data.type, el);
+      return data[ck];
     }).catch(function (err) {
       console.warn('WMT: no se pudieron calcular las altitudes', err);
-      return data.gpx;
+      return plain;
     });
+  }
+
+  // Perfil de BRouter para cubrir huecos: por defecto el que corresponde al tipo de ruta de Waymarked Trails
+  // (senderismo → montaña estándar, ciclismo → trekking, MTB → mtb); se puede cambiar y se recuerda por tipo.
+  var GAP_DEFAULTS = { hiking: 'hiking-mountain', cycling: 'trekking', mtb: 'mtb' };
+  var GAP_LS = 'wmt-gap-profile';
+  function gapProfiles() {
+    var P = window.OTROMUNDO_PROFILES, g = [];
+    if (P && typeof P.groupsFor === 'function') {
+      P.groupsFor('brouter').forEach(function (grp) {
+        if (/coche|manual/i.test(grp.label)) return;                // a pie y en bici: nada de coche ni punto a punto
+        g.push({ label: grp.label, options: grp.options.map(function (o) { return { value: o.value, label: o.label }; }) });
+      });
+    }
+    if (!g.length) g = [{ label: 'Perfiles', options: [{ value: 'hiking-mountain', label: 'Senderismo' }, { value: 'trekking', label: 'Trekking' }, { value: 'mtb', label: 'MTB' }, { value: 'fastbike', label: 'Carretera' }] }];
+    return g;
+  }
+  function savedGapProfile(type) { try { return (JSON.parse(localStorage.getItem(GAP_LS) || '{}') || {})[type] || null; } catch (_) { return null; } }
+  function saveGapProfile(type, v) { try { var o = JSON.parse(localStorage.getItem(GAP_LS) || '{}') || {}; o[type] = v; localStorage.setItem(GAP_LS, JSON.stringify(o)); } catch (_) { /* sin almacenamiento */ } }
+  function defaultGapProfile(type) {
+    var all = []; gapProfiles().forEach(function (g) { g.options.forEach(function (o) { all.push(o.value); }); });
+    var sv = savedGapProfile(type);
+    if (sv && all.indexOf(sv) > -1) return sv;
+    var d = GAP_DEFAULTS[type] || 'trekking';
+    return all.indexOf(d) > -1 ? d : all[0];
+  }
+
+  // Une todas las líneas en una sola. Cada hueco se cubre con una ruta de BRouter (perfil actual del planificador) y, si falla,
+  // con una recta. Devuelve { line, filled, straight }.
+  function fillGaps(data, onProgress, profile) {
+    var planner = window.RoutePlanner, lines = data.lines, gaps = data.gaps || [];
+    var out = lines[0].slice(), filled = 0, straight = 0, chain = Promise.resolve();
+    lines.slice(1).forEach(function (next, i) {
+      chain = chain.then(function () {
+        var g = gaps[i];
+        if (onProgress) onProgress(i + 1, gaps.length);
+        var canRoute = planner && typeof planner.brouterUrl === 'function' && typeof planner.fetchBRouterJson === 'function' && g;
+        if (!canRoute) { straight++; out = out.concat(next); return; }
+        var url = planner.brouterUrl(g.from[0] + ',' + g.from[1] + '|' + g.to[0] + ',' + g.to[1], profile || defaultGapProfile(data.type), 0, { turns: false });
+        return planner.fetchBRouterJson(url).then(function (json) {
+          var f = json && json.features && json.features[0];
+          var cs = f && f.geometry && f.geometry.coordinates;
+          if (!Array.isArray(cs) || cs.length < 2) throw new Error('sin geometría');
+          out = out.concat(cs.map(function (c) { return [c[0], c[1]]; }), next);
+          filled++;
+        }).catch(function () { straight++; out = out.concat(next); });
+      });
+    });
+    return chain.then(function () { return { line: out, filled: filled, straight: straight }; });
   }
 
   // ===================================================================
@@ -506,6 +625,9 @@
       '.wmt-stages.visible{display:flex}',
       '.wmt-stage-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#ddd}',
       '.wmt-stage-row span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.wmt-gapbox{display:none;flex-direction:column;gap:6px;border-top:1px dashed rgba(255,59,48,.45);padding-top:6px;font-size:11.5px;color:#ffb4ac;line-height:1.35}',
+      '.wmt-gapbox.visible{display:flex}',
+      '.wmt-gapbox .wmt-btn{width:100%;text-align:left;white-space:normal}',
       '.wmt-attrib{font-size:10.5px;color:#667;text-align:center;flex-shrink:0;margin-top:4px}',
       '.wmt-tools-row{display:flex;gap:8px;flex-shrink:0}',
       '.wmt-tools-row .wmt-btn{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 10px;font-size:13px}',
@@ -540,8 +662,9 @@
     if (d.url && /^https?:\/\//i.test(d.url)) {
       html.push('<div class="wmt-detail-row"><span class="wmt-detail-key">Web:</span><a class="wmt-detail-link" href="' + esc(d.url) + '" target="_blank" rel="noopener noreferrer">' + esc(d.url) + '</a></div>');
     }
-    if (d.lines && d.lines.length > 1) {
-      html.push('<div class="wmt-detail-row"><span class="wmt-detail-key">Trazado:</span><span>' + d.lines.length + ' tramos separados (la ruta no es continua en OSM)</span></div>');
+    if (d.gaps && d.gaps.length) {
+      var tot = d.gaps.reduce(function (a, g) { return a + g.m; }, 0);
+      html.push('<div class="wmt-detail-row"><span class="wmt-detail-key" style="color:#ff6b60">Saltos:</span><span>' + d.gaps.length + (d.gaps.length === 1 ? ' hueco' : ' huecos') + ' sin trazado en OSM (' + km(tot) + ' en total, en rojo discontinuo en el mapa). Al cargar podrás elegir cómo cubrirlos.</span></div>');
     }
     return html.length ? html.join('') : '<div class="wmt-detail-row">Sin etiquetas adicionales disponibles.</div>';
   }
@@ -600,7 +723,7 @@
       '<div class="wmt-action"><div class="wmt-action-row"><div class="wmt-action-info"><div class="wmt-action-name"></div><div class="wmt-action-sub"></div></div>' +
       '<button type="button" class="wmt-btn wmt-btn-stages" style="display:none">Etapas</button>' +
       '<button type="button" class="wmt-btn wmt-btn-primary wmt-btn-load">Cargar</button></div>' +
-      '<div class="wmt-stages"></div></div>' +
+      '<div class="wmt-stages"></div><div class="wmt-gapbox"></div></div>' +
       '<div class="wmt-attrib">Datos: © OpenStreetMap contributors · waymarkedtrails.org</div></div>';
     document.body.appendChild(sheet);
 
@@ -611,6 +734,7 @@
     var input = $('.wmt-input'), inputWrap = $('.wmt-input-wrap'), inputX = $('.wmt-input-x');
     var searchBtn = $('.wmt-btn-search'), zoneBtn = $('.wmt-btn-zone'), clearSearchBtn = $('.wmt-btn-clearsearch'), filtersEl = $('.wmt-filters'), statusEl = $('.wmt-status');
     var resultsEl = $('.wmt-results'), actionEl = $('.wmt-action'), actionName = $('.wmt-action-name');
+    var gapBox = $('.wmt-gapbox');
     var actionSub = $('.wmt-action-sub'), stagesBtn = $('.wmt-btn-stages'), loadBtn = $('.wmt-btn-load'), stagesEl = $('.wmt-stages');
 
     input.value = saved.q || '';
@@ -688,7 +812,7 @@
       clearPreview(getMap());
       clearBtn.classList.remove('visible');
       S.selId = null; S.selData = null;
-      actionEl.classList.remove('visible'); stagesEl.classList.remove('visible');
+      actionEl.classList.remove('visible'); stagesEl.classList.remove('visible'); gapBox.classList.remove('visible');
       resultsEl.querySelectorAll('.wmt-item.selected').forEach(function (el) { el.classList.remove('selected'); });
       resultsEl.querySelectorAll('.wmt-details-box').forEach(function (el) { el.remove(); });
       setStatus('Capa de vista previa limpiada.');
@@ -855,6 +979,7 @@
       actionSub.textContent = sub.join(' · ');
       stagesBtn.style.display = nStages > 1 ? '' : 'none';
       stagesEl.classList.remove('visible');
+      gapBox.classList.remove('visible');
       stagesEl.innerHTML = '';
       loadBtn.textContent = nStages > 1 ? 'Cargar todo' : 'Cargar';
       loadBtn.disabled = !data.lines || !data.lines.length;
@@ -899,21 +1024,67 @@
     });
 
     // --- Cargar en el planificador
-    function loadData(data) {
+    function finishLoad(gpx, data, extra) {
+      clearPreview(getMap());
+      try { cfg.onLoadGpx(gpx, data); } catch (err) { setStatus('Error al importar: ' + err.message); loadBtn.disabled = false; return; }
+      loadBtn.disabled = false;
+      gapBox.classList.remove('visible');
+      setStatus('Cargada: ' + data.name + (data.lengthM ? ' (' + km(data.lengthM) + ')' : '') + (extra ? ' · ' + extra : ''));
+      entrySub.textContent = 'Cargada: ' + data.name;
+      closeSheet();
+    }
+    // mode: 'plain' (sin huecos), 'fill' (cubrir con BRouter), 'longest' (solo el tramo más largo)
+    function loadData(data, mode) {
       clearBtn.classList.remove('visible');
       setStatus('Calculando altitudes…');
       loadBtn.disabled = true;
-      ensureElevations(data).then(function (gpx, withEle) {
-        clearPreview(getMap());
-        try { cfg.onLoadGpx(gpx, data); } catch (err) { setStatus('Error al importar: ' + err.message); loadBtn.disabled = false; return; }
-        loadBtn.disabled = false;
-        setStatus('Cargada: ' + data.name + (data.lengthM ? ' (' + km(data.lengthM) + ')' : ''));
-        entrySub.textContent = 'Cargada: ' + data.name;
-        closeSheet();
+      if (mode === 'fill') {
+        var gsel = gapBox.querySelector('.wmt-gap-profile');
+        var gprof = gsel ? gsel.value : defaultGapProfile(data.type);
+        saveGapProfile(data.type, gprof);
+        setStatus('Cubriendo huecos con BRouter…');
+        fillGaps(data, function (i, n) { setStatus('Cubriendo hueco ' + i + ' de ' + n + ' con BRouter…'); }, gprof).then(function (r) {
+          setStatus('Calculando altitudes…');
+          return ensureElevations(data, [r.line], 'fill').then(function (gpx) {
+            finishLoad(gpx, data, r.filled + (r.filled === 1 ? ' hueco cubierto' : ' huecos cubiertos') + ' con ' + gprof + (r.straight ? ', ' + r.straight + ' en recta' : ''));
+          });
+        });
+        return;
+      }
+      var lines = data.lines;
+      if (mode === 'longest') lines = [data.lines.slice().sort(function (a, b) { return b.length - a.length; })[0]];
+      else if (data.lines.length > 1) lines = [data.lines.reduce(function (acc, l) { return acc.concat(l); }, [])];   // 'straight': como antes
+      ensureElevations(data, lines, mode || '').then(function (gpx) {
+        finishLoad(gpx, data, mode === 'longest' ? 'solo el tramo más largo' : '');
       });
     }
+    // Con huecos se pregunta antes de cargar
+    function askGaps(data) {
+      var sel = defaultGapProfile(data.type);
+      var tot = data.gaps.reduce(function (a, g) { return a + g.m; }, 0);
+      gapBox.innerHTML = '<div><b>Esta ruta tiene ' + data.gaps.length + (data.gaps.length === 1 ? ' hueco' : ' huecos') + ' sin trazado en OSM (' + km(tot) + ').</b> ¿Cómo los cubro?</div>' +
+        '<label style="display:flex;flex-direction:column;gap:3px;color:#cbd5e1">Perfil de BRouter para los huecos' +
+        '<select class="wmt-gap-profile" style="width:100%;box-sizing:border-box;padding:7px 8px;border-radius:9px;border:1px solid rgba(0,229,255,.35);background:rgba(0,0,0,.5);color:#f1f5f9;font-size:16px">' +
+        gapProfiles().map(function (g) { return '<optgroup label="' + esc(g.label) + '">' + g.options.map(function (o) { return '<option value="' + esc(o.value) + '"' + (o.value === sel ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</optgroup>'; }).join('') +
+        '</select></label>' +
+        '<button type="button" class="wmt-btn wmt-btn-primary" data-gap="fill">Cubrir con BRouter (camino real)</button>' +
+        '<button type="button" class="wmt-btn" data-gap="longest">Cargar solo el tramo más largo</button>' +
+        '<button type="button" class="wmt-btn" data-gap="straight">Unir con líneas rectas</button>';
+      gapBox.classList.add('visible');
+    }
+    gapBox.addEventListener('change', function (e) {
+      if (e.target.classList.contains('wmt-gap-profile') && S.selData) saveGapProfile(S.selData.type, e.target.value);
+    });
+    gapBox.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-gap]');
+      if (b && S.selData) loadData(S.selData, b.dataset.gap);
+    });
+    function requestLoad(data) {
+      if (data.gaps && data.gaps.length) { if (gapBox.classList.contains('visible')) gapBox.classList.remove('visible'); else askGaps(data); }
+      else loadData(data, 'plain');
+    }
 
-    loadBtn.addEventListener('click', function () { if (S.selData) loadData(S.selData); });
+    loadBtn.addEventListener('click', function () { if (S.selData) requestLoad(S.selData); });
 
     stagesBtn.addEventListener('click', function () {
       var d = S.selData;
@@ -936,7 +1107,7 @@
       setStatus('Descargando etapa…');
       fetchRoute(sid, S.type).then(function (data) {
         if (act === 'view') { showPreview(getMap(), data, sheetHeight()); clearBtn.classList.add('visible'); setStatus('Vista previa: ' + data.name); }
-        else loadData(data);
+        else requestLoad(data);
       }).catch(function (err) { if (!err || err.name !== 'AbortError') setStatus('Error: ' + err.message); });
     });
 
@@ -965,7 +1136,7 @@
       if (typeof o.elevationFn === 'function') cfg.elevationFn = o.elevationFn;
     },
     // utilidades expuestas por si otros módulos las necesitan
-    api: { searchByText: searchByText, searchByBounds: searchByBounds, fetchRoute: fetchRoute }
+    api: { searchByText: searchByText, searchByBounds: searchByBounds, fetchRoute: fetchRoute, _orderChains: orderChains, _chainSegments: chainSegments, _fillGaps: fillGaps }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

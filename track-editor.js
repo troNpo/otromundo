@@ -181,6 +181,7 @@
             if (!m.getLayer(IDS.guide + '-halo')) m.addLayer({ id: IDS.guide + '-halo', type: 'line', source: IDS.guide, paint: { 'line-color': '#fff', 'line-width': 5.5, 'line-opacity': 0.55 } });
             if (!m.getLayer(IDS.guide + '-l')) m.addLayer({ id: IDS.guide + '-l', type: 'line', source: IDS.guide, layout: { 'line-cap': 'butt' }, paint: { 'line-color': '#000', 'line-width': 3, 'line-dasharray': [3, 2] } });
             if (!m.getLayer(IDS.pts + '-brk')) m.addLayer({ id: IDS.pts + '-brk', type: 'circle', source: IDS.pts, filter: ['==', ['get', 'kind'], 'brk'], paint: { 'circle-radius': 7, 'circle-color': '#fff', 'circle-stroke-color': '#121214', 'circle-stroke-width': 2.5 } });
+            if (!m.getLayer(IDS.pts + '-man')) m.addLayer({ id: IDS.pts + '-man', type: 'circle', source: IDS.pts, filter: ['==', ['get', 'kind'], 'man'], paint: { 'circle-radius': ['case', ['==', ['get', 'last'], 1], 10, 8], 'circle-color': '#ffeb3b', 'circle-stroke-color': '#121214', 'circle-stroke-width': 2.5, 'circle-opacity': 0.95 } });
             if (!m.getLayer(IDS.pts + '-sel')) m.addLayer({ id: IDS.pts + '-sel', type: 'circle', source: IDS.pts, filter: ['==', ['get', 'kind'], 'sel'], paint: { 'circle-radius': 5.5, 'circle-color': '#ff5252', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
         } catch (err) { console.warn('TrackEditor: no se pudieron crear las capas', err); return; }
         hidePlannerLayers();
@@ -204,7 +205,7 @@
     function removeLayers() {
         const m = getMap(); if (!m) return;
         try {
-            [IDS.pts + '-sel', IDS.pts + '-brk', IDS.guide + '-l', IDS.guide + '-halo', IDS.prev + '-l', IDS.prev + '-casing', IDS.hl + '-l', IDS.line + '-l', IDS.line + '-casing', IDS.ref + '-l'].forEach(id => { if (m.getLayer(id)) m.removeLayer(id); });
+            [IDS.pts + '-man', IDS.pts + '-sel', IDS.pts + '-brk', IDS.guide + '-l', IDS.guide + '-halo', IDS.prev + '-l', IDS.prev + '-casing', IDS.hl + '-l', IDS.line + '-l', IDS.line + '-casing', IDS.ref + '-l'].forEach(id => { if (m.getLayer(id)) m.removeLayer(id); });
             Object.values(IDS).forEach(id => { if (m.getSource(id)) m.removeSource(id); });
         } catch (_) { /* ignorar */ }
     }
@@ -222,6 +223,7 @@
         const pf = [];
         st.breaks.forEach(k => pf.push({ type: 'Feature', properties: { kind: 'brk' }, geometry: { type: 'Point', coordinates: [st.pts[k][0], st.pts[k][1]] } }));
         E.sel.forEach(i => { const p = st.pts[i]; if (p) pf.push({ type: 'Feature', properties: { kind: 'sel' }, geometry: { type: 'Point', coordinates: [p[0], p[1]] } }); });
+        if (E.bp && E.bp.stage === 'manual') (E.bp.manual || []).forEach((q, i, arr) => pf.push({ type: 'Feature', properties: { kind: 'man', last: i === arr.length - 1 ? 1 : 0 }, geometry: { type: 'Point', coordinates: [q[0], q[1]] } }));
         setSrc(IDS.pts, fc(pf));
         updateMarkers();
     }
