@@ -1,7 +1,32 @@
  window.PLANNER_CHANGELOG_DATA = {
-        "version": "V2.4.1",
+        "version": "V2.5",
         "title": "Novedades en OtroMundo",
         "sections": [
+                {
+                    "isHeader": true,
+                    "title": "V2.5 (28/12/26) - Novedades",
+                    "icon": "ui-icons/fi-rr-star.svg"
+                },
+                {
+                    "title": "Rutas alternativas manuales",
+                    "desc": "Nueva tarjeta «Rutas alternativas manuales» en la pestaña Acciones para planificar hasta 4 rutas distintas en la misma sesión, con otros puntos, otro perfil o incluso otro motor. Créalas con «Nueva en blanco» o «Duplicar y modificar», ponles nombre, cambia de una a otra con «Editar» (o con el botón de alternar ruta del mapa) y quita las que no quieras. Las que no estás editando se ven punteadas, se exportan juntas como alternativas, se guardan con la ruta en el Historial y avisan si cruzan alguna zona a evitar. Funcionan con BRouter, ORS y GraphHopper; mientras haya rutas manuales, las alternativas automáticas se desactivan.",
+                    "icon": "ui-icons/fi-rr-route.svg"
+                },
+                {
+                    "isHeader": true,
+                    "title": "V2.5 - Mejoras",
+                    "icon": "ui-icons/fi-rr-tools.svg"
+                },
+                {
+                    "title": "Alternativas automáticas y Ruta circular, en el panel de perfiles",
+                    "desc": "Las dos tarjetas salen de Opciones de Ruta y pasan al panel de Perfil de Enrutamiento, junto al motor del que dependen, para que cada ajuste esté donde tiene sentido. «Alternativas automáticas» (antes «Variantes de Ruta») solo aparece con BRouter, que es el único que las calcula, e incluye un «Saber más» que explica la diferencia con las manuales. «Ruta circular» aparece con BRouter y ORS, pero no con GraphHopper, cuyo plan gratuito (5 puntos por petición y cuota diaria limitada) no soporta la calibración del bucle; si la pestaña que ves no es el motor aplicado, se atenúa hasta que lo valides con ✓.",
+                    "icon": "ui-icons/fi-rr-user-roadmap.svg"
+                },
+                {
+                    "title": "Historial más fiel y «Borrar todo» más limpio",
+                    "desc": "Al abrir una ruta del Historial se recupera su nombre tal como se guardó y todas sus rutas alternativas manuales. «Borrar todo» ahora también descarta las rutas manuales y sus capas del mapa, en lugar de dejarlas como referencias imposibles de quitar.",
+                    "icon": "ui-icons/fi-rr-tools.svg"
+                },
                 {
                     "isHeader": true,
                     "title": "V2.4.1 (26/12/26) - Novedades",
@@ -9,7 +34,7 @@
                 },
                 {
                     "title": "Zonas a evitar en la ruta",
-                    "desc": "Nueva tarjeta «Zonas a evitar» en la pestaña Acciones para dibujar sobre el mapa áreas que la ruta debe esquivar, con forma de círculo (arrastrando el radio) o a mano alzada con el lazo. Funciona con BRouter y con OpenRouteService; con GraphHopper (plan gratuito) no es posible esquivarlas, así que la aplicación te avisa y te indica si la ruta cruza alguna zona. Cada zona se puede renombrar y editar después (mover el círculo, cambiar su radio o ajustar los vértices del lazo). Un interruptor permite activarlas o desactivarlas sin borrarlas, la ruta se recalcula sola al cambiarlas se guardan con la ruta en el Historial y, al exportar en KML o KMZ, se incluyen como polígonos de referencia en la carpeta «Zonas a evitar».",
+                    "desc": "Nueva tarjeta «Zonas a evitar» en la pestaña Acciones para dibujar sobre el mapa áreas que la ruta debe esquivar, con forma de círculo (arrastrando el radio) o a mano alzada con el lazo. Funciona con BRouter y con OpenRouteService; con GraphHopper (plan gratuito) no es posible esquivarlas, así que la aplicación te avisa y te indica si la ruta cruza alguna zona. Cada zona se puede renombrar y editar después (mover el círculo, cambiar su radio o ajustar los vértices del lazo). Un interruptor permite activarlas o desactivarlas sin borrarlas, la ruta se recalcula sola al cambiarlas, se guardan con la ruta en el Historial y, al exportar en KML o KMZ, se incluyen como polígonos de referencia en la carpeta «Zonas a evitar».",
                     "icon": "ui-icons/fi-rr-route.svg"
                 },
                 {
@@ -34,7 +59,7 @@
                 },
                 {
                     "title": "Elige tu motor de rutas: BRouter, ORS o GraphHopper",
-                    "desc": "El panel de perfiles incorpora pestañas para elegir con qué motor se calculan las rutas: BRouter (el de siempre), OpenRouteService (ORS) o GraphHopper. La elección es tuya y explícita, nunca cambia sola: se aplica con el botón de confirmar, recalcula la ruta y se recuerda entre sesiones. Las rutas alternativas solo están disponibles con BRouter.",
+                    "desc": "El panel de perfiles incorpora pestañas para elegir con qué motor se calculan las rutas: BRouter (el de siempre), OpenRouteService (ORS) o GraphHopper. La elección es tuya y explícita, nunca cambia sola: se aplica con el botón de confirmar, recalcula la ruta y se recuerda entre sesiones. Las alternativas automáticas solo están disponibles con BRouter.",
                     "icon": "ui-icons/fi-rr-route.svg"
                 },
                 {

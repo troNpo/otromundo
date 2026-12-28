@@ -350,8 +350,44 @@
                   : 'background:rgba(255,255,255,.05);border:1.5px solid rgba(255,255,255,.15);color:#bbb;');
     }
 
+    // Tarjeta «Ruta circular» (panel de perfiles): no está con GraphHopper (la calibración mide el bucle varias veces y su plan gratuito
+    // parte cada medición en varias peticiones). El modal usa el motor YA aplicado, así que si la pestaña que se ve es otra se atenúa.
+    function refreshCircCard() {
+        const wrap = document.getElementById('circ-card-wrap');
+        if (!wrap) return;
+        wrap.style.display = pending === 'graphhopper' ? 'none' : 'flex';
+        const other = pending !== engine;
+        const btn = wrap.querySelector('#planner-circular-route-card');
+        if (btn) { btn.style.pointerEvents = other ? 'none' : ''; btn.style.opacity = other ? '.5' : '1'; }
+        const note = wrap.querySelector('#circ-card-note');
+        if (note) note.style.display = other ? 'block' : 'none';
+    }
+
+    // Tarjeta «Alternativas automáticas» (en index.html, panel de perfiles): solo BRouter las calcula, así que solo se muestra en su
+    // pestaña, y se desactivan mientras haya rutas alternativas manuales (route-variants.js). Sigue la pestaña que se está viendo.
+    function refreshAltCard() {
+        refreshCircCard();
+        const card = document.getElementById('auto-alt-card');
+        if (!card) return;
+        const RV = window.RouteVariants;
+        const manual = !!(RV && typeof RV.isActive === 'function' && RV.isActive());
+        const noEngine = pending !== 'brouter';
+        // Con ORS o GraphHopper la tarjeta ni aparece (no las calculan); con BRouter solo se atenúa mientras haya rutas manuales.
+        card.style.display = noEngine ? 'none' : 'flex';
+        card.querySelectorAll('input[name="brouter-alternatives"]').forEach(i => { i.disabled = manual; });
+        card.style.opacity = manual ? '.55' : '1';
+        const note = card.querySelector('#auto-alt-note');
+        if (note) {
+            note.style.display = manual ? 'block' : 'none';
+            note.textContent = manual
+                ? 'Desactivadas mientras haya rutas alternativas manuales (pestaña Acciones de Gestión de ruta). Quítalas para volver a usarlas.'
+                : '';
+        }
+    }
+
     function refreshTabs() {
         if (!tabs) return;
+        refreshAltCard();
         tabs.querySelectorAll('[data-eng]').forEach(b => styleTab(b, b.dataset.eng === pending));
         const more = tabs.querySelector('#om-more');
         if (more) more.style.display = pending === 'brouter' ? 'none' : 'block';
@@ -583,6 +619,7 @@
             P.on('router:timeout', (d) => showNotice('timeout', d && d.engine));
             P.on('router:ok', hideNotice);
             P.on('router:quota', showQuota);
+            P.on('variant:changed', refreshAltCard);
             P.updateDefaultProfileStatus();
         }
     }

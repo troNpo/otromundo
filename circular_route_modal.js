@@ -8,7 +8,7 @@
 // Genera una RUTA CIRCULAR (bucle) a partir de un punto de inicio, una dirección y una distancia.
 //
 // Flujo de uso:
-//   1. El usuario elige 'Ruta circular' en el panel de opciones -> startSelection().
+//   1. El usuario elige 'Ruta circular' en el panel de perfiles (no está con GraphHopper) -> startSelection().
 //   2. Toca el mapa (o pulsa '+', o la barra espaciadora) -> app-planner.js llama a handleMapClick(),
 //      que abre el modal con el radar (rumbo), el deslizador de distancia y el selector de perfil.
 //   3. 'Generar Bucle Circular' -> generateCircularRoute() calcula 4 puntos de paso alrededor de un
@@ -295,6 +295,10 @@ class CircularRouteManager {
     // El siguiente toque en el mapa (o '+', o Espacio) llega a handleMapClick().
     startSelection() {
         document.getElementById('side-panel-planner-options')?.classList.remove('active');
+        // La tarjeta vive ahora en el panel de perfiles: se cierra con su propio botón ✕ para que se cancele igual que siempre
+        // (la pestaña y el perfil sin validar vuelven a lo aplicado).
+        const prof = document.getElementById('side-panel-profiles');
+        if (prof && prof.classList.contains('active')) document.getElementById('btn-close-profiles-drawer')?.click();
         this.planner.showToast("Pulsa + o toca en el mapa para el origen del bucle");
         this.isSelectingStart = true;
     }

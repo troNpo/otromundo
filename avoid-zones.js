@@ -503,7 +503,7 @@
     function doneEdit() { const was = !!editing; stopEdit(); if (was) reopenDrawer(); }
 
     // ---------------- Comprobación de cruce y avisos ----------------
-    function checkRoute() {
+    function checkRoute(quiet) {
         const p = P();
         const coords = (p && p.currentRouteData && p.currentRouteData.coordinates) || [];
         const z = live();
@@ -511,12 +511,13 @@
         crossing = z.length && coords.length > 1 ? z.filter(q => crosses(q, coords)).map(q => q.id) : [];
         paint();
         if (crossing.join(',') !== prev) notify();
-        if (crossing.length) {
+        if (crossing.length && quiet !== true) {
             const names = zones.filter(q => crossing.indexOf(q.id) > -1).map(label);
             toast(crossing.length === 1 ? `La ruta cruza «${names[0]}»` : `La ruta cruza ${crossing.length} zonas a evitar: ${names.join(', ')}`);
         }
         // GraphHopper (plan gratuito) no puede esquivar zonas: aviso una vez por cambio de zonas o de motor
-        if (engineId() === 'graphhopper' && z.length) {
+        if (quiet === true) { /* al cambiar de variante solo se actualiza el estado, sin avisos */ }
+        else if (engineId() === 'graphhopper' && z.length) {
             if (!warnedGH) { warnedGH = true; if (!crossing.length) toast('GraphHopper (plan gratuito) no puede esquivar zonas: te avisaré si la ruta las cruza'); }
         } else warnedGH = false;
     }
@@ -524,7 +525,8 @@
     function init() {
         const p = P();
         if (!p || typeof p.on !== 'function') return;
-        p.on('route:calculated', checkRoute);
+        p.on('route:calculated', () => checkRoute());
+        p.on('variant:changed', () => checkRoute(true));   // rutas alternativas manuales (route-variants.js): se reevalúa la ruta activa
         p.on('route:cleared', () => { if (crossing.length) { crossing = []; paint(); notify(); } });
         p.on('map:style-loaded', paint);
         const map = M();
@@ -546,6 +548,8 @@
         isDrawing: () => !!mode,
         signature, brouterParams, orsGeoJSON,
         getCrossing: () => crossing.slice(),
+        // Nombres de las zonas ACTIVAS que cruza un trazado cualquiera (p. ej. una variante que no es la activa)
+        crossingLabels: (coords) => (coords && coords.length > 1 ? live().filter(q => crosses(q, coords)).map(label) : []),
         isUnsupportedEngine: () => engineId() === 'graphhopper',
         onChange: (fn) => { if (typeof fn === 'function') listeners.push(fn); },
         describe,

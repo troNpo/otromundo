@@ -29,7 +29,8 @@
         const step = Math.max(1, Math.floor(c.length / 200)); let s = String(c.length);
         for (let i = 0; i < c.length; i += step) s += '|' + c[i][0].toFixed(5) + ',' + c[i][1].toFixed(5);
         const l = c[c.length - 1]; s += '|' + l[0].toFixed(5) + ',' + l[1].toFixed(5);
-        return H().fingerprint(s + (window.AvoidZones ? window.AvoidZones.signature() + window.AvoidZones.getZones().map(z => z.name || '').join('\u0001') : ''));   // las zonas a evitar también cuentan como cambio
+        const vs = window.RouteVariants && window.RouteVariants.signature ? window.RouteVariants.signature() : '';   // rutas alternativas manuales
+        return H().fingerprint(s + vs + (window.AvoidZones ? window.AvoidZones.signature() + window.AvoidZones.getZones().map(z => z.name || '').join('\u0001') : ''));   // las zonas a evitar también cuentan como cambio
     }
     function canSave() {
         const p = planner(); if (!p || !H() || !H().available) return false;
@@ -55,13 +56,26 @@
     // Los lectores de GPX lo ignoran; loadFromHistory lo lee y las restaura.
     const ZONES_TAG = /<!--OTROMUNDO_ZONES:([A-Za-z0-9+/=]+)-->/;
     function withZones(gpx) {
-        const AZ = window.AvoidZones;
-        if (!AZ || !AZ.getZones().length || typeof gpx !== 'string') return gpx;
+        if (typeof gpx !== 'string') return gpx;
+        const AZ = window.AvoidZones, RV = window.RouteVariants;
+        let extra = '';
         try {
-            const b64 = btoa(unescape(encodeURIComponent(JSON.stringify({ active: AZ.isActive(), zones: AZ.getZones() }))));
-            const i = gpx.lastIndexOf('</gpx>');
-            return i < 0 ? gpx : gpx.slice(0, i) + '<!--OTROMUNDO_ZONES:' + b64 + '-->\n' + gpx.slice(i);
-        } catch (_) { return gpx; }
+            if (AZ && AZ.getZones().length) extra += '<!--OTROMUNDO_ZONES:' + btoa(unescape(encodeURIComponent(JSON.stringify({ active: AZ.isActive(), zones: AZ.getZones() })))) + '-->\n';
+        } catch (_) { /* sin zonas */ }
+        // Rutas alternativas manuales (route-variants.js): todas, con sus puntos, tramos y ruta calculada
+        try {
+            const vd = RV && RV.serialize ? RV.serialize() : null;
+            if (vd) extra += '<!--OTROMUNDO_VARIANTS:' + btoa(unescape(encodeURIComponent(JSON.stringify(vd)))) + '-->\n';
+        } catch (_) { /* sin variantes */ }
+        if (!extra) return gpx;
+        const i = gpx.lastIndexOf('</gpx>');
+        return i < 0 ? gpx : gpx.slice(0, i) + extra + gpx.slice(i);
+    }
+    const VARIANTS_TAG = /<!--OTROMUNDO_VARIANTS:([A-Za-z0-9+/=]+)-->/;
+    function variantsFromGpx(gpx) {
+        const m = typeof gpx === 'string' ? gpx.match(VARIANTS_TAG) : null;
+        if (!m) return null;
+        try { return JSON.parse(decodeURIComponent(escape(atob(m[1])))); } catch (_) { return null; }
     }
     function zonesFromGpx(gpx) {
         const m = typeof gpx === 'string' ? gpx.match(ZONES_TAG) : null;
@@ -101,7 +115,8 @@
             if (Date.now() < quietUntil) { baseFp = fp(coords()); return; }   // cálculo propio de una importación: fija la base
             schedule();
         });
-        if (window.AvoidZones) window.AvoidZones.onChange(() => schedule());   // cambiar zonas es editar la ruta: se autoguarda
+        if (window.AvoidZones) window.AvoidZones.onChange(() => schedule());
+        p.on('variant:changed', () => { if (Date.now() >= quietUntil) schedule(); });   // crear, cambiar o quitar rutas alternativas   // cambiar zonas es editar la ruta: se autoguarda
         p.on('route:cleared', (e) => {
             if (e && e.reason === 'clearAll') {
                 clearTimeout(timer); timer = null; sessionId = null; baseFp = null; lastSavedFp = null;
@@ -141,9 +156,35 @@
             const z = zonesFromGpx(gpx);
             window.AvoidZones.setZones(z && z.zones, { silent: true, active: !(z && z.active === false) });
         }
+        // Abrir otra ruta sale del modo de rutas alternativas manuales; si la guardada las tenía, se reconstruyen al terminar.
+        const RV = window.RouteVariants;
+        const vd = variantsFromGpx(gpx);
+        if (RV && RV.reset) RV.reset();
         window.__WMT_RAW_TRACE__ = true;     // como wmt-client: track original editable, sin recalcular con BRouter
         try { await window.TrackImporter.processFile(file); }
         finally { setTimeout(() => { window.__WMT_RAW_TRACE__ = false; }, 1500); }
+        // El importador saca el nombre del título que lleva el GPX, y ese título puede venir de los nombres personalizados del modal
+        // de descarga (se recuerdan entre sesiones) en vez del nombre de la ruta. El del historial manda: es el que se guardó.
+        // «Ruta planificada» es el nombre por defecto (campo vacío).
+        try {
+            const pl = planner(), nm = String(meta.name || '').trim();
+            if (pl) {
+                const custom = !!nm && nm !== 'Ruta planificada';
+                pl.routeName = custom ? nm : '';
+                pl.isCustomRouteName = custom;
+                if (pl.activeTab === 'actions' && pl.actionsManager && typeof pl.actionsManager.renderActionsDrawer === 'function') pl.actionsManager.renderActionsDrawer();
+            }
+        } catch (_) { /* el nombre es secundario */ }
+        if (vd && RV && RV.restore) {
+            const p = planner();
+            for (let i = 0; i < 60; i++) {   // espera (máx. ~9 s) a que la ruta activa esté lista
+                if (p.routesList && p.routesList[p.currentRouteIndex] && !p.routeStale && !((p._pendingCalcs || 0) > 0)) break;
+                await new Promise((r) => setTimeout(r, 150));
+            }
+            quietUntil = Date.now() + IMPORT_QUIET_MS;
+            try { RV.restore(vd); } catch (e) { console.warn('planner-history: no se pudieron restaurar las rutas alternativas', e && e.message); }
+            baseFp = fp(coords());
+        }
     }
 
     // ============================================================================================================

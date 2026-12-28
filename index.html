@@ -371,6 +371,63 @@
 
         </div>
 
+        <!-- Alternativas automáticas (antes en Opciones de ruta). Solo BRouter; routing-engine.js (refreshAltCard) la activa o desactiva -->
+        <div id="auto-alt-card" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <img src="./ui-icons/fi-rr-user-roadmap.svg" width="18" height="18" style="filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg); flex-shrink: 0;" alt="">
+                <div>
+                    <div style="font-size: 0.9rem; font-weight: bold; color: #fff;">Alternativas automáticas</div>
+                    <div style="font-size: 0.75rem; color: #aaa;">BRouter propone otros caminos entre tus mismos puntos</div>
+                </div>
+            </div>
+            <span style="font-size: 0.8rem; color: #aaa;">Número de alternativas adicionales:</span>
+            <div style="display: flex; gap: 8px;">
+                <label style="flex: 1; text-align: center; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; font-size: 0.85rem; color: #fff; cursor: pointer;">
+                    <input type="radio" name="brouter-alternatives" value="0" checked> 0
+                </label>
+                <label style="flex: 1; text-align: center; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; font-size: 0.85rem; color: #fff; cursor: pointer;">
+                    <input type="radio" name="brouter-alternatives" value="1"> 1
+                </label>
+                <label style="flex: 1; text-align: center; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; font-size: 0.85rem; color: #fff; cursor: pointer;">
+                    <input type="radio" name="brouter-alternatives" value="2"> 2
+                </label>
+                <label style="flex: 1; text-align: center; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; font-size: 0.85rem; color: #fff; cursor: pointer;">
+                    <input type="radio" name="brouter-alternatives" value="3"> 3
+                </label>
+            </div>
+            <div id="auto-alt-note" style="display: none; font-size: 0.74rem; color: #ffcc80; background: rgba(255, 183, 77, 0.08); border: 1px solid rgba(255, 183, 77, 0.3); border-radius: 8px; padding: 7px 9px; line-height: 1.35;"></div>
+            <details style="font-size: 0.76rem;">
+                <summary style="color: #00e5ff; font-weight: bold; cursor: pointer; user-select: none; padding: 2px 0;">Saber más</summary>
+                <div style="color: #bbb; line-height: 1.4; margin-top: 6px; display: flex; flex-direction: column; gap: 6px;">
+                    <span>El motor calcula hasta 3 trazados distintos para tus mismos puntos y perfil. Los cambias con el botón de alternar ruta del mapa y se exportan juntos.</span>
+                    <span>Solo con BRouter, con el mismo perfil en toda la ruta y sin tramos fijados. Con ORS o GraphHopper no están disponibles.</span>
+                    <span><strong style="color: #ddd;">No es lo mismo</strong> que «Rutas alternativas» (Gestión de ruta &gt; Acciones): allí montas tú rutas distintas a mano, con otros puntos, perfil o motor. Mientras haya rutas manuales, las automáticas se desactivan.</span>
+                </div>
+            </details>
+        </div>
+
+        <!-- Ruta circular (antes en Opciones de ruta). routing-engine.js (refreshEngineCards) la oculta con GraphHopper y la atenúa si la pestaña no es el motor aplicado -->
+        <div id="circ-card-wrap" style="background: rgba(0, 229, 255, 0.08); border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;">
+            <div id="planner-circular-route-card" style="display: flex; align-items: center; justify-content: space-between; cursor: pointer;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <img src="./ui-icons/fi-rr-rotate-right.svg" width="18" height="18" style="filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg) brightness(103%) contrast(101%);" alt="Circular">
+                    <div>
+                        <div style="font-weight: bold; color: #00e5ff; font-size: 0.9rem; font-family: sans-serif;">Ruta Circular</div>
+                        <div style="font-size: 0.75rem; color: #aaa; font-family: sans-serif;">Genera un bucle automático</div>
+                    </div>
+                </div>
+                <span style="color: #00e5ff; font-size: 1.1rem; font-weight: bold;">›</span>
+            </div>
+            <div id="circ-card-note" style="display: none; font-size: 0.74rem; color: #ffcc80; background: rgba(255, 183, 77, 0.08); border: 1px solid rgba(255, 183, 77, 0.3); border-radius: 8px; padding: 7px 9px; line-height: 1.35;">Pulsa ✓ para usar este motor y después genera la ruta circular.</div>
+            <details style="font-size: 0.76rem;">
+                <summary style="color: #00e5ff; font-weight: bold; cursor: pointer; user-select: none; padding: 2px 0;">Saber más</summary>
+                <div style="color: #bbb; line-height: 1.4; margin-top: 6px; display: flex; flex-direction: column; gap: 6px;">
+                    <span><strong style="color: #00e5ff;">1-</strong> Marca el punto de inicio en el mapa. <strong style="color: #00e5ff;">2-</strong> Elige rumbo, distancia, puntos de referencia y perfil. Se genera un bucle que vuelve al inicio.</span>
+                    <span>Para ajustar la distancia se mide el bucle varias veces con el motor activo, así que gasta peticiones de su cuota. Por eso no está disponible con GraphHopper, cuyo plan gratuito admite pocos puntos por petición y pocos créditos diarios.</span>
+                </div>
+            </details>
+        </div>
+
         <!-- Interruptor: Aplicar solo a los próximos puntos -->
         <div id="opt-btn-apply-future" style="display: flex; align-items: center; justify-content: space-between; background: rgba(255,255,255,0.05); border: 1px solid var(--border-color); padding: 12px 14px; border-radius: 12px; cursor: pointer;">
             <div style="display: flex; flex-direction: column; gap: 2px;">
@@ -438,33 +495,6 @@
     </div>
 </details>
 
-<!-- 3. Tarjeta Variantes de Ruta: No Avanzada (Contorno Corporativo) -->
-<details id="alt-routes-accordion" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 12px; overflow: hidden; transition: all 0.2s ease;">
-    <summary style="padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; user-select: none; list-style: none;">
-        <div style="display: flex; align-items: center; gap: 10px;">
-            <img src="./ui-icons/fi-rr-user-roadmap.svg" width="18" height="18" style="filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg);" alt="Variantes">
-            <span style="font-size: 0.9rem; font-weight: bold; color: #fff;">Variantes de Ruta</span>
-        </div>
-        <span style="font-size: 0.8rem; color: #00e5ff; font-weight: bold;">▼</span>
-    </summary>
-    <div style="padding: 12px; border-top: 1px solid rgba(0, 229, 255, 0.15); display: flex; flex-direction: column; gap: 8px;">
-        <span style="font-size: 0.8rem; color: #aaa;">Número de alternativas adicionales:</span>
-        <div style="display: flex; gap: 8px;">
-            <label style="flex: 1; text-align: center; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; font-size: 0.85rem; color: #fff; cursor: pointer;">
-                <input type="radio" name="brouter-alternatives" value="0" checked> 0
-            </label>
-            <label style="flex: 1; text-align: center; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; font-size: 0.85rem; color: #fff; cursor: pointer;">
-                <input type="radio" name="brouter-alternatives" value="1"> 1
-            </label>
-            <label style="flex: 1; text-align: center; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; font-size: 0.85rem; color: #fff; cursor: pointer;">
-                <input type="radio" name="brouter-alternatives" value="2"> 2
-            </label>
-            <label style="flex: 1; text-align: center; background: rgba(255,255,255,0.06); padding: 8px; border-radius: 8px; font-size: 0.85rem; color: #fff; cursor: pointer;">
-                <input type="radio" name="brouter-alternatives" value="3"> 3
-            </label>
-        </div>
-    </div>
-</details>
 <!-- 4. Importar y rutas guardadas: tarjeta de acceso (abre el modal de planner-history.js) -->
 <div id="planner-import-hub-card" style="background: rgba(0, 229, 255, 0.08); border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;">
     <div style="display: flex; align-items: center; gap: 10px;">
@@ -508,24 +538,6 @@
         transform: rotate(180deg);
     }
 </style>
-<!-- 5. Ruta Circular: Función Avanzada (Fondo Corporativo) -->
-<div id="planner-circular-route-card" style="background: rgba(0, 229, 255, 0.08); border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 12px; padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; gap: 8px; transition: background 0.2s;">
-    <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
-        <div style="display: flex; align-items: center; gap: 10px;">
-            <img src="./ui-icons/fi-rr-rotate-right.svg" width="18" height="18" style="filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg) brightness(103%) contrast(101%);" alt="Circular">
-            <div>
-                <div style="font-weight: bold; color: #00e5ff; font-size: 0.9rem; font-family: sans-serif;">Ruta Circular</div>
-                <div style="font-size: 0.75rem; color: #aaa; font-family: sans-serif;">Genera un bucle automático</div>
-            </div>
-        </div>
-        <span style="color: #00e5ff; font-size: 1.1rem; font-weight: bold;">›</span>
-    </div>
-    <!-- Descripción Paso a Paso en la Tarjeta -->
-    <div style="border-top: 1px solid rgba(0, 229, 255, 0.2); padding-top: 8px; display: flex; flex-direction: column; gap: 3px; font-size: 0.75rem; color: #ccc; font-family: sans-serif;">
-        <div><strong style="color: #00e5ff;">1-</strong> Marca punto de inicio</div>
-        <div><strong style="color: #00e5ff;">2-</strong> Configuración de ruta</div>
-    </div>
-</div>
 <!-- Estadísticas y Análisis: Función Avanzada (Fondo Corporativo) -->
 <div id="planner-stats-analysis-card" style="background: rgba(0, 229, 255, 0.08); border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 12px; padding: 12px 14px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; transition: background 0.2s;">
     <div style="display: flex; align-items: center; gap: 10px;">
@@ -566,7 +578,7 @@
                     <button id="btn-open-changelog" type="button" title="Ver control de cambios" style="
                         background: transparent; border: none; color: #aaa; cursor: pointer;
                         font-size: 0.78rem; padding: 0; text-decoration: underline; text-decoration-style: dotted;
-                    ">V2.4.1(Novedades)</button>
+                    ">V2.5 novedades</button>
                 </span>
                 <button id="btn-open-attributions" style="
                     background: transparent; border: none; color: #00e5ff; cursor: pointer;
@@ -772,7 +784,6 @@
     <script src="route-stats-manager.js"></script>
     <script src="drag-guide.js"></script>
     <script src="app-planner.js"></script>
-    <script src="avoid-zones.js"></script>
     <script src="ors-config.js"></script> 
     <script src="routing-engine.js"></script>
     <script src="segment-handles.js"></script> 
@@ -781,6 +792,7 @@
     <script src="nominatim-poi-search.js"></script>
     <script src="history-db.js"></script>
     <script src="planner-history.js"></script>
+    <script src="route-variants.js"></script>
     <script src="track-editor.js"></script>
     <script src="orux-analyzer.js" defer></script>
     <script src="wmt-client.js"></script>
