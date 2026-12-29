@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.5.3';
+const CACHE_NAME = 'otromundo-v2.5.5';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -43,6 +43,8 @@ const ASSETS_TO_CACHE = [
     // Datos, guía y atribuciones
     './changelog-data.js',
     './guide-data.js',
+    './help-data.js',
+    './help-modal.js',
     './attributions-manager.js',
     './planner-attributions-data.js',
     // Integración OruxMaps
@@ -78,6 +80,28 @@ const ASSETS_TO_CACHE = [
     './ui-icons/fi-rr-hand-paper.svg',
     './ui-icons/fi-rr-left.svg',
     './ui-icons/fi-rr-right.svg',
+    // Iconos de la ayuda contextual («?»)
+    './ui-icons/fi-rr-check.svg',
+    './ui-icons/fi-rr-eye-crossed.svg',
+    './ui-icons/fi-rr-eye.svg',
+    './ui-icons/fi-rr-file-download.svg',
+    './ui-icons/fi-rr-file-upload.svg',
+    './ui-icons/fi-rr-global-research.svg',
+    './ui-icons/fi-rr-interrogation.svg',
+    './ui-icons/fi-rr-lasso.svg',
+    './ui-icons/fi-rr-list-timeline.svg',
+    './ui-icons/fi-rr-lock.svg',
+    './ui-icons/fi-rr-marker.svg',
+    './ui-icons/fi-rr-mountains.svg',
+    './ui-icons/fi-rr-rotate-reverse.svg',
+    './ui-icons/fi-rr-rotate-right.svg',
+    './ui-icons/fi-rr-settings-sliders.svg',
+    './ui-icons/fi-rr-settings.svg',
+    './ui-icons/fi-rr-square-dashed-circle-plus.svg',
+    './ui-icons/fi-rr-stopwatch.svg',
+    './ui-icons/fi-rr-tools.svg',
+    './ui-icons/fi-rr-danger-sign.svg',
+    './ui-icons/logo_rojo.png',
     './ui-icons/sicami.png',
     './ui-icons/icon-192.png',
     './ui-icons/icon-512.png',

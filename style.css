@@ -104,6 +104,10 @@ html, body {
 /* --- MODO ZURDOS / DIESTROS PARA CONTROLES VERTICALES --- */
 body.right-handed .planner-vertical-controls { right: 16px; left: auto; }
 body.left-handed .planner-vertical-controls { left: 16px; right: auto; }
+/* Zurdos: el candado (y deshacer/rehacer) pasan al lado contrario para no quedar bajo los controles verticales.
+   !important porque su posición va en estilos en línea (index.html y planner-undo.js). */
+body.left-handed #planner-btn-touch-lock { left: auto !important; right: 16px !important; }
+body.left-handed #planner-undo-redo { left: auto !important; right: 68px !important; }
 
 /* ------------------------------------------------------------------
    SECCIÓN D: Banner superior izquierdo, escala y buscador (Geocoder)
