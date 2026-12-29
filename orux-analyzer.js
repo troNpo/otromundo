@@ -871,6 +871,7 @@
             this._mq = null;
             this._closePdfBar();
             this._closeShareCard();
+            this._closeZoom(false);
             this._playDist = 0;
             this._followCamera = false;
             this._measure = false;
@@ -1492,13 +1493,13 @@
         }
 
         // Gráficas comparadas en un carrusel horizontal (mismo alto), con cursor común al tocar.
-        _cmpSlides(c) {
+        _cmpSlides(c, maxPts = 500) {
             const pl = this.planner, pa = this._prof, pb = c.pb, tb = c.tb;
             const nm = (x) => String(x || 'Track').slice(0, 14);
             const A = { name: nm(pl.trackName), col: ACCENT, p: pa, tr: { times: pl.times, hr: pl.hr, pow: pl.pow, cad: pl.cad } };
             const B = { name: nm(tb.name), col: '#b388ff', p: pb, tr: tb };
             const sample = (o, f) => {
-                if (!f) return null; const p = o.p, st = Math.max(1, Math.floor(p.n / 500)), pts = [];
+                if (!f) return null; const p = o.p, st = Math.max(1, Math.floor(p.n / maxPts)), pts = [];
                 for (let i = 0; i < p.n; i += st) { const v = f(i); if (Number.isFinite(v)) pts.push([p.dist[i], v]); }
                 return pts.length >= 2 ? { name: o.name, col: o.col, pts } : null;
             };
@@ -1551,6 +1552,8 @@
                 g.beginPath(); s.pts.forEach((q, k) => (k ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1]))));
                 g.lineWidth = 2; g.strokeStyle = s.col; g.lineJoin = 'round'; g.stroke();
             });
+            const V = this._view && this._view.prof === this._prof ? this._view : null;
+            if (V) { g.fillStyle = `rgba(${ACCENT_RGB},.13)`; g.fillRect(X(V.z0), mT, X(Math.min(V.z1, D)) - X(V.z0), ph); }
             if (cursorD != null && cursorD >= 0 && cursorD <= D) {
                 const x = X(cursorD); g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, mT); g.lineTo(x, mT + ph); g.stroke();
                 const txt = [];
@@ -1578,6 +1581,9 @@
             host.innerHTML = `<div class="ox-car-chips">${slides.map((s, i) => `<button type="button" data-i="${i}">${s.title}</button>`).join('')}</div><div class="ox-car-track">${slides.map((s) =>
                 `<section class="ox-car-s"><div class="ox-car-lg">${s.series.map((x) => `<span><i style="background:${x.col}"></i>${esc(x.name)}</span>`).join('')}</div><div class="ox-car-c"></div>${s.note ? `<div class="ox-note">${esc(s.note)}</div>` : ''}</section>`).join('')}</div>`
                 + '<div class="ox-note">Desliza para cambiar de gráfica y toca para ver los valores en un punto.</div>';
+            host.insertAdjacentHTML('afterbegin', '<button type="button" class="ox-chip ox-big">⛶ Ampliar la gráfica</button>');
+            host.querySelector('.ox-big').addEventListener('click', () => this._openZoom({ cmp: true }));
+            if (!this._measure && this._playDist > 0) this._cmpCursor = this._playDist;
             const track = host.querySelector('.ox-car-track'), chips = Array.from(host.querySelectorAll('.ox-car-chips button'));
             const ctxs = slides.map((sl, i) => {
                 const el = host.querySelectorAll('.ox-car-c')[i], cv = document.createElement('canvas'), W = Math.max(220, (track.clientWidth || body.clientWidth - 24)), dpr = window.devicePixelRatio || 1;
@@ -1589,12 +1595,14 @@
             ctxs.forEach((cx) => cx.cv.addEventListener('click', (e) => {
                 const r = cx.cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * cx.W, d = (x - 46) / (cx.W - 54) * D;
                 this._cmpCursor = d < 0 || d > D ? null : d; redraw();
+                if (!this._measure) this._playDist = this._cmpCursor != null && this._cmpCursor <= this._prof.total ? this._cmpCursor : 0;
             }));
             const setActive = (i) => { this._cmpSlide = i; chips.forEach((b, k) => b.classList.toggle('active', k === i)); const b = chips[i]; if (b && b.scrollIntoView) { try { b.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (_) { /* sin scroll */ } } };
             chips.forEach((b, i) => b.addEventListener('click', () => { track.scrollTo({ left: i * track.clientWidth, behavior: 'smooth' }); }));
             let tmr; track.addEventListener('scroll', () => { clearTimeout(tmr); tmr = setTimeout(() => setActive(Math.round(track.scrollLeft / Math.max(1, track.clientWidth))), 60); });
             const i0 = Math.min(this._cmpSlide || 0, slides.length - 1);
             setActive(i0); track.scrollLeft = i0 * (track.clientWidth || 0);
+            this._cmpRedraw = (i) => { redraw(); setActive(i); track.scrollLeft = i * track.clientWidth; };
         }
 
         // ---------------------------------------------------------------- esfuerzo y rendimiento
@@ -1857,10 +1865,13 @@ body.ox-analysis-mode .maplibregl-ctrl {
 #ox-body.ox-scroll{overflow-y:auto;display:block;-webkit-overflow-scrolling:touch}
 .ox-legend{display:flex;flex-wrap:nowrap;justify-content:space-between;gap:4px;font-size:.62rem;white-space:nowrap;color:#aaa;padding:2px 2px 6px;flex-shrink:0}
 .ox-legend i{display:inline-block;width:12px;height:4px;border-radius:2px;margin-right:4px;vertical-align:middle}
-.ox-chart-wrap{position:relative;flex:1;min-height:110px;touch-action:none;user-select:none;-webkit-user-select:none}
+#ox-zoom-btn{position:absolute;top:0;left:0;z-index:3;width:36px;height:28px;padding:0;display:flex;align-items:center;justify-content:center;background:rgba(18,18,20,.92);color:#fff;border:1px solid rgba(${ACCENT_RGB},.7);border-radius:8px;cursor:pointer}
+#ox-zoom-btn svg{position:static;width:16px;height:16px;display:block}
+.ox-chart-wrap{position:relative;flex:1;min-height:142px;touch-action:none;user-select:none;-webkit-user-select:none}
 .ox-chart-wrap svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .ox-capsule{position:absolute;top:2px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(18,18,20,.92);border:1px solid rgba(${ACCENT_RGB},.65);
   border-radius:999px;padding:4px 10px;font-size:.72rem;white-space:nowrap;pointer-events:none;color:#ddd}
+.ox-chart-wrap #ox-chart{top:32px;height:calc(100% - 32px)}
 .ox-capsule b{color:#fff}.ox-capsule .ox-hint{color:#888}
 .ox-player{display:flex;align-items:center;gap:6px;padding:4px 0 0;flex-shrink:0}
 .ox-player button{background:rgba(255,255,255,.06);color:#ddd;border:1px solid rgba(255,255,255,.14);border-radius:8px;
@@ -1972,6 +1983,43 @@ body.ox-analysis-mode .maplibregl-ctrl {
   .ox-card-modal .ox-cm-body{flex-direction:row;align-items:flex-start}
   .ox-card-modal .ox-cm-prev canvas{max-height:calc(100dvh - 76px)}
   .ox-card-modal .ox-cm-ctl{flex:1}
+}
+.ox-zoom{position:fixed;inset:0;z-index:9350;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;background:#121214;color:#eee;font-family:system-ui,sans-serif;
+  padding:calc(env(safe-area-inset-top,0px) + 8px) calc(env(safe-area-inset-right,0px) + 8px) calc(env(safe-area-inset-bottom,0px) + 8px) calc(env(safe-area-inset-left,0px) + 8px);
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.ox-chip.ox-big{display:block;width:100%;height:36px;margin:6px 0}
+.ox-z-head{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.ox-z-range{flex:1;min-width:0;font-size:.92rem;line-height:1.3}.ox-z-range small{display:block;color:#bbb;font-size:.76rem}
+.ox-zoom button{background:rgba(${ACCENT_RGB},.16);color:${ACCENT};border:1px solid rgba(${ACCENT_RGB},.6);border-radius:10px;font-weight:bold;cursor:pointer;min-width:48px;height:44px;font-size:1.15rem;padding:0 12px}
+.ox-zoom button[data-z="all"]{font-size:.85rem}
+.ox-z-info{flex-shrink:0;display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:32px;gap:3px 6px;background:rgba(255,255,255,.05);border-radius:10px;padding:5px 10px;box-sizing:border-box}
+.ox-z-info small{display:block;color:#999;font-size:.64rem;line-height:1.2}.ox-z-info b{font-size:.9rem;white-space:nowrap}
+.ox-z-info.ox-z-min{display:flex;align-items:center;justify-content:space-around;gap:6px;height:30px;padding:0 8px;overflow:hidden}
+.ox-z-info.ox-z-min b{font-size:.82rem}
+.ox-z-info.ox-z-min small{display:none}
+.ox-zoom .ox-z-head .ox-z-data{font-size:.8rem;flex-shrink:0}
+.ox-z-layers{flex-shrink:0;display:flex;gap:6px}
+.ox-zoom .ox-z-layers button{flex:1 1 0;min-width:0;height:32px;padding:0 2px;font-size:.74rem;white-space:nowrap;background:rgba(255,255,255,.05);color:#bbb;border:1px solid rgba(255,255,255,.14);border-radius:999px}
+.ox-zoom .ox-z-layers button.active{color:var(--c);border-color:var(--c);background:rgba(255,255,255,.1)}
+.ox-z-main{position:relative;flex:1;min-height:0}
+.ox-z-main svg,.ox-z-mini svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ox-z-foot{flex-shrink:0;display:flex;flex-direction:column;gap:8px}
+.ox-z-mini{position:relative;height:44px;background:rgba(255,255,255,.04);border-radius:8px}
+.ox-z-btns{display:flex;gap:8px}.ox-z-btns button{flex:1}
+@media (orientation: landscape) and (max-height: 560px){
+  .ox-zoom{gap:4px}
+  .ox-z-head{pointer-events:none;position:absolute;top:calc(env(safe-area-inset-top,0px) + 6px);left:calc(env(safe-area-inset-left,0px) + 8px);right:calc(env(safe-area-inset-right,0px) + 8px)}
+  .ox-z-range{max-width:24%;flex:0 0 24%}.ox-z-head button{pointer-events:auto}
+  .ox-z-head .ox-z-data{margin-left:auto;height:38px}.ox-z-head .ox-z-x{height:38px}
+  .ox-z-info{margin:0 132px 0 25%;min-height:44px;grid-template-columns:repeat(6,1fr);grid-auto-rows:28px;gap:1px 6px;padding:3px 8px}
+  .ox-z-info small{font-size:.58rem;line-height:1.1}.ox-z-info b{font-size:.8rem;line-height:1.1}
+  .ox-zoom .ox-z-layers button{height:26px}
+  .ox-z-info.ox-z-min{min-height:38px;height:38px}
+}
+@media (orientation: landscape) and (max-height: 560px) and (max-width: 740px){
+  .ox-z-info{grid-template-columns:repeat(4,1fr)}
+  .ox-z-foot{flex-direction:row;align-items:center}
+  .ox-z-mini{flex:1;height:36px}.ox-z-btns button{flex:0 0 56px;height:36px}
 }
 .ox-pulse-marker{width:16px;height:16px;border-radius:50%;background:${ACCENT};border:2.5px solid #fff;box-shadow:0 0 0 0 rgba(${ACCENT_RGB},.7);
   animation:ox-pulse 1.4s infinite;pointer-events:none}
@@ -2173,6 +2221,30 @@ body.ox-analysis-mode .maplibregl-ctrl {
             return c ? { avg: s / c, max: mx, min: mn } : null;
         }
 
+        // Tramo ampliado y cursor compartidos, sobre las gráficas pequeñas de sensores.
+        _sensMarks(xOf, pt, ph) {
+            const prof = this._prof, V = this._view && this._view.prof === prof ? this._view : null;
+            let out = '';
+            if (V) { const x = xOf(Math.min(V.z0, prof.total)); out += `<rect x="${x.toFixed(1)}" y="${pt}" width="${Math.max(1, xOf(Math.min(V.z1, prof.total)) - x).toFixed(1)}" height="${ph}" fill="rgba(${ACCENT_RGB},.13)"/>`; }
+            if (!this._measure && this._playDist > 0) { const x = xOf(Math.min(this._playDist, prof.total)).toFixed(1); out += `<line x1="${x}" x2="${x}" y1="${pt}" y2="${pt + ph}" stroke="#fff" stroke-dasharray="3 2"/>`; }
+            return out;
+        }
+
+        _bindSensor(body, key, sm, unit, g, again) {
+            const prof = this._prof, svg = body.querySelector('svg.ox-sens');
+            body.querySelector('.ox-big').addEventListener('click', () => this._openZoom({ focus: key }));
+            if (!this._measure && this._playDist > 0) {
+                const i = floorIdx(prof.dist, Math.min(this._playDist, prof.total));
+                svg.insertAdjacentHTML('afterend', `<div class="ox-note">km ${comma((this._playDist / 1000).toFixed(2))}: <b>${comma(sm[i].toFixed(key === 'temp' ? 1 : 0))} ${unit}</b></div>`);
+            }
+            svg.addEventListener('click', (e) => {
+                if (this._measure) return;
+                const r = svg.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * g.W;
+                this._playDist = clamp((x - g.pl) / g.pw, 0, 1) * prof.total;
+                const st = body.scrollTop; again(); body.scrollTop = st;
+            });
+        }
+
         _renderTempTab(body) {
             const st = this._tempStats(), prof = this._prof;
             if (!st) { body.innerHTML = `<div class="ox-note" style="margin:18px 4px">Este track no trae temperatura.</div>`; return; }
@@ -2196,9 +2268,10 @@ body.ox-analysis-mode .maplibregl-ctrl {
             let xt = '';
             for (let k = 0; k * kmStep * 1000 <= prof.total; k++) xt += `<text x="${xOf(k * kmStep * 1000).toFixed(1)}" y="${H - 3}" text-anchor="middle" font-size="9" fill="#888">${comma(String(k * kmStep))}</text>`;
             html += `<div class="ox-h">Temperatura a lo largo del recorrido <small style="color:#888">(°C; km en el eje)</small></div>`
-                + `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+                + `<button type="button" class="ox-chip ox-big">⛶ Ampliar la gráfica</button><svg class="ox-sens" viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${this._sensMarks(xOf, pt, ph)}${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
             html += `<div class="ox-note">La temperatura es la que registra el sensor de tu móvil o de la baliza conectada; con el móvil en el bolsillo o al sol puede marcar más que el aire.</div>`;
             body.innerHTML = html;
+            this._bindSensor(body, 'temp', st.sm, '°C', { W, pl, pw }, () => this._renderTempTab(body));
         }
 
         _renderSensorTab(body, tab) {
@@ -2227,7 +2300,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
             let xt = '';
             for (let k = 0; k * kmStep * 1000 <= prof.total; k++) xt += `<text x="${xOf(k * kmStep * 1000).toFixed(1)}" y="${H - 3}" text-anchor="middle" font-size="9" fill="#888">${comma(String(k * kmStep))}</text>`;
             html += `<div class="ox-h">${isPow ? 'Potencia' : 'Cadencia'} a lo largo del recorrido <small style="color:#888">(${unit}, media de ≈15 s; km en el eje)</small></div>`
-                + `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+                + `<button type="button" class="ox-chip ox-big">⛶ Ampliar la gráfica</button><svg class="ox-sens" viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${this._sensMarks(xOf, pt, ph)}${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
             // Distribución del tiempo por rangos.
             const mxT = Math.max(...st.bt) || 1;
             html += `<div class="ox-h">Distribución del ${st.byTime ? 'tiempo' : 'recorrido'}</div>` + st.bins.map((b, i) => {
@@ -2236,6 +2309,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
             }).join('');
             if (isPow) html += `<div class="ox-note">Potencia normalizada: media móvil de 30 s elevada a la cuarta. Las zonas por FTP y la relación W/kg necesitan tu FTP y tu peso (aún no se piden).</div>`;
             body.innerHTML = html;
+            this._bindSensor(body, key, st.sm, unit, { W, pl, pw }, () => this._renderSensorTab(body, tab));
         }
 
         // ---------------------------------------------------------------- pestaña: segmentos del GPX (<trkseg>)
@@ -2742,6 +2816,8 @@ ${lines}
             else if (multi) this._renderCompareTab(body);
             else this._renderSegmentsTab(body);
 
+            this._placeLegend();
+
             // Redibuja las gráficas si cambia el tamaño del panel (rotación del móvil, etc.).
             if (typeof ResizeObserver === 'function') {
                 if (!this._resizeObs) {
@@ -2775,6 +2851,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
                 `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}${hsP ? `<button type="button" class="ox-chip${this._hrChart ? ' active' : ''}" id="ox-hr-btn" style="margin-left:auto;${chipSt}" title="Mostrar la curva de pulso sobre el perfil">♥ Pulso</button>` : ''}<button type="button" class="ox-chip${this._fillOn ? ' active' : ''}" id="ox-fill-btn" style="margin-left:${hsP ? '4px' : 'auto'};${chipSt}" title="Colorear el cuerpo de la gráfica según la pendiente">Relleno</button></div>
 <div class="ox-chart-wrap" id="ox-chart-wrap">
   <div class="ox-capsule" id="ox-capsule">${this._hintHtml()}</div>
+  <button type="button" id="ox-zoom-btn" aria-label="Ampliar la gráfica" title="Ver la gráfica a pantalla completa"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button>
   <svg id="ox-chart" xmlns="http://www.w3.org/2000/svg"></svg>
 </div>
 <div class="ox-range" id="ox-range-info" style="display:none"></div>
@@ -2786,6 +2863,9 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
   <div class="ox-prog"><div id="ox-prog-fill"></div></div>
 </div>`;
             this._drawProfileChart();
+            const zb = body.querySelector('#ox-zoom-btn');
+            zb.addEventListener('pointerdown', (e) => e.stopPropagation());   // que la gráfica no capture el dedo
+            zb.addEventListener('click', () => this._openZoom());
             const hb = body.querySelector('#ox-hr-btn');
             if (hb) hb.addEventListener('click', () => {
                 this._hrChart = !this._hrChart;
@@ -2971,7 +3051,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             const svg = document.getElementById('ox-chart');
             if (!wrap || !svg) return;
             const prof = this._prof;
-            const W = Math.max(200, wrap.clientWidth), H = Math.max(110, wrap.clientHeight);
+            const W = Math.max(200, wrap.clientWidth), H = Math.max(110, wrap.clientHeight - 32);
             const hsC = this._hrChart ? this._hrStats() : null;
             const g = this._geo = this._makeGeo(W, H, prof.min, prof.max, prof.total, 30, hsC ? 32 : 12);
             this._hrGeo = null;
@@ -3098,7 +3178,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                     + (stp ? `<b style="color:#ffb300">Parada ${fmtTime(stp.dur)}</b>` : `<b style="color:${BANDS[bandOf(slope)].color}">${fmtPct(slope, true)}</b>`)
                     + (hrV != null ? ` | <b style="color:${HR_COLOR}">♥ ${Math.round(hrV)}</b>` : '');
                 cap.style.transform = 'none';
-                cap.style.left = clamp(x - cap.offsetWidth / 2, 4, Math.max(4, g.W - cap.offsetWidth - 4)) + 'px';
+                cap.style.left = Math.max(4, Math.min(Math.max(42, x - cap.offsetWidth / 2), g.W - cap.offsetWidth - 4)) + 'px';   // 42: hueco del botón Ampliar
                 const mt = document.getElementById('ox-mini-txt');
                 if (mt) { mt.innerHTML = cap.innerHTML; mt.dataset.live = '1'; }
             }
@@ -3220,6 +3300,598 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                     this._rangeHlTs = now;
                     this._setHighlight(prof.coords.slice(ia, ib + 1));
                 }
+            }
+        }
+
+        // ---------------------------------------------------------------- gráfica ampliada (pantalla completa, solo táctil)
+        // Un dedo recorre el perfil; dos dedos hacen zoom y desplazan. Solo se dibuja el tramo visible, con sus propios
+        // puntos (no se estira la imagen), así que al acercar aparece el detalle real del track.
+        _openZoom(opts = {}) {
+            const prof = this._prof;
+            if (!prof || !prof.hasEle || !(prof.total > 0)) return;
+            this._closeZoom(false);
+            this._stopPlay();
+            const cmp = opts.cmp ? this._cmp : null;
+            const slides = cmp ? this._cmpSlides(cmp, Infinity) : null;   // comparativa: todos los puntos, para el detalle al acercar
+            if (cmp && !slides.length) return;
+            const total = cmp ? Math.max(prof.total, cmp.pb.total) : prof.total;
+
+            const el = document.createElement('div');
+            el.className = 'ox-zoom';
+            el.innerHTML = `<div class="ox-z-head"><div class="ox-z-range"></div><button type="button" class="ox-z-data">Datos</button><button type="button" class="ox-z-x" aria-label="Cerrar la vista ampliada">✕</button></div>
+<div class="ox-z-info"></div>
+<div class="ox-z-layers"></div>
+<div class="ox-z-main"><svg xmlns="http://www.w3.org/2000/svg"></svg></div>
+<div class="ox-z-foot"><div class="ox-z-mini"><svg xmlns="http://www.w3.org/2000/svg"></svg></div>
+<div class="ox-z-btns"><button type="button" data-z="out" aria-label="Alejar">−</button><button type="button" data-z="all">Todo</button><button type="button" data-z="in" aria-label="Acercar">＋</button></div></div>`;
+            document.body.appendChild(el);
+
+            const layers = cmp ? slides.map((x) => ({ k: x.k, short: x.title, color: x.k === 'dt' ? '#ffb74d' : ACCENT, slide: x })) : this._zoomLayerDefs();
+            let on = null;
+            try { const v = localStorage.getItem('otromundo_orux_zoomlayers'); if (v != null) on = v.split(','); } catch (_) { /* sin almacenamiento */ }
+            if (!on) on = this._hrChart ? ['hr'] : [];
+            on = on.filter((k) => layers.some((l) => l.k === k)).slice(-2);
+            const focus = !cmp && layers.some((l) => l.k === opts.focus) ? opts.focus : null;
+            if (focus) on = [focus];
+            if (cmp) on = [(slides[this._cmpSlide || 0] || slides[0]).k];
+            // Mismo tramo y cursor en todas las vistas ampliadas de este track.
+            const V = this._view && this._view.prof === prof ? this._view : null;
+            const min = Math.min(total, 200), span0 = V ? clamp(V.z1 - V.z0, min, total) : total, z00 = V ? clamp(V.z0, 0, total - span0) : 0;
+            let cur = (!this._measure && this._playDist > 0) ? this._playDist : null;
+            if (cmp && this._cmpCursor != null) cur = this._cmpCursor;
+
+            const Z = this._zm = {
+                layers, on, cmp, focus, total, climbs: cmp ? [] : this._getClimbs(prof), climb: null, tap: null, cum: this._zoomCumGain(),
+                el, z0: z00, z1: z00 + span0,
+                min,   // zoom máximo: 200 m a lo ancho
+                cur,
+                pts: new Map(), pinch: null, multi: false, curBefore: null, geo: null, raf: 0,
+                main: el.querySelector('.ox-z-main'), mini: el.querySelector('.ox-z-mini')
+            };
+
+            const bar = el.querySelector('.ox-z-layers');
+            if (!layers.length) bar.style.display = 'none';
+            bar.innerHTML = layers.map((l) => `<button type="button" data-l="${l.k}" style="--c:${l.color}">${l.short}</button>`).join('');
+            const syncBar = () => bar.querySelectorAll('[data-l]').forEach((b) => b.classList.toggle('active', Z.on.includes(b.dataset.l)));
+            syncBar();
+            bar.addEventListener('click', (e) => {
+                const b = e.target.closest('[data-l]');
+                if (!b) return;
+                const k = b.dataset.l;
+                // Como mucho dos capas a la vez: al activar una tercera se quita la más antigua.
+                if (Z.cmp) Z.on = [k];   // en la comparativa, una gráfica cada vez
+                else {
+                    Z.on = Z.on.includes(k) ? Z.on.filter((x) => x !== k) : Z.on.concat(k).slice(-2);
+                    try { localStorage.setItem('otromundo_orux_zoomlayers', Z.on.join(',')); } catch (_) { /* sin almacenamiento */ }
+                }
+                syncBar();
+                this._zoomDraw();
+            });
+
+            // Cuadro de datos plegable (con el botón o tocándolo); se recuerda la elección.
+            const dataBtn = el.querySelector('.ox-z-data'), infoBox = el.querySelector('.ox-z-info');
+            try { Z.compact = localStorage.getItem('otromundo_orux_zoomdata') === '0'; } catch (_) { Z.compact = false; }
+            const syncData = () => {
+                infoBox.classList.toggle('ox-z-min', Z.compact);
+                dataBtn.textContent = Z.compact ? 'Datos ▾' : 'Datos ▴';
+                dataBtn.setAttribute('aria-expanded', String(!Z.compact));
+            };
+            syncData();
+            const toggleData = () => {
+                Z.compact = !Z.compact;
+                try { localStorage.setItem('otromundo_orux_zoomdata', Z.compact ? '0' : '1'); } catch (_) { /* sin almacenamiento */ }
+                syncData();
+                this._zoomDraw();
+            };
+            dataBtn.addEventListener('click', toggleData);
+            infoBox.addEventListener('click', toggleData);
+
+            el.querySelector('.ox-z-x').addEventListener('click', () => this._closeZoom(true));
+            el.querySelector('.ox-z-btns').addEventListener('click', (e) => {
+                const b = e.target.closest('[data-z]');
+                if (!b) return;
+                if (b.dataset.z === 'all') this._zoomSet(0, Z.total);
+                else {
+                    const span = (Z.z1 - Z.z0) * (b.dataset.z === 'in' ? 0.5 : 2);
+                    // Se centra en el punto marcado si está a la vista; si no, en el centro del tramo.
+                    const c = (Z.cur != null && Z.cur >= Z.z0 && Z.cur <= Z.z1) ? Z.cur : (Z.z0 + Z.z1) / 2;
+                    this._zoomSet(c - span / 2, span);
+                }
+            });
+            // Safari en iOS intenta hacer zoom a la página entera con dos dedos.
+            ['gesturestart', 'gesturechange'].forEach((ev) => el.addEventListener(ev, (e) => e.preventDefault()));
+            el.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+
+            this._zoomGestures(Z);
+            if (typeof ResizeObserver === 'function') {
+                Z.ro = new ResizeObserver(() => this._zoomDraw());
+                Z.ro.observe(Z.main);
+            }
+            this._zoomDraw();
+        }
+
+        _zoomGestures(Z) {
+            const prof = this._prof;
+            const local = (e) => { const r = Z.main.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+            const dAt = (x) => Z.z0 + clamp((x - Z.geo.pl) / Z.geo.pw, 0, 1) * (Z.z1 - Z.z0);
+            const startPinch = () => {
+                const [a, b] = Array.from(Z.pts.values());
+                const mx = (a.x + b.x) / 2;
+                Z.pinch = { gap: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), span: Z.z1 - Z.z0, anchor: dAt(mx) };
+            };
+            const down = (e) => {
+                if (!Z.geo || Z.pts.size >= 2) return;
+                e.preventDefault();
+                try { Z.main.setPointerCapture(e.pointerId); } catch (_) { /* sin captura */ }
+                const p = local(e);
+                Z.pts.set(e.pointerId, p);
+                if (Z.pts.size === 1) {
+                    Z.curBefore = Z.cur;
+                    const k = e.target && e.target.getAttribute ? e.target.getAttribute('data-climb') : null;
+                    Z.tap = k != null ? { k: +k, x: p.x, y: p.y } : null;   // sobre un número de subida: se decide al levantar
+                    if (!Z.tap) { Z.cur = dAt(p.x); this._zoomSchedule(); }
+                } else { Z.tap = null; Z.multi = true; Z.cur = Z.curBefore; startPinch(); this._zoomSchedule(); }  // el primer dedo no mueve el cursor al hacer zoom
+            };
+            const move = (e) => {
+                if (!Z.pts.has(e.pointerId)) return;
+                const p = local(e);
+                Z.pts.set(e.pointerId, p);
+                if (Z.pts.size === 2 && Z.pinch) {
+                    const [a, b] = Array.from(Z.pts.values());
+                    const gap = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
+                    const span = clamp(Z.pinch.span * Z.pinch.gap / gap, Z.min, Z.total);
+                    const f = ((a.x + b.x) / 2 - Z.geo.pl) / Z.geo.pw;
+                    this._zoomSet(Z.pinch.anchor - f * span, span);
+                } else if (!Z.multi) {
+                    if (Z.tap && Math.hypot(p.x - Z.tap.x, p.y - Z.tap.y) < 12) return;
+                    Z.tap = null;
+                    Z.cur = dAt(p.x); this._zoomSchedule();
+                }
+            };
+            const up = (e) => {
+                if (!Z.pts.delete(e.pointerId)) return;
+                Z.pinch = null;
+                if (Z.tap && !Z.pts.size && e.type === 'pointerup') this._zoomToClimb(Z.tap.k);
+                Z.tap = null;
+                if (!Z.pts.size) Z.multi = false;   // hasta levantar todos los dedos no se vuelve a mover el cursor
+            };
+            Z.main.addEventListener('pointerdown', down);
+            Z.main.addEventListener('pointermove', move);
+            Z.main.addEventListener('pointerup', up);
+            Z.main.addEventListener('pointercancel', up);
+
+            // Mini gráfica: arrastrar mueve el tramo visible.
+            let drag = false;
+            const jump = (e) => {
+                const r = Z.mini.getBoundingClientRect(), span = Z.z1 - Z.z0;
+                this._zoomSet(clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1) * Z.total - span / 2, span);
+            };
+            Z.mini.addEventListener('pointerdown', (e) => { e.preventDefault(); drag = true; try { Z.mini.setPointerCapture(e.pointerId); } catch (_) { /* sin captura */ } jump(e); });
+            Z.mini.addEventListener('pointermove', (e) => { if (drag) jump(e); });
+            ['pointerup', 'pointercancel'].forEach((ev) => Z.mini.addEventListener(ev, () => { drag = false; }));
+        }
+
+        _zoomSet(z0, span) {
+            const Z = this._zm; if (!Z) return;
+            const total = Z.total;
+            span = clamp(span, Z.min, total);
+            Z.z0 = clamp(z0, 0, total - span);
+            Z.z1 = Z.z0 + span;
+            this._zoomSchedule();
+        }
+
+        _zoomSchedule() {
+            const Z = this._zm;
+            if (!Z || Z.raf) return;
+            Z.raf = requestAnimationFrame(() => { Z.raf = 0; if (this._zm === Z) this._zoomDraw(); });
+        }
+
+        // Capas disponibles según los datos del track. Cada una mantiene su escala fija al hacer zoom.
+        _zoomLayerDefs() {
+            const out = [];
+            const add = (k, label, short, color, arr, lo, hi, dec) => {
+                if (hi - lo < 4) { const m = (hi + lo) / 2; lo = m - 2; hi = m + 2; }
+                out.push({ k, label, short, color, arr, lo, hi, dec: dec || 0 });
+            };
+            const hs = this._hrStats();
+            if (hs) add('hr', 'Pulso', '♥ Pulso', HR_COLOR, hs.sm, hs.lo - 4, hs.hi + 4);
+            const si = this._speedInfo();
+            if (si) {
+                const v = Array.from(si.v).filter(Number.isFinite).sort((a, b) => a - b);
+                add('spd', 'Velocidad', 'Veloc.', '#00e5ff', si.v, 0, Math.ceil((v[Math.floor((v.length - 1) * 0.995)] || 10) * 1.05), 1);
+            }
+            const pw = this._sensorStats('pow');
+            if (pw) add('pow', 'Potencia', 'Potencia', '#ffd180', pw.sm, 0, pw.smMax * 1.05);
+            const cd = this._sensorStats('cad');
+            if (cd) add('cad', 'Cadencia', 'Cadencia', '#b388ff', cd.sm, 0, cd.smMax * 1.05);
+            const tp = this._tempStats();
+            if (tp) add('temp', 'Temp.', 'Temp.', '#c6ff00', tp.sm, tp.smMin - 1, tp.smMax + 1, 1);
+            return out;
+        }
+
+        // Desnivel subido hasta cada punto, con el mismo umbral que el total de la ruta (así "subido + por subir" cuadra).
+        _zoomCumGain() {
+            const { ele, n } = this._prof, cum = new Float64Array(n);
+            let up = 0, ref = ele[0];
+            for (let i = 1; i < n; i++) {
+                const d = ele[i] - ref;
+                if (d >= 3) { up += d; ref = ele[i]; } else if (d <= -3) ref = ele[i];
+                cum[i] = up;
+            }
+            return cum;
+        }
+
+        _zoomToClimb(k) {
+            const Z = this._zm, c = Z && Z.climbs[k];
+            if (!c) return;
+            const m = c.len * 0.08;
+            this._zoomSet(c.d0 - m, c.len + 2 * m);
+            Z.climb = { k, z0: Z.z0, z1: Z.z1 };
+            if (Z.cur != null && (Z.cur < Z.z0 || Z.cur > Z.z1)) Z.cur = null;
+            this._zoomDraw();
+        }
+
+        // Valores interpolados en la distancia d.
+        _zoomAt(d) {
+            const prof = this._prof;
+            const i = Math.max(0, Math.min(prof.n - 2, floorIdx(prof.dist, d)));
+            const seg = prof.dist[i + 1] - prof.dist[i];
+            const t = seg > 0 ? clamp((d - prof.dist[i]) / seg, 0, 1) : 0;
+            return { i, t, d, ele: prof.ele[i] + (prof.ele[i + 1] - prof.ele[i]) * t, slope: prof.slope[i] + (prof.slope[i + 1] - prof.slope[i]) * t };
+        }
+
+        _zoomDraw() {
+            const Z = this._zm, prof = this._prof;
+            if (!Z || !prof) return;
+            if (Z.cmp) { this._zoomDrawCmp(); return; }
+            const svg = Z.main.firstElementChild;
+            const W = Z.main.clientWidth, H = Z.main.clientHeight;
+            if (W < 50 || H < 50) return;
+            const { z0, z1 } = Z, span = z1 - z0;
+            const act = Z.on.map((k) => Z.layers.find((l) => l.k === k)).filter(Boolean);
+
+            // Puntos del tramo visible (máx. ~700). El paso se alinea a múltiplos para que la curva no "baile" al desplazar.
+            const a = floorIdx(prof.dist, z0), b = ceilIdx(prof.dist, z1);
+            const step = Math.max(1, Math.ceil((b - a) / 700));
+            const s = [this._zoomAt(z0)];
+            for (let i = Math.ceil(a / step) * step; i <= b; i += step) {
+                if (prof.dist[i] > z0 && prof.dist[i] < z1) s.push({ i, t: 0, d: prof.dist[i], ele: prof.ele[i], slope: prof.slope[i] });
+            }
+            s.push(this._zoomAt(z1));
+
+            let lo = Infinity, hi = -Infinity;
+            for (let k = a; k <= b; k++) {
+                if (prof.dist[k] < z0 || prof.dist[k] > z1) continue;
+                if (prof.ele[k] < lo) lo = prof.ele[k];
+                if (prof.ele[k] > hi) hi = prof.ele[k];
+            }
+            lo = Math.min(lo, s[0].ele, s[s.length - 1].ele);
+            hi = Math.max(hi, s[0].ele, s[s.length - 1].ele);
+
+            const g = Z.geo = this._makeGeo(W, H, lo, hi, span, 30, act.length ? act.length * 28 + 4 : 10);
+            g.xOf = (d) => g.pl + ((d - z0) / span) * g.pw;
+            const X = (d) => g.xOf(d).toFixed(1), Y = (v) => g.yOf(v).toFixed(1);
+            const base = H - g.pb;
+
+            // Rejilla y ejes.
+            let grid = '';
+            const yStep = niceStep((g.yMax - g.yMin) / 6);
+            for (let v = Math.ceil(g.yMin / yStep) * yStep; v <= g.yMax; v += yStep) {
+                grid += `<line x1="${g.pl}" x2="${W - g.pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,.09)"/>`
+                    + `<text x="${g.pl - 5}" y="${(g.yOf(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#999">${Math.round(v)}</text>`;
+            }
+            const xStep = niceStep(span / 5);
+            const dec = xStep >= 1000 ? 0 : xStep >= 100 ? 1 : 2;
+            for (let k = Math.ceil(z0 / xStep - 1e-6); k * xStep <= z1 + 0.5; k++) {
+                const x = g.xOf(k * xStep);
+                grid += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${g.pt}" y2="${base}" stroke="rgba(255,255,255,.07)"/>`
+                    + `<text x="${clamp(x, g.pl + 8, W - 14).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#999">${k === 0 ? '0 km' : comma((k * xStep / 1000).toFixed(dec))}</text>`;
+            }
+
+            const pt = (p) => `${X(p.d)},${Y(p.ele)}`;
+            const area = `M${X(z0)},${base} ` + s.map((p) => 'L' + pt(p)).join(' ') + ` L${X(z1)},${base} Z`;
+
+            let defs = `<linearGradient id="oz-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${ACCENT}" stop-opacity=".22"/><stop offset="1" stop-color="${ACCENT}" stop-opacity="0"/></linearGradient>`;
+            let body = '';
+            if (this._fillOn) {
+                const half = Math.max(40, span / 200);
+                const stops = s.map((p) => {
+                    const i0 = floorIdx(prof.dist, Math.max(0, p.d - half)), i1 = floorIdx(prof.dist, Math.min(prof.total, p.d + half));
+                    const len = prof.dist[i1] - prof.dist[i0];
+                    const sl = len > 10 ? ((prof.ele[i1] - prof.ele[i0]) / len) * 100 : p.slope;
+                    return `<stop offset="${clamp((p.d - z0) / span, 0, 1).toFixed(4)}" stop-color="${BANDS[bandOf(sl)].color}"/>`;
+                }).join('');
+                defs += `<linearGradient id="oz-fillh" gradientUnits="userSpaceOnUse" x1="${g.pl}" y1="0" x2="${W - g.pr}" y2="0">${stops}</linearGradient>`
+                    + `<linearGradient id="oz-fillv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".8"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient>`
+                    + `<mask id="oz-fillm" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}"><path d="${area}" fill="url(#oz-fillv)"/></mask>`;
+                body = `<rect x="0" y="0" width="${W}" height="${H}" fill="url(#oz-fillh)" mask="url(#oz-fillm)"/>`
+                    + `<path d="M${s.map(pt).join(' L')}" fill="none" stroke="rgba(255,255,255,.92)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+            } else {
+                body = `<path d="${area}" fill="url(#oz-grad)"/>`;
+                let run = null;
+                const flush = () => { if (run) body += `<path d="M${run.p.join(' L')}" fill="none" stroke="${BANDS[run.band].color}" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>`; };
+                for (let k = 0; k < s.length - 1; k++) {
+                    const band = bandOf((s[k].slope + s[k + 1].slope) / 2);
+                    if (!run || run.band !== band) { flush(); run = { band, p: [pt(s[k])] }; }
+                    run.p.push(pt(s[k + 1]));
+                }
+                flush();
+            }
+
+            // Subidas destacadas: franja sobre el tramo y número que se puede tocar (mismo orden que la pestaña Subidas).
+            let bands = '', badges = '';
+            const used = [];
+            Z.climbs.forEach((cl, k) => {
+                if (cl.d1 <= z0 || cl.d0 >= z1) return;
+                const x0 = g.xOf(Math.max(z0, cl.d0)), x1 = g.xOf(Math.min(z1, cl.d1));
+                bands += `<rect x="${x0.toFixed(1)}" y="${g.pt}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${g.ph}" fill="rgba(255,255,255,.06)"/>`
+                    + `<line x1="${x0.toFixed(1)}" x2="${x1.toFixed(1)}" y1="${g.pt}" y2="${g.pt}" stroke="${BANDS[bandOf(cl.avg)].color}" stroke-width="3"/>`;
+                const x = clamp((x0 + x1) / 2, g.pl + 10, W - g.pr - 10);
+                let y = g.pt - 13;
+                while (used.some((u) => Math.abs(u.x - x) < 21 && Math.abs(u.y - y) < 21)) y += 22;
+                used.push({ x, y });
+                badges += `<circle cx="${x.toFixed(1)}" cy="${y}" r="10" fill="${BANDS[bandOf(cl.avg)].color}" stroke="#121214" stroke-width="1.5"/>`
+                    + `<text x="${x.toFixed(1)}" y="${y + 3.8}" text-anchor="middle" font-size="11" font-weight="bold" fill="#111">${k + 1}</text>`
+                    + `<circle data-climb="${k}" cx="${x.toFixed(1)}" cy="${y}" r="16" fill="transparent"/>`;
+            });
+
+            // Capas: cada una con su columna de eje a la derecha.
+            const valAt = (arr, p) => {
+                if (p.t > 0 || step === 1) return arr[p.i] + (arr[Math.min(prof.n - 1, p.i + 1)] - arr[p.i]) * p.t;
+                let sum = 0, q = 0;   // al alejar, media de los puntos que representa cada muestra
+                for (let j = Math.max(0, p.i - (step >> 1)); j <= Math.min(prof.n - 1, p.i + (step >> 1)); j++) if (Number.isFinite(arr[j])) { sum += arr[j]; q++; }
+                return q ? sum / q : NaN;
+            };
+            let lines = '', dots = '';
+            const c = (Z.cur != null && Z.cur >= z0 && Z.cur <= z1) ? this._zoomAt(Z.cur) : null;
+            act.forEach((l, col) => {
+                const yL = (v) => g.pt + ((l.hi - clamp(v, l.lo, l.hi)) / (l.hi - l.lo)) * g.ph;
+                let d = '', pen = false;
+                s.forEach((p) => {
+                    const v = valAt(l.arr, p);
+                    if (!Number.isFinite(v)) { pen = false; return; }
+                    d += `${pen ? 'L' : 'M'}${X(p.d)},${yL(v).toFixed(1)}`;
+                    pen = true;
+                });
+                if (d) lines += `<path d="${d}" fill="none" stroke="rgba(18,18,20,.7)" stroke-width="3.6" stroke-linejoin="round"/>`
+                    + `<path d="${d}" fill="none" stroke="${l.color}" stroke-width="1.8" stroke-linejoin="round"/>`;
+                const ax = W - g.pr + 4 + col * 28;
+                const tStep = niceStep((l.hi - l.lo) / 4);
+                for (let v = Math.ceil(l.lo / tStep) * tStep; v <= l.hi; v += tStep) lines += `<text x="${ax}" y="${(yL(v) + 3.5).toFixed(1)}" font-size="10" fill="${l.color}">${Math.round(v)}</text>`;
+                const unit = { hr: 'ppm', spd: 'km/h', pow: 'W', cad: 'rpm', temp: '°C' }[l.k];
+                lines += `<text x="${ax}" y="${g.pt - 8}" font-size="9" font-weight="bold" fill="${l.color}">${unit}</text>`;
+                if (c) { const v = valAt(l.arr, c); if (Number.isFinite(v)) dots += `<circle cx="${X(c.d)}" cy="${yL(v).toFixed(1)}" r="4" fill="${l.color}" stroke="#fff" stroke-width="1.5"/>`; }
+            });
+
+            // Waypoints: marca en la base; el nombre aparece cuando hay pocos a la vista (al acercar).
+            let marks = '';
+            const vis = (this._wptList || []).filter((w) => w.d >= z0 && w.d <= z1).sort((p, q) => p.d - q.d);
+            const rows = [-Infinity, -Infinity, -Infinity];
+            vis.forEach((w) => {
+                const x = g.xOf(w.d);
+                marks += `<path d="M${(x - 5).toFixed(1)},${base} L${(x + 5).toFixed(1)},${base} L${x.toFixed(1)},${base - 10} Z" fill="#ffb300" stroke="#121214"/>`;
+                if (vis.length > 6) return;
+                const full = String(w.name || ''), name = full.length > 28 ? full.slice(0, 27) + '…' : full;
+                const wd = name.length * 6.2, x0 = clamp(x - wd / 2, g.pl, Math.max(g.pl, W - g.pr - wd));
+                const r = rows.findIndex((end) => x0 > end + 4);
+                if (r < 0) return;
+                rows[r] = x0 + wd;
+                marks += `<text x="${(x0 + wd / 2).toFixed(1)}" y="${base - 16 - r * 14}" text-anchor="middle" font-size="10.5" font-weight="bold" fill="#ffd54f" stroke="#121214" stroke-width="3" paint-order="stroke">${esc(name)}</text>`;
+            });
+
+            let cursor = '';
+            if (c) {
+                cursor = `<line x1="${X(c.d)}" x2="${X(c.d)}" y1="${g.pt}" y2="${base}" stroke="#fff" stroke-width="1.2" stroke-dasharray="3 2"/>`
+                    + dots + `<circle cx="${X(c.d)}" cy="${Y(c.ele)}" r="5.5" fill="${ACCENT}" stroke="#fff" stroke-width="2"/>`;
+            } else {
+                cursor = `<text x="${((g.pl + W - g.pr) / 2).toFixed(1)}" y="${g.pt + 34}" text-anchor="middle" font-size="11" fill="#bbb" stroke="#121214" stroke-width="3" paint-order="stroke">Un dedo: recorrer · Dos: zoom</text>`;
+            }
+
+            svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+            svg.innerHTML = `<defs>${defs}</defs>${grid}${bands}${body}${lines}${marks}${cursor}${badges}`;
+
+            this._zoomTexts(c);
+            this._zoomMini();
+        }
+
+        _zoomDrawCmp() {
+            const Z = this._zm, svg = Z.main.firstElementChild;
+            const W = Z.main.clientWidth, H = Z.main.clientHeight;
+            if (W < 50 || H < 50) return;
+            const { z0, z1 } = Z, span = z1 - z0;
+            const l = Z.layers.find((x) => x.k === Z.on[0]) || Z.layers[0], sl = l.slide;
+            const pl = 48, pr = 10, pt = 12, pb = 22, pw = W - pl - pr, ph = H - pt - pb, base = pt + ph;
+            Z.geo = { pl, pr, pw };
+            // Valor interpolado de una serie en d (null fuera de su recorrido).
+            const at = (pts, d) => {
+                let a = 0, b = pts.length - 1;
+                if (d < pts[0][0] || d > pts[b][0]) return null;
+                while (b - a > 1) { const m = (a + b) >> 1; if (pts[m][0] <= d) a = m; else b = m; }
+                const len = pts[b][0] - pts[a][0];
+                return pts[a][1] + (pts[b][1] - pts[a][1]) * (len > 0 ? (d - pts[a][0]) / len : 0);
+            };
+            const vis = sl.series.map((s) => {
+                const inside = s.pts.filter((q) => q[0] > z0 && q[0] < z1);
+                const step = Math.max(1, Math.ceil(inside.length / 700));
+                const pts = inside.filter((_, i) => i % step === 0);
+                const v0 = at(s.pts, z0), v1 = at(s.pts, z1);
+                if (v0 != null) pts.unshift([z0, v0]);
+                if (v1 != null) pts.push([z1, v1]);
+                let max = -Infinity; inside.forEach((q) => { if (q[1] > max) max = q[1]; });
+                return { s, pts, max };
+            });
+            let lo = Infinity, hi = -Infinity;
+            vis.forEach((v) => v.pts.forEach((q) => { if (q[1] < lo) lo = q[1]; if (q[1] > hi) hi = q[1]; }));
+            if (!Number.isFinite(lo)) { lo = 0; hi = 1; }
+            if (sl.zero) { const m = Math.max(Math.abs(lo), Math.abs(hi), 30); lo = -m; hi = m; }
+            else { const pad = Math.max((hi - lo) * 0.08, sl.k === 'ele' ? 5 : 1); lo -= pad; hi += pad; }
+            const X = (d) => (pl + ((d - z0) / span) * pw).toFixed(1), Y = (v) => (pt + ph - ((v - lo) / (hi - lo)) * ph).toFixed(1);
+            const lab = (v) => sl.axis ? sl.axis(v) : sl.zero ? (Math.abs(v) < 0.5 ? '0' : sl.fmt(v)) : (hi - lo < 8 ? comma(v.toFixed(1)) : Math.round(v));
+            let out = '';
+            for (let k = 0; k <= 5; k++) {
+                const v = lo + ((hi - lo) * k) / 5;
+                out += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(255,255,255,.09)"/><text x="${pl - 5}" y="${+Y(v) + 3.5}" text-anchor="end" font-size="10" fill="#999">${lab(v)}</text>`;
+            }
+            const xStep = niceStep(span / 5), dec = xStep >= 1000 ? 0 : xStep >= 100 ? 1 : 2;
+            for (let k = Math.ceil(z0 / xStep - 1e-6); k * xStep <= z1 + 0.5; k++) {
+                const x = X(k * xStep);
+                out += `<line x1="${x}" x2="${x}" y1="${pt}" y2="${base}" stroke="rgba(255,255,255,.07)"/><text x="${clamp(+x, pl + 8, W - 14)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#999">${k === 0 ? '0 km' : comma((k * xStep / 1000).toFixed(dec))}</text>`;
+            }
+            if (sl.zero) out += `<line x1="${pl}" x2="${W - pr}" y1="${Y(0)}" y2="${Y(0)}" stroke="rgba(255,255,255,.4)"/>`;
+            vis.forEach(({ s, pts }) => {
+                if (pts.length < 2) return;
+                const d = pts.map((q) => `${X(q[0])},${Y(q[1])}`).join(' L');
+                if (sl.zero) out += `<path d="M${X(pts[0][0])},${Y(0)} L${d} L${X(pts[pts.length - 1][0])},${Y(0)} Z" fill="${s.col}" fill-opacity=".22"/>`;
+                out += `<path d="M${d}" fill="none" stroke="${s.col}" stroke-width="2" stroke-linejoin="round"/>`;
+            });
+            const c = Z.cur != null && Z.cur >= z0 && Z.cur <= z1 ? Z.cur : null;
+            if (c != null) {
+                out += `<line x1="${X(c)}" x2="${X(c)}" y1="${pt}" y2="${base}" stroke="#fff" stroke-width="1.2" stroke-dasharray="3 2"/>`;
+                sl.series.forEach((s) => { const v = at(s.pts, c); if (v != null) out += `<circle cx="${X(c)}" cy="${Y(v)}" r="4.5" fill="${s.col}" stroke="#fff" stroke-width="1.5"/>`; });
+            }
+            svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+            svg.innerHTML = out;
+
+            const km = (m) => comma((m / 1000).toFixed(2));
+            let sub = fmtKm(span);
+            if (sl.zero) {
+                const a = at(sl.series[0].pts, z0), b = at(sl.series[0].pts, Math.min(z1, sl.series[0].pts[sl.series[0].pts.length - 1][0]));
+                if (a != null && b != null) sub += ` · en este tramo ${sl.fmt(b - a)} (${b > a ? 'más lento' : 'más rápido'})`;
+            }
+            Z.el.querySelector('.ox-z-range').innerHTML = `<b>${span >= Z.total - 0.5 ? 'Ruta completa' : 'km ' + km(z0) + ' → ' + km(z1)}</b><small>${sub}</small>`;
+
+            // Sin cursor se muestra el máximo de cada track en el tramo visible.
+            const cell = (label, v, col) => `<div><small>${label}</small><b style="color:${col || '#eee'}">${v}</b></div>`;
+            let html = cell('Km', c != null ? km(c) : '—');
+            const vals = vis.map((v) => {
+                const x = c != null ? at(v.s.pts, c) : (sl.zero || !Number.isFinite(v.max) ? null : v.max);
+                html += cell((c != null || sl.zero ? '' : 'Máx. ') + esc(sl.zero ? 'Diferencia' : v.s.name), x != null ? sl.fmt(x) : '—', v.s.col);
+                return x;
+            });
+            if (c != null && !sl.zero && sl.k !== 'pace' && vals.length === 2 && vals[0] != null && vals[1] != null) html += cell('Dif.', (vals[0] >= vals[1] ? '+' : '−') + sl.fmt(Math.abs(vals[0] - vals[1])).replace(/^\+/, ''));
+            const info = Z.el.querySelector('.ox-z-info');
+            info.innerHTML = html;
+            this._zoomMini();
+        }
+
+        _zoomTexts(c) {
+            const Z = this._zm, prof = this._prof;
+            const km = (m) => comma((m / 1000).toFixed(2));
+            const full = Z.z1 - Z.z0 >= prof.total - 0.5;
+            const range = Z.el.querySelector('.ox-z-range');
+            const cl = Z.climb && Math.abs(Z.climb.z0 - Z.z0) < 1 && Math.abs(Z.climb.z1 - Z.z1) < 1 ? Z.climbs[Z.climb.k] : null;
+            if (cl) {
+                range.innerHTML = `<b>Subida ${Z.climb.k + 1} de ${Z.climbs.length} · <span style="color:#81c784">+${Math.round(cl.gain)} m</span></b>`
+                    + `<small>${fmtKm(cl.len)} · media ${fmtPct(cl.avg, true)} · máx ${fmtPct(cl.max, true)}</small>`;
+            } else {
+                const gl = full ? { up: prof.gain, down: prof.loss }
+                    : this._gainLoss(prof.ele, floorIdx(prof.dist, Z.z0), ceilIdx(prof.dist, Z.z1), 2);
+                range.innerHTML = `<b>${full ? 'Ruta completa' : 'km ' + km(Z.z0) + ' → ' + km(Z.z1)}</b>`
+                    + `<small>${fmtKm(Z.z1 - Z.z0)} · <span style="color:#81c784">+${Math.round(gl.up)} m</span> <span style="color:#ff8a65">−${Math.round(gl.down)} m</span></small>`;
+            }
+            if (Z.focus && Z.on.includes(Z.focus)) {
+                const r = this._sensRange(Z.focus, floorIdx(prof.dist, Z.z0), ceilIdx(prof.dist, Z.z1));
+                const l = Z.layers.find((x) => x.k === Z.focus), f = (v) => comma(v.toFixed(l.dec));
+                const u = { hr: 'ppm', pow: 'W', cad: 'rpm', temp: '°C' }[Z.focus];
+                if (r) range.innerHTML += `<small style="color:${l.color}">media ${f(r.avg)} · ${Z.focus === 'temp' ? `mín ${f(r.min)} · ` : ''}máx ${f(r.max)} ${u}</small>`;
+            }
+
+            const info = Z.el.querySelector('.ox-z-info');
+            if (Z.compact) {
+                // Una sola línea: lo básico y las capas activas.
+                if (!c) { info.innerHTML = '<span class="ox-z-hint">Toca la gráfica para ver los datos</span>'; return; }
+                const item = (v, color) => `<b${color ? ` style="color:${color}"` : ''}>${v}</b>`;
+                const line = [item(km(c.d) + ' km'), item(Math.round(c.ele) + ' m'), item(fmtPct(c.slope, true), BANDS[bandOf(c.slope)].color)];
+                Z.on.forEach((k) => {
+                    const l = Z.layers.find((x) => x.k === k);
+                    if (!l) return;
+                    const v = l.arr[c.i] + (l.arr[Math.min(prof.n - 1, c.i + 1)] - l.arr[c.i]) * c.t;
+                    if (!Number.isFinite(v)) return;
+                    const pace = k === 'spd' && this._unitMode(this._timeStats()) === 'pace';
+                    const txt = pace ? (v >= 1 ? fmtPace(v / 3.6).replace(' min/km', ' /km') : '—')
+                        : (k === 'hr' ? '♥ ' : '') + comma(v.toFixed(l.dec)) + ({ spd: ' km/h', pow: ' W', cad: ' rpm', temp: ' °C' }[k] || '');
+                    line.push(item(txt, l.color));
+                });
+                info.innerHTML = line.join('');
+                return;
+            }
+
+            // Las casillas son siempre las mismas para cada track (con "—" si no hay punto): la gráfica no salta.
+            const cell = (l, v, color) => `<div><small>${l}</small><b${color && c ? ` style="color:${color}"` : ''}>${c ? v : '—'}</b></div>`;
+            const up = c ? Z.cum[c.i] : 0;
+            let html = cell('Km', c && km(c.d)) + cell('Altitud', c && Math.round(c.ele) + ' m')
+                + cell('Pendiente', c && fmtPct(c.slope, true), c && BANDS[bandOf(c.slope)].color)
+                + cell('Quedan', c && fmtKm(prof.total - c.d))
+                + cell('Subido', c && '+' + Math.round(up) + ' m', '#81c784')
+                + cell('Por subir', c && '+' + Math.max(0, Math.round(prof.gain) - Math.round(up)) + ' m');
+            if (this._timeline()) html += cell('Hora', c && this._clockAt(c.d));
+            const stp = c ? this._stopAt(c.d) : null;
+            Z.layers.forEach((l) => {
+                let v = NaN;
+                if (c) v = l.arr[c.i] + (l.arr[Math.min(prof.n - 1, c.i + 1)] - l.arr[c.i]) * c.t;
+                if (l.k === 'spd') {
+                    if (stp) { html += cell('Parada', fmtTime(stp.dur), '#ffb300'); return; }
+                    if (this._unitMode(this._timeStats()) === 'pace') {
+                        html += cell('Ritmo', v >= 1 ? fmtPace(v / 3.6).replace(' min/km', ' /km') : '—', l.color);
+                        return;
+                    }
+                    html += cell('km/h', Number.isFinite(v) ? comma(v.toFixed(1)) : '—', l.color);
+                    return;
+                }
+                const unit = { hr: '', pow: ' W', cad: '', temp: ' °C' }[l.k];
+                html += cell(l.label, Number.isFinite(v) ? comma(v.toFixed(l.dec)) + unit : '—', l.color);
+            });
+            info.innerHTML = html;
+        }
+
+        _zoomMini() {
+            const Z = this._zm, prof = this._prof;
+            const svg = Z.mini.firstElementChild;
+            const W = Z.mini.clientWidth, H = Z.mini.clientHeight;
+            if (W < 20 || H < 10) return;
+            const X = (d) => (d / Z.total) * W;
+            if (Z.miniW !== W || Z.miniH !== H) {   // el perfil de fondo solo se recalcula si cambia el tamaño
+                Z.miniW = W; Z.miniH = H;
+                const rng = Math.max(20, prof.max - prof.min);
+                Z.miniPath = `M0,${H} ` + this._samples(prof).map((i) => `L${X(prof.dist[i]).toFixed(1)},${(H - 2 - ((prof.ele[i] - prof.min) / rng) * (H - 6)).toFixed(1)}`).join(' ') + ` L${W},${H} Z`;
+            }
+            const x0 = X(Z.z0), wWin = Math.max(6, X(Z.z1) - x0), x = clamp(x0, 0, W - wWin);
+            svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+            svg.innerHTML = `<path d="${Z.miniPath}" fill="rgba(255,255,255,.22)"/>`
+                + `<rect x="${x.toFixed(1)}" y="1" width="${wWin.toFixed(1)}" height="${H - 2}" rx="4" fill="rgba(${ACCENT_RGB},.2)" stroke="${ACCENT}" stroke-width="1.5"/>`
+                + (Z.cur != null ? `<line x1="${X(Z.cur).toFixed(1)}" x2="${X(Z.cur).toFixed(1)}" y1="0" y2="${H}" stroke="#fff"/>` : '');
+        }
+
+        // Al cerrar (apply): el cursor pasa a la gráfica normal y, si había zoom, el tramo visible se resalta en el mapa.
+        _closeZoom(apply) {
+            const Z = this._zm; if (!Z) return;
+            this._zm = null;
+            if (Z.raf) cancelAnimationFrame(Z.raf);
+            if (Z.ro) Z.ro.disconnect();
+            Z.el.remove();
+            const prof = this._prof;
+            if (!apply || !prof || !this.isOpen) return;
+            const zoomed = Z.z1 - Z.z0 < Z.total - 0.5;
+            this._view = zoomed ? { prof, z0: Z.z0, z1: Z.z1 } : null;
+            this._cmpCursor = Z.cur;
+            if (Z.cur != null && Z.cur <= prof.total && !this._measure) {
+                this._playDist = Z.cur;
+                if (this._tab === 'profile') this._updateScrub(Z.cur, true);
+            } else if (Z.cur == null) this._playDist = 0;
+            // Las gráficas pequeñas de la pestaña se repintan con el mismo tramo y cursor.
+            if (Z.cmp) { this._cmpSlide = Math.max(0, Z.layers.findIndex((l) => l.k === Z.on[0])); if (this._cmpRedraw) this._cmpRedraw(this._cmpSlide); }
+            else if (['cad', 'pow', 'temp'].includes(this._tab)) { const st = this._body.scrollTop; this._render(); this._body.scrollTop = st; }
+            if (zoomed && Z.z0 < prof.total) {
+                const slice = prof.coords.slice(floorIdx(prof.dist, Z.z0), ceilIdx(prof.dist, Z.z1) + 1);
+                if (slice.length >= 2) {
+                    this._setHighlight(slice);
+                    this._zoomHl = true;
+                    if (!this._followCamera) this._fitCoords(slice);
+                }
+            } else if (this._zoomHl) {
+                this._zoomHl = false;
+                if (!this._range) { this._removeHighlight(); if (!this._followCamera) this.fitRoute(); }
+                else this._drawRange(true, true);
             }
         }
 
@@ -4287,7 +4959,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const list = [];
                 Object.keys(srcs).forEach((k) => {
                     const a = srcs[k] && srcs[k].attribution;
-                    if (a) { const txt = String(a).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); if (txt && !list.includes(txt)) list.push(txt); }
+                    if (a) { const txt = String(a).replace(/<[^>]*>/g, '').replace(/&copy;/g, '©').replace(/&[mn]dash;/g, '-').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim(); if (txt && !list.includes(txt)) list.push(txt); }
                 });
                 if (list.length) return t.mapAttrPrefix + list.join(' · ');
             } catch (_) {}
@@ -5293,21 +5965,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const cx = M + 9, cw = CW - 11;
                 const f = frame(cx, y, cw, H, prof.total, prof.min, prof.max);
                 const s = this._samples(prof);
-                // Relleno por pendiente: columnas con el color de la banda, más intensas junto a la curva y más suaves hacia la base.
-                const mix = (c, t) => c.map((v) => Math.round(255 - (255 - v) * t));
-                const colStep = Math.max(1, Math.floor(s.length / 260)), SL = 7, fs = this._fillSlopes(prof, s);
-                for (let k = 0; k < s.length - 1; k += colStep) {
-                    const a = s[k], b = s[Math.min(s.length - 1, k + colStep)];
-                    const x0 = f.xOf(prof.dist[a]), x1 = f.xOf(prof.dist[b]);
-                    const yTop = Math.min(f.yOf(prof.ele[a]), f.yOf(prof.ele[b]));
-                    const h = f.bottom - yTop;
-                    if (h <= 0.05 || x1 <= x0) continue;
-                    const base = rgb(BANDS[bandOf(fs[k])].color);
-                    for (let j = 0; j < SL; j++) {
-                        fill(mix(base, 0.62 - 0.52 * (j / (SL - 1))));
-                        doc.rect(x0, yTop + (h * j) / SL, x1 - x0 + 0.15, h / SL + 0.12, 'F');
-                    }
-                }
+                this._pdfArea(doc, f, prof, 0, prof.total, cw);
                 doc.setLineWidth(0.55);
                 try { doc.setLineCap('round'); } catch (_) {}
                 stroke([40, 40, 44]);
@@ -5556,6 +6214,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 );
             }
 
+            const tools = { doc, fill, stroke, ink, font, text, frame, section, table, ensure, M, CW, DARK, GRAY, LINE, lang, L,
+                getY: () => y, setY: (v) => { y = v; }, newPage: () => { doc.addPage(); y = M; } };
+            if (prof.hasEle) this._pdfRunSheets(tools);
+
             // ---------- comparativa con otro track ----------
             if (this._cmp && this._cmp.tb) {
                 const c = this._cmp, es = lang === 'es';
@@ -5569,12 +6231,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 section(T.sec);
                 font(8, false); ink(GRAY);
                 text(fit(String(p.trackName || 'Track'), CW / 2 - 2) + '  vs  ' + fit(String(c.tb.name || 'Track'), CW / 2 - 2), M, y + 3); y += 6;
-                if (Math.min(c.covA, c.covB) < 0.5) { font(8, true); ink([200, 90, 20]); text(T.low, M, y + 3); y += 6; }
+                const apart = Math.min(c.covA, c.covB) < 0.5;
+                if (apart) { font(8, true); ink([200, 90, 20]); text(T.low, M, y + 3); y += 6; }
                 table([{ h: T.cols[0], w: 40 }, { h: T.cols[1], w: 42, a: 'right' }, { h: T.cols[2], w: 42, a: 'right' }, { h: T.cols[3], w: CW - 124, a: 'right' }],
-                    this._cmpRows(c).map(([l, a, b, d]) => [lab[l] || l, a, b, d]));
+                    this._cmpRows(c).map(([l, a, b, d]) => [lab[l] || l, a, b, d]).concat(apart ? this._cmpHardRows(c, es, dg ? dg.a.key : 'hike') : []));
                 font(7, false); ink(GRAY); text(T.note, M, y + 2); y += 5;
                 font(8, false); ink(DARK); text(fmtTpl(T.cov, { a: Math.round(c.covA * 100), b: Math.round(c.covB * 100) }), M, y + 3); y += 7;
-                const sls = this._cmpSlides(c).filter((sl) => sl.k !== 'pace');
+                const sls = this._cmpSlides(c).filter((sl) => sl.k !== 'pace' && !(apart && (sl.k === 'slope' || sl.k === 'dt')));
                 if (sls.length) {
                     section(T.charts);
                     const gw = (CW - 12) / 2, gh = 38, D = Math.max(prof.total, c.pb.total), names = ['k'];
@@ -5602,21 +6265,199 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     });
                     y += 6;
                 }
-                if (c.runsA.length) {
+                if (apart && prof.hasEle && c.pb.hasEle) {
+                    ensure(16 + 5 * 9);
+                    section(es ? 'Reparto de pendientes de cada ruta' : 'Slope breakdown of each route');
+                    BANDS.forEach((bd, k) => {
+                        ensure(9);
+                        font(7.5, false); ink(DARK); text(bandRangeOf(k), M, y + 4.5);
+                        [prof, c.pb].forEach((pr, q) => {
+                            const m = pr.bandM[k], pct = pr.total > 0 ? (m / pr.total) * 100 : 0, yy = y + q * 4;
+                            fill([238, 241, 243]); doc.rect(M + 30, yy + 0.8, CW - 70, 2.8, 'F');
+                            fill(col(q ? '#b388ff' : ACCENT, ACC)); doc.rect(M + 30, yy + 0.8, ((CW - 70) * pct) / 100, 2.8, 'F');
+                            font(6.5, false); ink(GRAY); text(`${fmtKm(m)} · ${Math.round(pct)} %`, M + CW, yy + 3.2, { align: 'right' });
+                        });
+                        y += 9.5;
+                    });
+                }
+                if (!apart && c.runsA.length) {
                     section(T.runs);
                     table([{ h: 'km', w: 30 }, { h: es ? 'Longitud' : 'Length', w: 40, a: 'right' }, { h: es ? 'Separación máx.' : 'Max separation', w: CW - 70, a: 'right' }],
                         c.runsA.slice(0, 15).map((r) => [comma((prof.dist[r.a] / 1000).toFixed(1)), fmtKm(r.len), Number.isFinite(r.max) && r.max < 600 ? Math.round(r.max) + ' m' : '> 600 m']));
                 }
             }
 
+            if (prof.hasEle) this._pdfOverview(tools);
+
             // ---------- pie de página ----------
             const n = doc.getNumberOfPages();
             for (let i = 1; i <= n; i++) {
                 doc.setPage(i);
                 font(7, false); ink(GRAY);
-                text(fmtTpl(L.footer, { i, n }), PW / 2, 291, { align: 'center' });
+                const ps = doc.internal.pageSize;
+                text(fmtTpl(L.footer, { i, n }), ps.getWidth() / 2, ps.getHeight() - 6, { align: 'center' });
             }
             return doc;
+        }
+
+        // Relleno por pendiente en columnas de igual anchura e interpoladas (un hueco largo sin puntos no deja bloques), y línea del perfil.
+        _pdfArea(doc, f, prof, d0, d1, w) {
+            const at = (d) => {
+                const i = Math.max(0, Math.min(prof.n - 2, floorIdx(prof.dist, d))), len = prof.dist[i + 1] - prof.dist[i];
+                const t = len > 0 ? clamp((d - prof.dist[i]) / len, 0, 1) : 0;
+                return { i, ele: prof.ele[i] + (prof.ele[i + 1] - prof.ele[i]) * t };
+            };
+            const N = Math.max(60, Math.round(w * 2.2)), step = (d1 - d0) / N, half = Math.max(40, step);
+            let prev = at(d0);
+            for (let k = 0; k < N; k++) {
+                const da = d0 + k * step, next = at(da + step), mid = at(da + step / 2);
+                const sl = (at(Math.min(prof.total, da + half)).ele - at(Math.max(0, da - half)).ele) / (Math.min(prof.total, da + half) - Math.max(0, da - half) || 1) * 100;
+                const base = rgb(BANDS[bandOf(sl)].color), yTop = f.yOf(mid.ele), h = f.bottom - yTop;
+                for (let j = 0; j < 5 && h > 0.05; j++) {
+                    const c = base.map((v) => Math.round(255 - (255 - v) * (0.62 - 0.12 * j)));
+                    doc.setFillColor(c[0], c[1], c[2]);
+                    doc.rect(f.xOf(da), yTop + (h * j) / 5, f.xOf(da + step) - f.xOf(da) + 0.12, h / 5 + 0.12, 'F');
+                }
+                doc.setDrawColor(40, 40, 44); doc.setLineWidth(0.45);
+                doc.line(f.xOf(da), f.yOf(prev.ele), f.xOf(da + step), f.yOf(next.ele));
+                prev = next;
+            }
+        }
+
+        // Textos de las páginas nuevas: es, en, fr, de, pt, it.
+        _pdfWords(lang) {
+            const k = ['up', 'down', 'km', 'diff', 'grade', 'ele', 'time', 'speed', 'hr', 'pow', 'cad', 'temp', 'overview', 'stops'];
+            const t = {
+                es: 'Subida|Bajada|Tramo (km)|Desnivel|Pendiente|Cota final|Tiempo|Velocidad|Pulso|Potencia|Cadencia|Temperatura|Vista global de la actividad|Paradas',
+                en: 'Climb|Descent|Section (km)|Elevation change|Grade|End elevation|Time|Speed|Heart rate|Power|Cadence|Temperature|Activity overview|Stops',
+                fr: 'Montée|Descente|Tronçon (km)|Dénivelé|Pente|Altitude finale|Temps|Vitesse|Pouls|Puissance|Cadence|Température|Vue d’ensemble de l’activité|Arrêts',
+                de: 'Anstieg|Abfahrt|Abschnitt (km)|Höhendifferenz|Steigung|Endhöhe|Zeit|Tempo|Puls|Leistung|Kadenz|Temperatur|Gesamtübersicht|Pausen',
+                pt: 'Subida|Descida|Troço (km)|Desnível|Inclinação|Cota final|Tempo|Velocidade|Pulsação|Potência|Cadência|Temperatura|Vista geral da atividade|Paragens',
+                it: 'Salita|Discesa|Tratto (km)|Dislivello|Pendenza|Quota finale|Tempo|Velocità|Battito|Potenza|Cadenza|Temperatura|Panoramica dell’attività|Soste'
+            };
+            const v = (t[lang] || t.es).split('|');
+            return k.reduce((o, key, i) => { o[key] = v[i]; return o; }, {});
+        }
+
+        // Una ficha por cada subida y bajada destacada: perfil ampliado y tabla por intervalos. Cada ficha empieza donde cabe entera.
+        _pdfRunSheets(u) {
+            const prof = this._prof, W = this._pdfWords(u.lang), { doc, M, CW } = u;
+            const runs = this._getClimbs(prof).map((r) => [1, r]).concat(this._findClimbs(prof, -1).map((r) => [-1, r])).sort((a, b) => a[1].a - b[1].a);
+            const num = { 1: 0, '-1': 0 }, timed = !!this._timeline();
+            const eleAt = (d) => { const i = Math.max(0, Math.min(prof.n - 2, floorIdx(prof.dist, d))), l = prof.dist[i + 1] - prof.dist[i]; return prof.ele[i] + (prof.ele[i + 1] - prof.ele[i]) * (l > 0 ? clamp((d - prof.dist[i]) / l, 0, 1) : 0); };
+            runs.forEach(([dir, r]) => {
+                const step = r.len <= 2000 ? 200 : r.len <= 5000 ? 500 : r.len <= 20000 ? 1000 : 2000;
+                const parts = [];
+                for (let d = r.d0; d < r.d1 - 1; d += step) {
+                    let e = Math.min(r.d1, d + step);
+                    if (r.d1 - e < step * 0.25) e = r.d1;   // un resto corto se une al último intervalo
+                    parts.push([d, e]);
+                    if (e === r.d1) break;
+                }
+                const cols = [[W.km, (a, b) => `${comma((a / 1000).toFixed(1))} - ${comma((b / 1000).toFixed(1))}`],
+                    [W.diff, (a, b) => { const z = Math.round(eleAt(b) - eleAt(a)); return (z > 0 ? '+' : '') + z + ' m'; }],
+                    [W.grade, (a, b) => fmtPct(((eleAt(b) - eleAt(a)) / (b - a)) * 100, true)],
+                    [W.ele, (a, b) => Math.round(eleAt(b)) + ' m']];
+                const idx = (d) => ceilIdx(prof.dist, d);
+                if (timed) cols.push([W.time, (a, b) => { const t = this._movingBetween(idx(a), idx(b)); return t > 0 ? fmtTime(t) : '-'; }],
+                    [W.speed, (a, b) => { const i = idx(a), j = idx(b), t = this._movingBetween(i, j); return t > 0 ? comma(((prof.dist[j] - prof.dist[i]) / t * 3.6).toFixed(1)) + ' km/h' : '-'; }]);
+                [['hr', W.hr, ''], ['pow', W.pow, ' W'], ['cad', W.cad, ' rpm']].forEach(([key, name, unit]) => {
+                    if (this._sensRange(key, 0, prof.n - 1)) cols.push([name, (a, b) => { const q = this._sensRange(key, idx(a), idx(b)); return q ? Math.round(q.avg) + unit : '-'; }]);
+                });
+                const need = 12 + 6 + 40 + 6.2 * (parts.length + 1);
+                if (u.getY() + Math.min(need, 120) > 282) u.newPage();
+                num[dir]++;
+                u.section(`${dir === 1 ? W.up : W.down} ${num[dir]} · km ${comma((r.d0 / 1000).toFixed(1))} - ${comma((r.d1 / 1000).toFixed(1))}`);
+                let y = u.getY();
+                u.font(8, false); u.ink(u.DARK);
+                u.text(`${fmtKm(r.len)} · ${dir === 1 ? '+' : '-'}${Math.round(r.gain)} m · ${fmtPct(dir * r.avg, true)} (max ${fmtPct(dir * r.max, true)}) · ${Math.round(r.z0)} - ${Math.round(r.z1)} m`, M, y + 2);
+                y += 5;
+                let lo = Infinity, hi = -Infinity;
+                for (let i = r.a; i <= r.b; i++) { if (prof.ele[i] < lo) lo = prof.ele[i]; if (prof.ele[i] > hi) hi = prof.ele[i]; }
+                // Eje de km relativo al inicio de la ficha; la tabla da los km de la ruta.
+                const f = u.frame(M + 9, y, CW - 11, 30, r.d1 - r.d0, lo, hi);
+                this._pdfArea(doc, { xOf: (d) => f.xOf(d - r.d0), yOf: f.yOf, bottom: f.bottom }, prof, r.d0, r.d1, CW - 11);
+                u.setY(f.bottom + 7);
+                const first = 30, rest = (CW - first) / (cols.length - 1);
+                u.table(cols.map(([h], k) => ({ h, w: k ? rest : first, a: k ? 'right' : undefined })), parts.map(([a, b]) => cols.map((c) => c[1](a, b))));
+                u.setY(u.getY() + 3);
+            });
+        }
+
+        // Página apaisada: toda la actividad sobre un mismo eje de km (perfil con subidas, cima y paradas, y debajo cada dato que traiga el track).
+        _pdfOverview(u) {
+            const prof = this._prof, W = this._pdfWords(u.lang), { doc, font, ink, text } = u;
+            doc.addPage('a4', 'landscape');
+            const x = 24, w = 259;
+            font(12, true); ink(rgb(ACCENT)); text(W.overview, 14, 14);
+            font(8, false); ink(u.GRAY); text(`${String(this.planner.trackName || 'Track')} · ${fmtKm(prof.total)} · +${Math.round(prof.gain)} m · -${Math.round(prof.loss)} m`, 283, 14, { align: 'right' });
+            const rows = [];
+            const si = this._speedInfo(), hs = this._hrStats(), pw = this._sensorStats('pow'), cd = this._sensorStats('cad'), tp = this._tempStats();
+            if (si) rows.push([W.speed + ' (km/h)', si.v, [0, 130, 170]]);
+            if (hs) rows.push([W.hr, hs.sm, [214, 40, 90]]);
+            if (pw) rows.push([W.pow + ' (W)', pw.sm, [230, 140, 0]]);
+            if (cd) rows.push([W.cad + ' (rpm)', cd.sm, [130, 90, 200]]);
+            if (tp) rows.push([W.temp + ' (°C)', tp.sm, [200, 60, 50]]);
+            const area = 172, rowH = rows.length ? Math.min(30, (area * 0.55) / rows.length) : 0;
+            const H = area - rows.length * (rowH + 7);
+            const f = u.frame(x, 24, w, H, prof.total, prof.min, prof.max);
+            this._pdfArea(doc, f, prof, 0, prof.total, w);
+            const tag = (d, label, color, yy) => {
+                doc.setFillColor(color[0], color[1], color[2]); doc.circle(f.xOf(d), yy, 2.1, 'F');
+                font(6, true); ink([255, 255, 255]); text(label, f.xOf(d), yy + 0.8, { align: 'center' });
+            };
+            this._getClimbs(prof).forEach((c, k) => {
+                doc.setDrawColor(230, 120, 0); doc.setLineWidth(1); doc.line(f.xOf(c.d0), 25, f.xOf(c.d1), 25);
+                tag((c.d0 + c.d1) / 2, String(k + 1), [230, 120, 0], 28);
+            });
+            const tx = this._timeExtras();
+            ((tx && tx.stops) || []).forEach((st, k) => tag(st.dist, String(k + 1), [90, 100, 110], f.bottom - 2.8));
+            let top = 0, low = 0;
+            for (let i = 1; i < prof.n; i++) { if (prof.ele[i] > prof.ele[top]) top = i; if (prof.ele[i] < prof.ele[low]) low = i; }
+            [top, low].forEach((i) => {
+                const px = f.xOf(prof.dist[i]), py = f.yOf(prof.ele[i]);
+                doc.setFillColor(30, 34, 38); doc.circle(px, py, 0.9, 'F');
+                font(7, true); ink(u.DARK); text(Math.round(prof.ele[i]) + ' m', clamp(px, x + 8, x + w - 8), i === top ? py - 1.8 : py - 2.5, { align: 'center' });
+            });
+            let y = f.bottom + 7;
+            if (tx && tx.stops.length) { font(6.5, false); ink(u.GRAY); text(W.stops + ': ' + tx.stops.length, x + w, y - 3.3, { align: 'right' }); }
+            rows.forEach(([name, arr, color]) => {
+                let lo = Infinity, hi = -Infinity, max = -Infinity, sum = 0, q = 0;
+                const step = Math.max(1, Math.floor(prof.n / 700)), pts = [];
+                for (let i = 0; i < prof.n; i += step) {
+                    const v = arr[i]; if (!Number.isFinite(v)) continue;
+                    pts.push([prof.dist[i], v]); sum += v; q++;
+                    if (v < lo) lo = v; if (v > hi) hi = v;
+                }
+                if (q < 2) return;
+                max = hi;
+                if (hi - lo < 1) { hi += 1; lo -= 1; }
+                const yOf = (v) => y + rowH - ((v - lo) / (hi - lo)) * rowH;
+                doc.setDrawColor(220, 226, 229); doc.setLineWidth(0.2); doc.rect(x, y, w, rowH, 'S');
+                font(7, true); ink(color); text(`${name} · ${comma((sum / q).toFixed(1))} / max ${comma(max.toFixed(1))}`, x, y - 1.2);
+                font(6, false); ink(u.GRAY); text(String(Math.round(hi)), x - 1.5, y + 2, { align: 'right' }); text(String(Math.round(lo)), x - 1.5, y + rowH, { align: 'right' });
+                doc.setDrawColor(color[0], color[1], color[2]); doc.setLineWidth(0.35);
+                for (let i = 0; i < pts.length - 1; i++) doc.line(f.xOf(pts[i][0]), yOf(pts[i][1]), f.xOf(pts[i + 1][0]), yOf(pts[i + 1][1]));
+                y += rowH + 7;
+            });
+        }
+
+        // Filas de dureza para comparar rutas que no coinciden.
+        _cmpHardRows(c, es, key) {
+            const a = this._prof, b = c.pb;
+            if (!a.hasEle || !b.hasEle) return [];
+            const of = (p) => {
+                const d = diffAssess(p, p.gain, p.loss).find((r) => r.key === key) || diffAssess(p, p.gain, p.loss)[0];
+                let mx = 0; for (let i = 0; i < p.n; i++) if (p.slope[i] > mx) mx = p.slope[i];
+                return { up: p.total > 0 ? p.gain / (p.total / 1000) : 0, mx, steep: d.steepKm, sec: d.hours * 3600, idx: d.index };
+            };
+            const A = of(a), B = of(b), sg = (v, f) => (v >= 0 ? '+' : '-') + f(Math.abs(v)), dec = (v) => (es ? comma(v.toFixed(1)) : v.toFixed(1));
+            const row = (l, k, f) => [l, f(A[k]), f(B[k]), sg(A[k] - B[k], f)];
+            return [row(es ? 'Desnivel + por km' : 'Ascent per km', 'up', (v) => Math.round(v) + ' m'),
+                row(es ? 'Pendiente máx.' : 'Max grade', 'mx', (v) => dec(v) + ' %'),
+                row(es ? 'Km de subida > 10 %' : 'Uphill km > 10 %', 'steep', (v) => dec(v) + ' km'),
+                row(es ? 'Tiempo estimado' : 'Estimated time', 'sec', fmtTime),
+                row(es ? 'Índice de dificultad' : 'Difficulty index', 'idx', (v) => String(Math.round(v)))];
         }
 
         _pdfSketch(doc, x, y, w, h, prof, u, L) {
@@ -5916,7 +6757,18 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     : this._colorMode === 'speed' ? this._speedLegend()
                     : BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('');
                 lg.style.bottom = ((this._side() ? 0 : this._panel.offsetHeight) + 10) + 'px';
+                this._placeLegend();
             } else if (lg) lg.remove();
+        }
+
+        // La leyenda del mapa sobra si la gráfica ya la muestra, y se oculta si no cabe bajo los botones superiores.
+        _placeLegend() {
+            const lg = document.getElementById('ox-slope-legend');
+            if (!lg || !this._panel) return;
+            lg.style.display = '';
+            lg.style.bottom = ((this._side() ? 0 : this._panel.offsetHeight) + 10) + 'px';
+            const twice = this._colorMode === 'slope' && this._tab === 'profile' && this._prof && this._prof.hasEle;
+            if (twice || lg.getBoundingClientRect().top < 110) lg.style.display = 'none';
         }
 
         _setHighlight(coords) {
