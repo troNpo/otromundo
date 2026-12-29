@@ -336,7 +336,9 @@
         const container = document.getElementById('planner-points-items-container');
         if (!container) return;
         document.getElementById(CARD_ID)?.remove();
-        container.insertBefore(buildCard(), container.firstChild);
+        // Debajo de la tarjeta «Nombre de la ruta» (sección «Ruta» de Acciones); sin ella, arriba del todo
+        const nameCard = document.getElementById('route-actions-name-card');
+        container.insertBefore(buildCard(), nameCard ? nameCard.nextSibling : container.firstChild);
     }
 
     // ------------------------------------------------------------------

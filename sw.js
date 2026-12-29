@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.5.';
+const CACHE_NAME = 'otromundo-v2.5.1';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -23,12 +23,14 @@ const ASSETS_TO_CACHE = [
         './wmt-client.js',
         './history-db.js',
         './planner-history.js',
+        './route-variants.js',
         './track-editor.js',
         './drag-guide.js', 
         './segment-handles.js', 
         './planner-undo.js', 
         './routing-engine.js',
         './avoid-zones.js',
+        './dem-elevation.js',
     // Capas DEM y leyenda
     './layer-order.js',
     './relief-layer.js',

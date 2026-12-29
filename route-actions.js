@@ -372,6 +372,51 @@ class RouteActionsManager {
     }
 
     // Tarjeta «Zonas a evitar» (usa window.AvoidZones). Dibujar cierra el cajón; al terminar se reabre en esta pestaña.
+    // Tarjeta «Altitudes del DEM (Mapterhorn)»: interruptor del modo que unifica la fuente de altitud de toda la ruta
+    // (planner.demMode / setDemMode, dem-elevation.js). Los tramos «Punto a punto» ya usan el DEM siempre.
+    renderDemCard(container) {
+        const pl = this.planner;
+        if (!pl || typeof pl.setDemMode !== "function") return;
+        const on = !!pl.demMode;
+        const wrap = document.createElement("div");
+        wrap.style.cssText = `
+            display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; width: 100%;
+            background: ${on ? "rgba(0, 229, 255, 0.12)" : "rgba(255,255,255,0.04)"};
+            border: 1px solid ${on ? "#00e5ff" : "rgba(255,255,255,0.1)"}; border-radius: 10px; padding: 10px 12px;
+        `;
+        const head = document.createElement("button");
+        head.type = "button";
+        head.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; cursor: pointer; background: none; border: none; padding: 0; color: #fff;";
+        head.innerHTML = `
+            <div>
+                <div style="font-size: 0.86rem; font-weight: bold; color: #fff;">Altitudes del DEM (Mapterhorn)</div>
+                <div style="font-size: 0.74rem; color: #aaa; margin-top: 2px;">Misma fuente de altitud en toda la ruta</div>
+            </div>`;
+        const badge = document.createElement("span");
+        badge.innerText = on ? "ON" : "OFF";
+        badge.style.cssText = `font-size: 0.72rem; font-weight: bold; padding: 3px 8px; border-radius: 999px; flex-shrink: 0;
+            background: ${on ? "#00e5ff" : "rgba(255,255,255,0.08)"}; color: ${on ? "#121212" : "#00e5ff"};`;
+        head.appendChild(badge);
+        head.addEventListener("click", (e) => {
+            e.stopPropagation();
+            pl.setDemMode(!pl.demMode);
+            this.renderActionsDrawer();
+        });
+        const more = document.createElement("details");
+        more.style.cssText = "font-size: 0.74rem;";
+        more.innerHTML = `
+            <summary style="color: #00e5ff; font-weight: bold; cursor: pointer; user-select: none; padding: 2px 0;">Saber más</summary>
+            <div style="color: #bbb; line-height: 1.4; margin-top: 5px; display: flex; flex-direction: column; gap: 5px;">
+                <span>Los tramos «Punto a punto» no traen altitud de ningún motor: siempre la toman del modelo de terreno abierto de Mapterhorn.</span>
+                <span>Con este interruptor activado, <strong style="color: #ddd;">toda</strong> la ruta usa esa misma fuente. Es útil en rutas mixtas (varios motores o tramos rectos), donde cada fuente puede tener unos metros de diferencia y crear pequeños escalones en el perfil y en el desnivel.</span>
+                <span>Necesita conexión (descarga teselas de terreno de la zona). Sin ella se mantienen las altitudes del motor. Perfil, desnivel, estadísticas y exportación usan la altitud corregida.</span>
+            </div>`;
+        ["click", "touchstart", "pointerdown"].forEach(evt => more.addEventListener(evt, (e) => e.stopPropagation()));
+        wrap.appendChild(head);
+        wrap.appendChild(more);
+        container.appendChild(wrap);
+    }
+
     renderAvoidCard(container) {
         const AZ = window.AvoidZones;
         if (!AZ) return;
@@ -491,10 +536,26 @@ class RouteActionsManager {
         if (countLabel) countLabel.innerText = "(6)";
         container.innerHTML = "";
 
+        // Orden de la pestaña (por lo que hace cada tarjeta): barra Deshacer · RUTA (nombre + alternativas manuales, que inyecta
+        // route-variants.js justo detrás de #route-actions-name-card) · MODIFICAR EL RECORRIDO · CÁLCULO · VISTA Y LIMPIEZA.
+        const sec = (text) => {
+            const h = document.createElement("div");
+            h.textContent = text;
+            h.style.cssText = "font-size: 0.68rem; font-weight: bold; letter-spacing: 0.08em; text-transform: uppercase; color: #7f8f94; margin: 8px 2px -2px;";
+            container.appendChild(h);
+        };
+
+        // Tras unir tramos: barra "Deshacer" (8 s), arriba del todo para que se vea aunque la acción esté al final
+        const undoBar = typeof this.planner.buildMergeUndoBar === "function" ? this.planner.buildMergeUndoBar() : null;
+        if (undoBar) container.appendChild(undoBar);
+
+        sec("Ruta");
+
         // Tarjeta 0: nombre de la ruta (se usa en GPX/KML/KMZ y en el nombre del archivo al descargar)
         {
             const pn = this.planner;
             const nameCard = document.createElement("div");
+            nameCard.id = "route-actions-name-card";
             nameCard.style.cssText = `
                 display: flex; flex-direction: column; gap: 6px;
                 background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
@@ -546,9 +607,7 @@ class RouteActionsManager {
             container.appendChild(nameCard);
         }
 
-        // Tras unir tramos: barra "Deshacer" (8 s)
-        const undoBar = typeof this.planner.buildMergeUndoBar === "function" ? this.planner.buildMergeUndoBar() : null;
-        if (undoBar) container.appendChild(undoBar);
+        sec("Modificar el recorrido");
 
         // Tarjeta unificada: Ida y vuelta (Mismo camino / Final → Principio)
         const rtCard = document.createElement("div");
@@ -667,14 +726,17 @@ class RouteActionsManager {
             onClick: () => this.reverseRoute()
         }));
 
+        sec("Cálculo");
+        this.renderAvoidCard(container);
+        this.renderDemCard(container);
+
+        sec("Vista y limpieza");
         container.appendChild(createActionButton({
             title: "Ocultar puntos intermedios",
             subtitle: "Muestra solo los marcadores de inicio y final",
             active: this.hideIntermediatePoints,
             onClick: () => this.toggleIntermediatePoints()
         }));
-
-        this.renderAvoidCard(container);
 
         // Perfiles distintos: se elige aquí mismo el del tramo unido antes de confirmar
         const pl = this.planner;

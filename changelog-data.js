@@ -1,7 +1,17 @@
  window.PLANNER_CHANGELOG_DATA = {
-        "version": "V2.5",
+        "version": "V2.5.1",
         "title": "Novedades en OtroMundo",
         "sections": [
+                {
+                    "isHeader": true,
+                    "title": "V2.5.1 (29/12/26) - Novedades",
+                    "icon": "ui-icons/fi-rr-star.svg"
+                },
+                {
+                    "title": "Altitud automática en rutas «Punto a punto» y modo «Altitudes del DEM»",
+                    "desc": "Los tramos en línea recta ya no salen planos: su altitud se toma del modelo de terreno abierto de Mapterhorn, así que el perfil, el desnivel y los tiempos de una ruta punto a punto (o con tramos rectos mezclados con un motor) son reales. Además, la pestaña Acciones incorpora la tarjeta «Altitudes del DEM (Mapterhorn)»: con el interruptor activado, toda la ruta usa esa misma fuente de altitud, lo que evita los pequeños escalones que pueden aparecer al unir tramos de BRouter, ORS, GraphHopper y tramos rectos. Se consulta una muestra de la ruta (el resto se interpola) y las teselas se guardan en memoria para no repetir descargas. Necesita conexión; sin ella se conservan las altitudes del motor. Tu elección se recuerda entre sesiones.",
+                    "icon": "ui-icons/fi-rr-mountains.svg"
+                },
                 {
                     "isHeader": true,
                     "title": "V2.5 (28/12/26) - Novedades",

@@ -1874,6 +1874,60 @@ const RoutePlanner = {
         }
     },
 
+    // Modo «Altitudes del DEM»: lo guarda localStorage ('otromundo_dem_mode'). Al cambiarlo se recalcula la ruta (los tramos de
+    // BRouter/ORS/GH salen de la caché de tramos, así que apenas hay peticiones nuevas).
+    demMode: (() => { try { return localStorage.getItem('otromundo_dem_mode') === '1'; } catch (_) { return false; } })(),
+    setDemMode(on) {
+        if (on && !window.DemElevation) { this.showToast('El módulo de altitudes DEM no está cargado'); return; }
+        this.demMode = !!on;
+        try { localStorage.setItem('otromundo_dem_mode', this.demMode ? '1' : '0'); } catch (_) { /* sin almacenamiento */ }
+        if (this.points && this.points.length >= 2) this.calcularRutaBRouter();
+        this.showToast(this.demMode ? 'Altitudes del DEM activadas' : 'Altitudes del motor de rutas');
+    },
+    // Sustituye la altitud de los tramos calculados (no los 'original-track' ni los fallidos) por la del DEM. Si falla, se avisa y
+    // se conservan las del motor.
+    async demCorrectResults(segmentResults) {
+        const D = window.DemElevation;
+        if (!D || typeof D.correct !== 'function') return;
+        const idx = [];
+        segmentResults.forEach((r, i) => {
+            const prof = (this.segments[i] && this.segments[i].profile) || r.profile;
+            if (r && !r.failed && prof !== 'original-track' && Array.isArray(r.coordinates) && r.coordinates.length >= 2) idx.push(i);
+        });
+        if (!idx.length) return;
+        try {
+            const fixed = await D.correct(idx.map(i => segmentResults[i].coordinates));
+            idx.forEach((i, k) => { segmentResults[i] = { ...segmentResults[i], coordinates: fixed[k] }; });
+        } catch (e) {
+            console.warn('DEM: no se pudo corregir la altitud', e && e.message);
+            this.showToast('Sin conexión al DEM: se mantienen las altitudes del motor');
+        }
+    },
+
+    // Altitud de un tramo en línea recta ('manual-straight') desde el DEM de Mapterhorn. Devuelve las mismas coordenadas con
+    // la altitud (3.er valor) sustituida; ante cualquier fallo devuelve las originales. Se recuerda por pareja de extremos para no
+    // volver a consultar al recalcular otros tramos (las teselas además quedan en memoria en dem-elevation.js).
+    async demFillStraight(coords) {
+        const D = window.DemElevation;
+        if (!D || !Array.isArray(coords) || coords.length < 2) return coords;
+        const a = coords[0], b = coords[coords.length - 1];
+        const key = `${a[0]},${a[1]}|${b[0]},${b[1]}|${coords.length}`;
+        this._demStraight = this._demStraight || new Map();
+        const hit = this._demStraight.get(key);
+        if (hit) return hit.map(c => [...c]);
+        try {
+            const ele = await D.sample(coords);
+            if (!Array.isArray(ele) || ele.length !== coords.length || ele.some(v => !Number.isFinite(v))) return coords;
+            const out = coords.map((c, i) => [c[0], c[1], Math.round(ele[i] * 10) / 10]);
+            if (this._demStraight.size >= 200) this._demStraight.delete(this._demStraight.keys().next().value);
+            this._demStraight.set(key, out);
+            return out.map(c => [...c]);
+        } catch (e) {
+            console.warn('DEM: sin altitud para el tramo recto, se usa la interpolada', e && e.message);
+            return coords;
+        }
+    },
+
     // ¿Está activo el motor alternativo (OpenRouteService)? Lo elige el usuario en el panel de perfiles (routing-engine.js).
     isAlternativeEngine() {
         return Boolean(window.RoutingEngine && window.RoutingEngine.isAlternative());
@@ -2168,12 +2222,14 @@ const RoutePlanner = {
 
                     const manualSeconds = distanceMeters / (5.0 * 1000 / 3600);
 
+                    // Ningún motor da altitud en línea recta: se toma del DEM de Mapterhorn (dem-elevation.js). Si no hay conexión o
+                    // el servicio falla, se queda la altitud interpolada entre los extremos de siempre.
                     segmentFetchPromises.push(
-                        Promise.resolve({
-                            coordinates: straightCoords,
+                        this.demFillStraight(straightCoords).then(coordinates => ({
+                            coordinates,
                             travelTime: manualSeconds,
                             profile: segProfile
-                        })
+                        }))
                     );
                 } else {
                     // Tramo con BRouter: si la petición falla se usa una línea recta [p1, p2] como respaldo.
@@ -2242,6 +2298,13 @@ const RoutePlanner = {
                 return;
             }
             const failedSegs = segmentResults.filter(r => r.failed).length;
+
+            // Modo «Altitudes del DEM» (pestaña Acciones): una sola fuente de altitud en toda la ruta. Las copias corregidas van
+            // a los resultados; la caché de tramos conserva las altitudes originales del motor (al desactivarlo se recuperan).
+            if (this.demMode) {
+                await this.demCorrectResults(segmentResults);
+                if (isStale()) return;
+            }
 
             // Pega los marcadores a la vía usando la traza recién calculada (cero peticiones extra).
             this.snapPointsToTrace(segmentResults, segKeys);
