@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.5.1';
+const CACHE_NAME = 'otromundo-v2.5.3';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -167,10 +167,38 @@ function networkFirst(event, req, url) {
     })();
 }
 
+// Arranque del analizador de Orux (?orux=1 tras el POST /analyze, o ?orux_return= en el primer uso):
+// se sirve el index.html de la caché al instante (sin esperar hasta NETWORK_TIMEOUT_MS a la red) y se refresca en segundo plano.
+// Si aún no hay copia en caché, se usa la estrategia normal (red primero).
+function isOruxBoot(req, url) {
+    return req.mode === 'navigate' && url.origin === self.location.origin &&
+        (url.searchParams.get('orux') === '1' || url.searchParams.has('orux_return'));
+}
+
+function oruxBootFast(event, req, url) {
+    return (async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const key = url.origin + url.pathname;
+        const cached = await cache.match(key);
+        if (!cached) return networkFirst(event, req, url);
+        event.waitUntil(
+            fetch(req, { cache: 'no-cache' }).then(async (res) => {
+                if (res && res.status === 200 && res.type === 'basic') await cache.put(key, res.clone());
+            }).catch(() => {})
+        );
+        return cached;
+    })();
+}
+
 self.addEventListener('fetch', (event) => {
     const req = event.request;
     if (req.method !== 'GET') return;
     const url = new URL(req.url);
+
+    if (isOruxBoot(req, url)) {
+        event.respondWith(oruxBootFast(event, req, url));
+        return;
+    }
 
     if (isFreshFirst(req, url)) {
         event.respondWith(networkFirst(event, req, url));

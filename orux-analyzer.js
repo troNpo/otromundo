@@ -6198,6 +6198,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         });
     }
 
+    // Retira la pantalla de arranque que index.html pinta con ?orux=1 / ?orux_return (ver el <script> inline de <head>).
+    // Se espera a dos fotogramas para que la pantalla propia (análisis, 'Preparando' o 'Análisis cerrado') ya esté pintada debajo.
+    function dropEarly() {
+        const drop = () => { try { if (typeof window.oxDropEarly === 'function') window.oxDropEarly(); } catch (e) { /* ignorar */ } };
+        if (window.requestAnimationFrame) requestAnimationFrame(() => requestAnimationFrame(drop)); else drop();
+    }
+
     function cleanUrl() {
         try {
             const u = new URL(location.href);
@@ -6283,6 +6290,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             + '<button type="button" id="ox-closed-open"' + (handoffSrc ? ' class="sec"' : '') + '><img class="ox-bl" src="./ui-icons/otromundoazul.png" alt="" onerror="this.style.display=\'none\'"><span>Abrir OtroMundo</span></button>';
         box.appendChild(st);
         document.body.appendChild(box);
+        dropEarly();
         // Recarga la app limpia (sin ?orux, con la edición desbloqueada como en una visita normal).
         const pl = box.querySelector('#ox-closed-planner');
         if (pl) pl.addEventListener('click', async () => {
@@ -6432,6 +6440,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
             engine.open();
             if (!engine.isOpen) throw new Error('No se pudo abrir el análisis');
+            dropEarly();
             handoffSrc = { gpx: String(rec.gpx), name: track.name || '' };
             if (H && !fromHist && track.histId) {   // guardado en reposo: no compite con el pintado del análisis
                 const pf = engine._prof, sensors = !!(track.hr || track.cad || track.pow || track.temp);
@@ -6483,6 +6492,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             + '<div style="font-weight:700;font-size:1.1rem">Preparando el análisis…</div>'
             + '<div style="color:#9aa;font-size:.85rem">Primer uso: se está instalando OtroMundo en este dispositivo.</div>';
         document.body.appendChild(ov);
+        dropEarly();
         const ok = await swReady(SW_WAIT_MS);
         target.searchParams.set('orux_sw', ok ? 'ready' : 'fail');
         location.replace(target.toString());
@@ -6496,6 +6506,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const target = parseReturnUrl(ret);
             if (target) { handleReturn(target); return; }
             console.warn('OruxAnalyzer: orux_return ignorado (solo http://127.0.0.1:PUERTO/...)');
+            dropEarly();
             return;
         }
         if (wanted()) start();

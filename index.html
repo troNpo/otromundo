@@ -4,6 +4,31 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval' data: blob:;">
+    <!-- Pantalla de arranque del analizador de Orux: evita ver el planificador mientras carga (solo con ?orux=1 / ?orux_return=) -->
+    <script>
+    (function () {
+        try {
+            var q = location.search, ret = /[?&]orux_return=/.test(q);
+            if (!ret && !/[?&]orux=1(&|$)/.test(q)) return;
+            var de = document.documentElement, st = document.createElement('style'), box = document.createElement('div'), t;
+            st.id = 'ox-early-style';
+            st.textContent = 'html{background:#121214!important}body>*:not(#ox-early){visibility:hidden!important}'
+                + '#ox-early{position:fixed;inset:0;z-index:2147483600;background:#121214;color:#eee;display:flex;flex-direction:column;'
+                + 'align-items:center;justify-content:center;gap:14px;font:15px/1.4 system-ui,-apple-system,sans-serif;text-align:center;padding:24px}';
+            box.id = 'ox-early';
+            box.innerHTML = '<img src="ui-icons/logo_rojo.png" alt="" style="width:64px;height:64px;object-fit:contain">'
+                + '<div style="font-weight:700;font-size:1.1rem">' + (ret ? 'Preparando el análisis…' : 'Abriendo el análisis…') + '</div>'
+                + (ret ? '<div style="color:#9aa;font-size:.85rem">Primer uso: se está instalando OtroMundo en este dispositivo.</div>' : '');
+            de.appendChild(st); de.appendChild(box);
+            window.oxDropEarly = function () {
+                clearTimeout(t);
+                var a = document.getElementById('ox-early'), b = document.getElementById('ox-early-style');
+                if (a) a.remove(); if (b) b.remove();
+            };
+            t = setTimeout(window.oxDropEarly, 30000);
+        } catch (e) { /* sin pantalla de arranque no pasa nada */ }
+    })();
+    </script>
     <title>otromundo - Planificador de Rutas</title>
     <link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" rel="stylesheet" />
     <link href="style.css" rel="stylesheet" />
