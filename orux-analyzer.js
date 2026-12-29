@@ -654,6 +654,8 @@
     const pdfText = (s) => String(s == null ? '' : s)
         .replace(/[\u2212\u2013\u2014]/g, '-').replace(/\u2248/g, '~').replace(/\u2192/g, '>').replace(/[\u25b2\u25bc\u25cf]/g, '')
         .replace(/[\u00a0\u202f\u2009]/g, ' ')
+        .replace(/\u0153/g, 'oe').replace(/\u0152/g, 'OE').replace(/\u0142/g, 'l').replace(/\u0141/g, 'L').replace(/\u0111/g, 'd').replace(/\u0110/g, 'D')
+        .replace(/[\u0100-\u024f\u1e00-\u1eff]/g, (c) => c.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))   // ą → a, č → c…
         .replace(/[^\x09\x0a\x0d\x20-\x7e\xa0-\xff\u2018\u2019\u201c\u201d\u2026\u20ac\u2022]+ ?/g, '');
     const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -665,6 +667,12 @@
     const fmtTime = (sec) => {
         const mins = Math.round(sec / 60);
         return mins >= 60 ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m` : `${Math.max(1, mins)}m`;
+    };
+    // Duración con segundos para las tablas del PDF: "45s", "4m 05s", "1h 02m".
+    const fmtDur = (sec) => {
+        const s = Math.round(sec);
+        if (s < 60) return `${Math.max(1, s)}s`;
+        return s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : fmtTime(s);
     };
     const timeToMin = (str) => {
         if (typeof str !== 'string') return NaN;
@@ -833,6 +841,9 @@
             this._updateHeaderBrand();
             this._hideEditingUI();
 
+            // El DEM calculado solo vale para el mismo track.
+            if (this._dem && cd.coordinates !== this._dem.src && cd.coordinates !== this._dem.nc) { this._dem = null; this._elevBase = null; }
+            this._demWarnOff = false;
             this._tab = 'profile';
             this._selectedSeg = null;
             this._playDist = 0;
@@ -1234,20 +1245,65 @@
             const calc = body.querySelector('#ox-dem-calc'), use = body.querySelector('#ox-dem-use'), back = body.querySelector('#ox-dem-back');
             const keep = () => { const st = body.scrollTop; this._render(); this._body.scrollTop = st; };
             if (calc) calc.addEventListener('click', async () => {
-                const base = this._elevBase || this.planner.currentRouteData.coordinates;
-                this._demBusy = 'Descargando terreno…'; calc.disabled = true; calc.textContent = this._demBusy;
-                try {
-                    const ele = await sampleDem(base, (d, t) => { calc.textContent = `Descargando terreno… ${d}/${t}`; });
-                    const g = this._gainLoss(ele, 0, ele.length - 1, 3);
-                    this._dem = { ele, gain: g.up, loss: g.down, applied: false };
-                } catch (err) {
-                    this.planner.showToast('No se pudo obtener la altitud DEM: ' + (err && err.message ? err.message : 'sin conexión'));
-                }
-                this._demBusy = '';
+                calc.disabled = true; calc.textContent = 'Descargando terreno…';
+                await this._demCompute((d, t) => { calc.textContent = `Descargando terreno… ${d}/${t}`; });
                 if (this.isOpen) keep();
             });
             if (use) use.addEventListener('click', () => { this._applyElev(true); keep(); });
             if (back) back.addEventListener('click', () => { this._applyElev(false); keep(); });
+        }
+
+        // Descarga el terreno y deja el resultado en this._dem (sin aplicarlo). Devuelve false si falla o cambia el track.
+        async _demCompute(onProgress) {
+            if (this._demBusy) return false;
+            const base = this._elevBase || this.planner.currentRouteData.coordinates;
+            this._demBusy = 'Descargando terreno…';
+            let done = false;
+            try {
+                const ele = await sampleDem(base, (d, t) => { this._demBusy = `Descargando terreno… ${d}/${t}`; if (onProgress) onProgress(d, t); });
+                if ((this._elevBase || this.planner.currentRouteData.coordinates) === base) {
+                    const g = this._gainLoss(ele, 0, ele.length - 1, 3);
+                    this._dem = { ele, gain: g.up, loss: g.down, applied: false, src: base, nc: null };
+                    done = true;
+                }
+            } catch (err) {
+                this.planner.showToast('No se pudo obtener la altitud DEM: ' + (err && err.message ? err.message : 'sin conexión'));
+            }
+            this._demBusy = '';
+            return done;
+        }
+
+        // Aviso breve en Perfil cuando la altitud del track da saltos.
+        _demWarnHtml() {
+            const prof = this._prof, q = this._quality();
+            if (this._demWarnOff || !q) return '';
+            const x = '<button type="button" class="x" id="ox-demw-x" aria-label="Cerrar aviso">✕</button>';
+            if (this._dem && this._dem.applied) return `<div class="ox-demw ok"><span>Altitud corregida con DEM</span><button type="button" id="ox-demw-back">Volver</button>${x}</div>`;
+            const steep = prof.maxUp > 35 || prof.maxDown < -35;
+            if (!steep && !q.spikes && !q.noisy) return '';
+            const msg = steep ? `⚠ Saltos de altitud (+${Math.round(prof.maxUp)} / −${Math.round(-prof.maxDown)} %)` : q.spikes ? '⚠ Picos de altitud' : '⚠ Altitud ruidosa';
+            return `<div class="ox-demw"><span>${msg}</span><button type="button" id="ox-demw-fix"${this._demBusy ? ' disabled' : ''}>${this._demBusy ? esc(this._demBusy) : 'Corregir con DEM'}</button>${x}</div>`;
+        }
+
+        _bindDemWarn(body) {
+            const fix = body.querySelector('#ox-demw-fix'), back = body.querySelector('#ox-demw-back'), x = body.querySelector('#ox-demw-x');
+            if (x) x.addEventListener('click', () => { this._demWarnOff = true; this._render(); });
+            if (back) back.addEventListener('click', () => { this._applyElev(false); this._render(); });
+            if (fix) fix.addEventListener('click', async () => {
+                fix.disabled = true; fix.textContent = 'Descargando terreno…';
+                const before = this._prof.gain;
+                // El botón puede haberse vuelto a pintar (cambio de pestaña) mientras descarga.
+                const ok = (this._dem && this._dem.src === (this._elevBase || this.planner.currentRouteData.coordinates)) || await this._demCompute((d, t) => {
+                    const el = document.getElementById('ox-demw-fix'); if (el) el.textContent = `Terreno… ${d}/${t}`;
+                });
+                if (!this.isOpen) return;
+                if (ok) {
+                    this._closeZoom(false);
+                    this._applyElev(true);
+                    this.planner.showToast(`Altitud DEM aplicada: desnivel +${Math.round(before)} m → +${Math.round(this._prof.gain)} m`);
+                }
+                this._render();
+            });
         }
 
         // Cambia entre la altitud del track y la del DEM (mismos puntos: sensores y segmentos no se alteran).
@@ -1258,7 +1314,7 @@
                 const base = this._elevBase || pl.currentRouteData.coordinates;
                 this._elevBase = base;
                 const nc = base.map((c, i) => [c[0], c[1], this._dem.ele[i]].concat(c.slice(3)));
-                this._setCoords(nc); this._dem.applied = true;
+                this._setCoords(nc); this._dem.applied = true; this._dem.nc = nc;
             } else if (this._elevBase) {
                 this._setCoords(this._elevBase); this._elevBase = null;
                 if (this._dem) this._dem.applied = false;
@@ -1868,6 +1924,11 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-legend i{display:inline-block;width:12px;height:4px;border-radius:2px;margin-right:4px;vertical-align:middle}
 #ox-zoom-btn{position:absolute;top:0;left:0;z-index:3;width:36px;height:28px;padding:0;display:flex;align-items:center;justify-content:center;background:rgba(18,18,20,.92);color:#fff;border:1px solid rgba(${ACCENT_RGB},.7);border-radius:8px;cursor:pointer}
 #ox-zoom-btn svg{position:static;width:16px;height:16px;display:block}
+.ox-demw{display:flex;align-items:center;gap:8px;margin:0 0 6px;padding:3px 4px 3px 10px;border-radius:8px;background:rgba(255,179,0,.14);color:#ffcc66;font-size:.72rem;flex:0 0 auto}
+.ox-demw.ok{background:rgba(76,175,80,.16);color:#9fd8a2}
+.ox-demw span{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ox-demw button{flex:0 0 auto;border:0;border-radius:6px;background:rgba(255,255,255,.14);color:#fff;font:600 .72rem system-ui,sans-serif;padding:6px 9px}
+.ox-demw button.x{background:none;padding:6px 8px;color:inherit}
 .ox-chart-wrap{position:relative;flex:1;min-height:142px;touch-action:none;user-select:none;-webkit-user-select:none}
 .ox-chart-wrap svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .ox-capsule{position:absolute;top:2px;left:50%;transform:translateX(-50%);z-index:2;background:rgba(18,18,20,.92);border:1px solid rgba(${ACCENT_RGB},.65);
@@ -1998,6 +2059,8 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-z-info.ox-z-min{display:flex;align-items:center;justify-content:space-around;gap:6px;height:30px;padding:0 8px;overflow:hidden}
 .ox-z-info.ox-z-min b{font-size:.82rem}
 .ox-z-info.ox-z-min small{display:none}
+.ox-z-info>div{min-width:0}.ox-z-info small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ox-zoom .ox-z-layers.ox-z-wrap{flex-wrap:wrap}.ox-zoom .ox-z-layers.ox-z-wrap button{flex:1 0 22%}
 .ox-zoom .ox-z-head .ox-z-data{font-size:.8rem;flex-shrink:0}
 .ox-z-layers{flex-shrink:0;display:flex;gap:6px}
 .ox-zoom .ox-z-layers button{flex:1 1 0;min-width:0;height:32px;padding:0 2px;font-size:.74rem;white-space:nowrap;background:rgba(255,255,255,.05);color:#bbb;border:1px solid rgba(255,255,255,.14);border-radius:999px}
@@ -2014,7 +2077,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
   .ox-z-head .ox-z-data{margin-left:auto;height:38px}.ox-z-head .ox-z-x{height:38px}
   .ox-z-info{margin:0 132px 0 25%;min-height:44px;grid-template-columns:repeat(6,1fr);grid-auto-rows:28px;gap:1px 6px;padding:3px 8px}
   .ox-z-info small{font-size:.58rem;line-height:1.1}.ox-z-info b{font-size:.8rem;line-height:1.1}
-  .ox-zoom .ox-z-layers button{height:26px}
+  .ox-zoom .ox-z-layers button{height:26px}.ox-zoom .ox-z-layers.ox-z-wrap button{flex:1 1 0}
   .ox-z-info.ox-z-min{min-height:38px;height:38px}
 }
 @media (orientation: landscape) and (max-height: 560px) and (max-width: 740px){
@@ -2848,7 +2911,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             if (!this._prof.hasEle) { body.innerHTML = this._noEleMessage(); return; }
             const hsP = this._hrStats();
             const chipSt = hsP ? 'padding:2px 7px;font-size:.66rem' : 'padding:2px 9px';
-            body.innerHTML = `<div class="ox-legend">${BANDS.map((b) =>
+            body.innerHTML = this._demWarnHtml() + `<div class="ox-legend">${BANDS.map((b) =>
                 `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}${hsP ? `<button type="button" class="ox-chip${this._hrChart ? ' active' : ''}" id="ox-hr-btn" style="margin-left:auto;${chipSt}" title="Mostrar la curva de pulso sobre el perfil">♥ Pulso</button>` : ''}<button type="button" class="ox-chip${this._fillOn ? ' active' : ''}" id="ox-fill-btn" style="margin-left:${hsP ? '4px' : 'auto'};${chipSt}" title="Colorear el cuerpo de la gráfica según la pendiente">Relleno</button></div>
 <div class="ox-chart-wrap" id="ox-chart-wrap">
   <div class="ox-capsule" id="ox-capsule">${this._hintHtml()}</div>
@@ -2864,6 +2927,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
   <div class="ox-prog"><div id="ox-prog-fill"></div></div>
 </div>`;
             this._drawProfileChart();
+            this._bindDemWarn(body);
             const zb = body.querySelector('#ox-zoom-btn');
             zb.addEventListener('pointerdown', (e) => e.stopPropagation());   // que la gráfica no capture el dedo
             zb.addEventListener('click', () => this._openZoom());
@@ -3351,6 +3415,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             };
 
             const bar = el.querySelector('.ox-z-layers');
+            if (cmp) bar.classList.add('ox-z-wrap');   // hasta ocho gráficas: en varias filas
             if (!layers.length) bar.style.display = 'none';
             bar.innerHTML = layers.map((l) => `<button type="button" data-l="${l.k}" style="--c:${l.color}">${l.short}</button>`).join('');
             const syncBar = () => bar.querySelectorAll('[data-l]').forEach((b) => b.classList.toggle('active', Z.on.includes(b.dataset.l)));
@@ -3854,7 +3919,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             if (Z.miniW !== W || Z.miniH !== H) {   // el perfil de fondo solo se recalcula si cambia el tamaño
                 Z.miniW = W; Z.miniH = H;
                 const rng = Math.max(20, prof.max - prof.min);
-                Z.miniPath = `M0,${H} ` + this._samples(prof).map((i) => `L${X(prof.dist[i]).toFixed(1)},${(H - 2 - ((prof.ele[i] - prof.min) / rng) * (H - 6)).toFixed(1)}`).join(' ') + ` L${W},${H} Z`;
+                Z.miniPath = `M0,${H} ` + this._samples(prof).map((i) => `L${X(prof.dist[i]).toFixed(1)},${(H - 2 - ((prof.ele[i] - prof.min) / rng) * (H - 6)).toFixed(1)}`).join(' ') + ` L${X(prof.total).toFixed(1)},${H} Z`;
             }
             const x0 = X(Z.z0), wWin = Math.max(6, X(Z.z1) - x0), x = clamp(x0, 0, W - wWin);
             svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -5859,11 +5924,13 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             };
 
             const bars = (items) => {
+                font(8, false);   // la barra termina antes del texto de la derecha más largo
+                const rw = Math.max(40, ...items.map((it) => doc.getTextWidth(pdfText(it.right)) + 3));
                 items.forEach((it) => {
                     ensure(8);
                     font(8.5, true); ink(DARK); text(it.name, M, y + 3.4);
                     if (it.sub) { font(6.5, false); ink(GRAY); text(it.sub, M, y + 6.2); }
-                    const bx = M + 40, bw = CW - 40 - 40;
+                    const bx = M + 40, bw = CW - 40 - rw;
                     fill([238, 241, 243]); doc.rect(bx, y + 1.2, bw, 3.2, 'F');
                     fill(it.color); doc.rect(bx, y + 1.2, Math.max(0.01, bw * it.pct / 100), 3.2, 'F');
                     font(8, false); ink(DARK); text(it.right, M + CW, y + 3.8, { align: 'right' });
@@ -5960,7 +6027,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
             // ---------- perfil de elevación ----------
             if (prof.hasEle) {
-                const H = 52;
+                const room = BOT - y - 23;   // si cabe algo más bajo en la página actual (la portada), se ajusta
+                const H = room >= 34 && room < 52 ? room : 52;
                 ensure(H + 22);
                 section(L.secElevation);
                 const cx = M + 9, cw = CW - 11;
@@ -6011,8 +6079,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     table(
                         [{ h: L.stopCols[0], w: 9 }, { h: L.stopCols[1], w: 22, a: 'right' }, { h: L.stopCols[2], w: 28, a: 'right' }, { h: L.stopCols[3], w: 24, a: 'right' },
                          { h: L.stopCols[4], w: 40, a: 'right' }, { h: L.stopCols[5], w: CW - 123, a: 'right' }],
-                        tx.stops.map((x, k) => [String(k + 1), comma((x.dist / 1000).toFixed(1)), fmtTime(x.dur) + (x.dur >= 600 ? ' *' : ''),
-                            Math.round(x.ele) + ' m', fmtTime(x.sinceStart), fmtTime(x.sinceLast)])
+                        tx.stops.map((x, k) => [String(k + 1), comma((x.dist / 1000).toFixed(1)), fmtDur(x.dur) + (x.dur >= 600 ? ' *' : ''),
+                            Math.round(x.ele) + ' m', fmtDur(x.sinceStart), fmtDur(x.sinceLast)])
                     );
                     font(6.5, false); ink(GRAY);
                     const shortPart = tx.short.n
@@ -6064,7 +6132,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     const amount = zn.w[i] < (zn.byTime ? 30 : 50) ? '-' : (zn.byTime ? fmtTime(zn.w[i]) : fmtKm(zn.w[i]));
                     return { name: nm, sub: rng, color: rgb(HR_ZONE_COLORS[i]), pct, right: `${amount}  ·  ${Math.round(pct)} %` };
                 }));
-                font(6.5, false); ink(GRAY); text(fmtTpl(L.hrNote, { max: zn.max }), M, y); y += 4;
+                font(6.5, false); ink(GRAY); text(fmtTpl(L.hrNote, { max: zn.max }), M, y + 2.5); y += 6.5;
             }
 
             // ---------- potencia y cadencia ----------
@@ -6169,7 +6237,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 table(cols, sit.map((c, i) => {
                     const next = sit[i + 1];
                     const row = [String(i + 1), String(c.name), fmtKm(c.len), c.gl ? '+' + Math.round(c.gl.up) + ' / -' + Math.round(c.gl.down) + ' m' : '-'];
-                    if (hasT) row.push(c.sec ? fmtTime(c.mv || c.sec) : '-', next && next.gapBefore ? fmtTime(next.gapBefore) : '-');
+                    if (hasT) row.push(c.sec ? fmtDur(c.mv || c.sec) : '-', next && next.gapBefore ? fmtDur(next.gapBefore) : '-');
                     return row;
                 }));
             }
@@ -6360,7 +6428,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     [W.grade, (a, b) => fmtPct(((eleAt(b) - eleAt(a)) / (b - a)) * 100, true)],
                     [W.ele, (a, b) => Math.round(eleAt(b)) + ' m']];
                 const idx = (d) => ceilIdx(prof.dist, d);
-                if (timed) cols.push([W.time, (a, b) => { const t = this._movingBetween(idx(a), idx(b)); return t > 0 ? fmtTime(t) : '-'; }],
+                if (timed) cols.push([W.time, (a, b) => { const t = this._movingBetween(idx(a), idx(b)); return t > 0 ? fmtDur(t) : '-'; }],
                     [W.speed, (a, b) => { const i = idx(a), j = idx(b), t = this._movingBetween(i, j); return t > 0 ? comma(((prof.dist[j] - prof.dist[i]) / t * 3.6).toFixed(1)) + ' km/h' : '-'; }]);
                 [['hr', W.hr, ''], ['pow', W.pow, ' W'], ['cad', W.cad, ' rpm']].forEach(([key, name, unit]) => {
                     if (this._sensRange(key, 0, prof.n - 1)) cols.push([name, (a, b) => { const q = this._sensRange(key, idx(a), idx(b)); return q ? Math.round(q.avg) + unit : '-'; }]);
@@ -6371,7 +6439,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 u.section(`${dir === 1 ? W.up : W.down} ${num[dir]} · km ${comma((r.d0 / 1000).toFixed(1))} - ${comma((r.d1 / 1000).toFixed(1))}`);
                 let y = u.getY();
                 u.font(8, false); u.ink(u.DARK);
-                u.text(`${fmtKm(r.len)} · ${dir === 1 ? '+' : '-'}${Math.round(r.gain)} m ${W.acc} (${W.net} ${dir === 1 ? '+' : '-'}${Math.round(Math.abs(r.z1 - r.z0))} m) · ${fmtPct(dir * r.avg, true)} (max ${fmtPct(dir * r.max, true)}) · ${Math.round(r.z0)} - ${Math.round(r.z1)} m`, M, y + 2);
+                u.text(`${fmtKm(r.len)} · ${dir === 1 ? '+' : '-'}${Math.round(r.gain)} m ${W.acc} (${W.net} ${dir === 1 ? '+' : '-'}${Math.round(Math.abs(r.z1 - r.z0))} m) · ${fmtPct(dir * r.avg, true)} (${/^(es|pt)$/.test(u.lang) ? 'máx.' : 'max'} ${fmtPct(dir * r.max, true)}) · ${Math.round(r.z0)} - ${Math.round(r.z1)} m`, M, y + 2);
                 y += 5;
                 let lo = Infinity, hi = -Infinity;
                 for (let i = r.a; i <= r.b; i++) { if (prof.ele[i] < lo) lo = prof.ele[i]; if (prof.ele[i] > hi) hi = prof.ele[i]; }
@@ -6391,25 +6459,27 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             doc.addPage('a4', 'landscape');
             const x = 24, w = 259;
             font(12, true); ink(rgb(ACCENT)); text(W.overview, 14, 14);
-            font(8, false); ink(u.GRAY); text(`${String(this.planner.trackName || 'Track')} · ${fmtKm(prof.total)} · +${Math.round(prof.gain)} m · -${Math.round(prof.loss)} m`, 283, 14, { align: 'right' });
+            font(8, false); ink(u.GRAY); const stops = (this._timeExtras() || {}).stops || [];
+            text(`${String(this.planner.trackName || 'Track')} · ${fmtKm(prof.total)} · +${Math.round(prof.gain)} m · -${Math.round(prof.loss)} m${stops.length ? ` · ${W.stops}: ${stops.length}` : ''}`, 283, 14, { align: 'right' });
             const rows = [];
-            const si = this._speedInfo(), hs = this._hrStats(), pw = this._sensorStats('pow'), cd = this._sensorStats('cad'), tp = this._tempStats();
-            if (si) rows.push([W.speed + ' (km/h)', si.v, [0, 130, 170]]);
-            if (hs) rows.push([W.hr, hs.sm, [214, 40, 90]]);
-            if (pw) rows.push([W.pow + ' (W)', pw.sm, [230, 140, 0]]);
-            if (cd) rows.push([W.cad + ' (rpm)', cd.sm, [130, 90, 200]]);
-            if (tp) rows.push([W.temp + ' (°C)', tp.sm, [200, 60, 50]]);
-            const area = 172, rowH = rows.length ? Math.min(30, (area * 0.55) / rows.length) : 0;
+            const si = this._speedInfo(), hs = this._hrStats(), pw = this._sensorStats('pow'), cd = this._sensorStats('cad'), tp = this._tempStats(), ts = this._timeStats();
+            // Media y máximo: los mismos cálculos que en la portada y en cada sección (no los de los puntos dibujados).
+            if (si && ts) rows.push([W.speed + ' (km/h)', si.v, [0, 130, 170], ts.avgMoving * 3.6, ts.max * 3.6, 1]);
+            if (hs) rows.push([W.hr, hs.sm, [214, 40, 90], hs.avg, hs.max, 0]);
+            if (pw) rows.push([W.pow + ' (W)', pw.sm, [230, 140, 0], pw.avg, pw.max, 0]);
+            if (cd) rows.push([W.cad + ' (rpm)', cd.sm, [130, 90, 200], cd.avg, cd.max, 0]);
+            if (tp) rows.push([W.temp + ' (°C)', tp.sm, [200, 60, 50], tp.avg, tp.max, 1]);
+            const area = 168, rowH = rows.length ? Math.min(30, (area * 0.55) / rows.length) : 0;
             const H = area - rows.length * (rowH + 7);
-            const f = u.frame(x, 24, w, H, prof.total, prof.min, prof.max, null, 20);
+            const f = u.frame(x, 27, w, H, prof.total, prof.min, prof.max, null, 20);   // los números de subida van encima del marco
             this._pdfArea(doc, f, prof, 0, prof.total, w);
             const tag = (d, label, color, yy) => {
                 doc.setFillColor(color[0], color[1], color[2]); doc.circle(f.xOf(d), yy, 2.1, 'F');
                 font(6, true); ink([255, 255, 255]); text(label, f.xOf(d), yy + 0.8, { align: 'center' });
             };
             this._getClimbs(prof).forEach((c, k) => {
-                doc.setDrawColor(230, 120, 0); doc.setLineWidth(1); doc.line(f.xOf(c.d0), 25, f.xOf(c.d1), 25);
-                tag((c.d0 + c.d1) / 2, String(k + 1), [230, 120, 0], 28);
+                doc.setDrawColor(230, 120, 0); doc.setLineWidth(1); doc.line(f.xOf(c.d0), 19.8, f.xOf(c.d1), 19.8);
+                tag((c.d0 + c.d1) / 2, String(k + 1), [230, 120, 0], 22.8);
             });
             const tx = this._timeExtras();
             ((tx && tx.stops) || []).forEach((st, k) => tag(st.dist, String(k + 1), [90, 100, 110], f.bottom - 2.8));
@@ -6420,22 +6490,20 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 doc.setFillColor(30, 34, 38); doc.circle(px, py, 0.9, 'F');
                 font(7, true); ink(u.DARK); text(Math.round(prof.ele[i]) + ' m', clamp(px, x + 8, x + w - 8), i === top ? py - 1.8 : py - 2.5, { align: 'center' });
             });
-            let y = f.bottom + 7;
-            if (tx && tx.stops.length) { font(6.5, false); ink(u.GRAY); text(W.stops + ': ' + tx.stops.length, x + w, y - 3.3, { align: 'right' }); }
-            rows.forEach(([name, arr, color]) => {
-                let lo = Infinity, hi = -Infinity, max = -Infinity, sum = 0, q = 0;
+            let y = f.bottom + 10;   // deja sitio al eje de km
+            rows.forEach(([name, arr, color, avg, max, dec]) => {
+                let lo = Infinity, hi = -Infinity, q = 0;
                 const step = Math.max(1, Math.floor(prof.n / 700)), pts = [];
                 for (let i = 0; i < prof.n; i += step) {
                     const v = arr[i]; if (!Number.isFinite(v)) continue;
-                    pts.push([prof.dist[i], v]); sum += v; q++;
+                    pts.push([prof.dist[i], v]); q++;
                     if (v < lo) lo = v; if (v > hi) hi = v;
                 }
                 if (q < 2) return;
-                max = hi;
                 if (hi - lo < 1) { hi += 1; lo -= 1; }
                 const yOf = (v) => y + rowH - ((v - lo) / (hi - lo)) * rowH;
                 doc.setDrawColor(220, 226, 229); doc.setLineWidth(0.2); doc.rect(x, y, w, rowH, 'S');
-                font(7, true); ink(color); text(`${name} · ${comma((sum / q).toFixed(1))} / max ${comma(max.toFixed(1))}`, x, y - 1.2);
+                font(7, true); ink(color); text(`${name} · ${comma(avg.toFixed(dec))} / ${/^(es|pt)$/.test(u.lang) ? 'máx.' : 'max'} ${comma(max.toFixed(dec))}`, x, y - 1.2);
                 font(6, false); ink(u.GRAY); text(String(Math.round(hi)), x - 1.5, y + 2, { align: 'right' }); text(String(Math.round(lo)), x - 1.5, y + rowH, { align: 'right' });
                 doc.setDrawColor(color[0], color[1], color[2]); doc.setLineWidth(0.35);
                 for (let i = 0; i < pts.length - 1; i++) doc.line(f.xOf(pts[i][0]), yOf(pts[i][1]), f.xOf(pts[i + 1][0]), yOf(pts[i + 1][1]));
