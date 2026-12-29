@@ -458,7 +458,7 @@ const PoiManager = {
         el.style.cssText = "position: fixed; top: calc(env(safe-area-inset-top, 0px) + 66px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); box-sizing: border-box; z-index: 21000; background: rgba(18,18,20,0.96); border: 1.5px solid #00e5ff; border-radius: 14px; padding: 9px 10px 9px 13px; display: flex; align-items: center; gap: 8px; color: #fff; font-family: sans-serif; box-shadow: 0 6px 20px rgba(0,0,0,0.55);";
         el.innerHTML = `
             <div style="flex: 1; min-width: 0;">
-                <div style="font-size: 0.8rem; font-weight: bold; color: #00e5ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">✥ Moviendo «${this.escapeHtml(poi.name)}»</div>
+                <div style="font-size: 0.8rem; font-weight: bold; color: #00e5ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${this.ICO("expand", 13)} Moviendo «${this.escapeHtml(poi.name)}»</div>
                 <div id="poi-move-banner-sub" style="font-size: 0.72rem; color: #aaa; margin-top: 1px;">Arrastra el pin a su nueva posición</div>
             </div>
             <button id="poi-move-cancel" type="button" style="background: transparent; border: 1px solid rgba(255,255,255,0.3); color: #ddd; border-radius: 9px; padding: 8px 11px; font-size: 0.78rem; font-weight: bold; cursor: pointer; white-space: nowrap;">Cancelar</button>
@@ -1792,7 +1792,7 @@ const PoiManager = {
                 return `
                     <div style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px;">
                         <div style="display: flex; align-items: center; justify-content: space-between; font-size: 0.74rem; font-weight: bold; color: ${folder.color}; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 3px;">
-                            <span>📁 ${folder.label}</span>
+                            <span>${this.ICO("list", 12)} ${folder.label}</span>
                             <span style="font-size: 0.68rem; color: #888;">${filteredIcons.length}</span>
                         </div>
                         <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;">
@@ -1857,15 +1857,15 @@ const PoiManager = {
                         <div style="display: flex; flex-direction: column; gap: 4px;">
                             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
                                 <label style="font-size: 0.75rem; color: #aaa;">Notas o descripción (opcional):</label>
-                                ${this.parseOsmUid(poi.osmId) ? `<button id="btn-poi-enrich-osm" type="button" style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 7px; padding: 4px 9px; font-size: 0.72rem; font-weight: bold; cursor: pointer; white-space: nowrap;">${this.hasOsmData(poi) ? "✓ Datos OSM · Actualizar" : "✨ Enriquecer con OSM"}</button>` : ""}
+                                ${this.parseOsmUid(poi.osmId) ? `<button id="btn-poi-enrich-osm" type="button" style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 7px; padding: 4px 9px; font-size: 0.72rem; font-weight: bold; cursor: pointer; white-space: nowrap;">${this.hasOsmData(poi) ? "✓ Datos OSM · Actualizar" : this.ICO("global-research", 12) + " Enriquecer con OSM"}</button>` : ""}
                             </div>
                             <textarea id="poi-edit-desc" rows="${this.hasOsmData(poi) ? 7 : 2}" placeholder="Ej. Fuente con agua todo el año, desvío a la izquierda..." style="background: #09090b; border: 1px solid rgba(255,255,255,0.18); border-radius: 9px; color: #fff; padding: 7px 10px; font-size: 16px; outline: none; resize: vertical; font-family: sans-serif;">${this.escapeHtml(poi.description || "")}</textarea>
                         </div>
 
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.7rem; color: #999; background: rgba(255,255,255,0.03); padding: 7px 9px; border-radius: 8px;">
-                            <span>📍 ${poi.coords[1].toFixed(5)}, ${poi.coords[0].toFixed(5)}${Number.isFinite(poi.ele) ? ` · ${Math.round(poi.ele)} m` : ""}</span>
+                            <span>${this.ICO("marker", 12)} ${poi.coords[1].toFixed(5)}, ${poi.coords[0].toFixed(5)}${Number.isFinite(poi.ele) ? ` · ${Math.round(poi.ele)} m` : ""}</span>
                             <button id="btn-move-poi-on-map" type="button" style="background: rgba(0, 229, 255, 0.14); border: 1px solid rgba(0, 229, 255, 0.5); color: #00e5ff; border-radius: 7px; padding: 5px 10px; font-size: 0.74rem; font-weight: bold; cursor: pointer; white-space: nowrap;">
-                                ✥ Mover en el mapa
+                                ${this.ICO("expand", 12)} Mover en el mapa
                             </button>
                         </div>
 
@@ -1896,7 +1896,7 @@ const PoiManager = {
                                 Dirección / Giros (${totalTurnIcons})
                             </button>
                         </div>
-                        <input type="text" id="poi-catalog-search" placeholder="🔍 Buscar icono (ej. fuente, glorieta, girar izquierda...)" style="background: #09090b; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; color: #fff; padding: 7px 10px; font-size: 16px; outline: none;">
+                        <div style="position: relative; display: flex; color: #00e5ff;"><span style="position: absolute; left: 9px; top: 50%; transform: translateY(-50%); display: flex; pointer-events: none;">${this.ICO("search", 13)}</span><input type="text" id="poi-catalog-search" placeholder="Buscar icono (ej. fuente, glorieta, girar izquierda...)" style="width: 100%; box-sizing: border-box; background: #09090b; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px; color: #fff; padding: 7px 10px 7px 30px; font-size: 16px; outline: none;"></div>
                     </div>
                     <div id="poi-catalog-scroll-area" style="flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; margin: 10px 16px 14px; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 8px; background: rgba(0,0,0,0.25);">
                         ${buildCatalogHTML()}
@@ -2035,7 +2035,7 @@ const PoiManager = {
                     window.RoutePlanner?.showToast?.("Datos de OSM añadidos: revísalos y pulsa Guardar");
                 } catch (err) {
                     console.warn("Enriquecimiento OSM:", err);
-                    enrichBtn.textContent = this.hasOsmData(poi) ? "✓ Datos OSM · Actualizar" : "✨ Enriquecer con OSM";
+                    enrichBtn.innerHTML = this.hasOsmData(poi) ? "✓ Datos OSM · Actualizar" : this.ICO("global-research", 12) + " Enriquecer con OSM";
                     window.RoutePlanner?.showToast?.(`No se pudo consultar OSM: ${(err && err.message) || err}`);
                 } finally {
                     enrichBtn.disabled = false;
@@ -2217,6 +2217,12 @@ const PoiManager = {
     // ==========================================
     // SUBPESTAÑAS FAVORITOS / PAPELERA
     // ==========================================
+    // Icono de ui-icons/ pintado con el color del texto que lo rodea (sustituye a los emojis)
+    ICO(name, size = 13) {
+        const u = `url(ui-icons/fi-rr-${name}.svg) center / contain no-repeat`;
+        return `<span aria-hidden="true" style="display: inline-block; width: ${size}px; height: ${size}px; vertical-align: -2px; flex-shrink: 0; background-color: currentColor; -webkit-mask: ${u}; mask: ${u};"></span>`;
+    },
+
     STAR_SVG(filled, size = 16) {
         return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${filled ? "#ffc107" : "none"}" stroke="${filled ? "#ffc107" : "#aaa"}" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2.5 14.9 8.7 21.5 9.5 16.6 14.1 17.9 20.8 12 17.5 6.1 20.8 7.4 14.1 2.5 9.5 9.1 8.7"></polygon></svg>`;
     },
@@ -2377,10 +2383,10 @@ const PoiManager = {
             </div>
 
             <div style="position: relative; display: flex; flex-direction: column; gap: 4px;">
-                <input type="text" id="poi-quick-nominatim-input" placeholder="🔍 Buscar lugar en Nominatim para crear POI..." style="
+                <div style="position: relative; display: flex; color: #00e5ff;"><span style="position: absolute; left: 9px; top: 50%; transform: translateY(-50%); display: flex; pointer-events: none;">${this.ICO("search", 13)}</span><input type="text" id="poi-quick-nominatim-input" placeholder="Buscar lugar en Nominatim para crear POI..." style="
                     width: 100%; box-sizing: border-box; background: #09090b; border: 1px solid rgba(255,255,255,0.16);
-                    border-radius: 7px; color: #fff; padding: 6px 8px; font-size: 0.75rem; outline: none;
-                ">
+                    border-radius: 7px; color: #fff; padding: 6px 8px 6px 28px; font-size: 0.75rem; outline: none;
+                "></div>
                 <div id="poi-quick-nominatim-results" style="
                     display: none; flex-direction: column; max-height: 150px; overflow-y: auto;
                     background: #0d0d10; border: 1px solid rgba(0,229,255,0.35); border-radius: 8px;
@@ -2630,8 +2636,8 @@ const PoiManager = {
                     <span style="font-size: 0.72rem; color: #aaa;">${selCount} sel.</span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 5px;">
-                    ${osmSelCount > 0 ? `<button type="button" id="poi-bulk-osm-selected" ${this._osmBusy ? "disabled" : ""} style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">✨ OSM (${osmSelCount})</button>` : ""}
-                    <button type="button" id="poi-bulk-fav-selected" ${selCount === 0 ? "disabled" : ""} style="background: rgba(255, 193, 7, ${selCount > 0 ? "0.16" : "0.04"}); border: 1px solid ${selCount > 0 ? "#ffc107" : "rgba(255,255,255,0.1)"}; color: ${selCount > 0 ? "#ffc107" : "#666"}; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: ${selCount > 0 ? "pointer" : "default"};">${favAllSel ? "Quitar ★" : "★ Favoritos"} (${selCount})</button>
+                    ${osmSelCount > 0 ? `<button type="button" id="poi-bulk-osm-selected" ${this._osmBusy ? "disabled" : ""} style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">${this.ICO("global-research", 11)} OSM (${osmSelCount})</button>` : ""}
+                    <button type="button" id="poi-bulk-fav-selected" ${selCount === 0 ? "disabled" : ""} style="background: rgba(255, 193, 7, ${selCount > 0 ? "0.16" : "0.04"}); border: 1px solid ${selCount > 0 ? "#ffc107" : "rgba(255,255,255,0.1)"}; color: ${selCount > 0 ? "#ffc107" : "#666"}; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: ${selCount > 0 ? "pointer" : "default"};">${favAllSel ? "Quitar " : ""}${this.STAR_SVG(selCount > 0, 11)}${favAllSel ? "" : " Favoritos"} (${selCount})</button>
                     <button type="button" id="poi-bulk-delete-selected" ${selCount === 0 ? "disabled" : ""} style="background: ${selCount > 0 ? "rgba(255, 59, 48, 0.18)" : "rgba(255,255,255,0.04)"}; border: 1px solid ${selCount > 0 ? "#ff3b30" : "rgba(255,255,255,0.1)"}; color: ${selCount > 0 ? "#ff3b30" : "#666"}; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: ${selCount > 0 ? "pointer" : "default"};">
                         Borrar (${selCount})
                     </button>
@@ -2675,7 +2681,7 @@ const PoiManager = {
             bulkBar.innerHTML = `
                 <span style="font-size: 0.72rem; color: #999;">Gestión en lote</span>
                 <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
-                    ${osmPending > 0 ? `<button type="button" id="poi-bulk-osm-all" ${this._osmBusy ? "disabled" : ""} style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">✨ Enriquecer OSM (${osmPending})</button>` : ""}
+                    ${osmPending > 0 ? `<button type="button" id="poi-bulk-osm-all" ${this._osmBusy ? "disabled" : ""} style="background: rgba(255, 171, 64, 0.14); border: 1px solid rgba(255, 171, 64, 0.5); color: #ffab40; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">${this.ICO("global-research", 11)} Enriquecer OSM (${osmPending})</button>` : ""}
                     <button type="button" id="poi-bulk-enter-select" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.16); color: #ddd; border-radius: 6px; padding: 4px 8px; font-size: 0.71rem; font-weight: bold; cursor: pointer;">
                         Seleccionar
                     </button>

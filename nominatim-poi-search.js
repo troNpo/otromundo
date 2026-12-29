@@ -1163,9 +1163,11 @@ const NominatimPoiSearch = {
         });
         card.appendChild(h("button", {
             type: "button", onclick: () => this.openSheet("cats"),
-            style: "width:100%; background:rgba(255,171,64,0.14); border:1px dashed #ffab40; color:#ffab40; border-radius:8px; padding:7px 10px; font-size:0.79rem; font-weight:bold; cursor:pointer;",
-            text: "🔎 Explorar POIs de OpenStreetMap"
-        }));
+            style: "width:100%; background:rgba(255,171,64,0.14); border:1px dashed #ffab40; color:#ffab40; border-radius:8px; padding:7px 10px; font-size:0.79rem; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:7px;"
+        },
+            h("span", { "aria-hidden": "true", style: "display:inline-block; width:14px; height:14px; flex-shrink:0; background-color:currentColor; -webkit-mask:url(ui-icons/fi-rr-global-research.svg) center/contain no-repeat; mask:url(ui-icons/fi-rr-global-research.svg) center/contain no-repeat;" }),
+            h("span", { text: "Explorar POIs de OpenStreetMap" })
+        ));
         if (this.results.length) {
             card.appendChild(h("div", { style: "display:flex; gap:6px;" },
                 h("button", {
@@ -1535,7 +1537,7 @@ const NominatimPoiSearch = {
             },
                 h("img", { src: "pois_otromundo/" + it.i, width: "18", height: "21", alt: "", style: "object-fit:contain; flex-shrink:0;" }),
                 h("span", { style: "flex:1;", text: it.l }),
-                it.w ? h("span", { title: "Suele no tener nombre en OSM: pocos resultados", style: "font-size:0.74rem; color:#eab308; flex-shrink:0;", text: "⚠" }) : null,
+                it.w ? h("span", { title: "Suele no tener nombre en OSM: pocos resultados", style: "display:flex; color:#eab308; flex-shrink:0;" }, h("span", { "aria-hidden": "true", style: "display:inline-block; width:12px; height:12px; flex-shrink:0; background-color:currentColor; -webkit-mask:url(ui-icons/fi-rr-danger-sign.svg) center/contain no-repeat; mask:url(ui-icons/fi-rr-danger-sign.svg) center/contain no-repeat;" })) : null,
                 nQ > 1 ? h("span", { style: "font-size:0.66rem; color:#777; flex-shrink:0;", text: `${nQ} consultas` }) : null
             ));
         });
@@ -1588,7 +1590,7 @@ const NominatimPoiSearch = {
             wrap.appendChild(h("div", { style: "background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.1); border-radius:9px; padding:9px 10px; display:flex; flex-direction:column; gap:5px;" },
                 h("div", { style: "font-size:0.74rem; color:#aaa;", text: "Busca puntos con nombre dentro del rectángulo visible del mapa." }),
                 subhead("Cómo maneja los datos"),
-                bullet("Solo elementos con nombre", "Nominatim únicamente devuelve objetos etiquetados con nombre en OpenStreetMap. En categorías con ⚠ (fuentes, merenderos, refugios sin nombre) es normal que salgan pocos."),
+                bullet("Solo elementos con nombre", "Nominatim únicamente devuelve objetos etiquetados con nombre en OpenStreetMap. En categorías marcadas con el aviso amarillo (fuentes, merenderos, refugios sin nombre) es normal que salgan pocos."),
                 bullet("Etiqueta + topónimo", "En relieve, miradores, fuentes, refugios y patrimonio combina etiquetas OSM con palabras clave (Cerro, Collado, Mirador, Fuente, Refugio, Castillo, Ermita...) filtradas para evitar calles o negocios."),
                 bullet("Resultados acumulativos", "Al desplazar el mapa y pulsar «Actualizar vista», los nuevos hallazgos se suman a la lista sin duplicados hasta que pulses «Limpiar»."),
                 subhead("Consejos de uso"),

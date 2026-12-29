@@ -2,7 +2,7 @@
 // HELP-DATA.JS - Textos de la ayuda contextual («?») de cada panel
 // ==========================================
 // Cada clave es un panel: 'general' (Opciones de ruta: pantalla principal y gestos), 'profiles' (perfil de enrutamiento),
-// 'actions' (pestaña Acciones de Gestión de Ruta). help-modal.js decide qué clave abre cada «?».
+// 'points', 'segments', 'actions' y 'pois' (pestañas de Gestión de Ruta). help-modal.js decide qué clave abre cada «?».
 // Formato (el mismo de guide-data.js): { title, sections: [ { isHeader, icon, title } | { icon, title, desc } ] }.
 // Para añadir un panel: crear aquí su clave y registrarla en TARGETS de help-modal.js. Solo texto plano en 'desc'.
 window.PLANNER_HELP_DATA = {
@@ -122,6 +122,81 @@ window.PLANNER_HELP_DATA = {
         "desc": "Solo cambia lo que ves: muestra únicamente los marcadores de inicio y final. No modifica la ruta." },
       { "icon": "ui-icons/fi-rr-trash.svg", "title": "Eliminar puntos intermedios",
         "desc": "Une todos los tramos en uno solo y deja inicio y final, sin cambiar el trazado actual. Si los tramos tienen perfiles distintos te pide cuál asignar. Puedes deshacerlo durante 8 segundos." }
+    ]
+  },
+
+  "points": {
+    "title": "Puntos de la ruta",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-list-timeline.svg", "title": "Cada punto" },
+      { "icon": "ui-icons/fi-rr-marker.svg", "title": "Número y nombre",
+        "desc": "El número indica el orden de paso. Toca el nombre para cambiarlo. Los que no renombres se llaman solos: Inicio, Punto de paso y Final." },
+      { "icon": "ui-icons/fi-rr-list.svg", "title": "Cambiar el orden",
+        "desc": "Las flechas suben o bajan el punto en la lista y la ruta se recalcula con el nuevo orden." },
+      { "icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Centrar",
+        "desc": "Lleva el mapa hasta ese punto." },
+      { "icon": "ui-icons/fi-rr-trash.svg", "title": "Borrar",
+        "desc": "Quita el punto y recalcula la ruta. Para recuperarlo, usa el botón de deshacer junto al candado (con el candado abierto)." }
+    ]
+  },
+
+  "segments": {
+    "title": "Segmentos de la ruta",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-route.svg", "title": "Cada segmento" },
+      { "icon": "ui-icons/fi-rr-pencil.svg", "title": "Nombre y editor",
+        "desc": "Un segmento es el tramo entre dos puntos seguidos. Toca su nombre para cambiarlo. El botón del lápiz abre el editor de track con ese tramo ya marcado." },
+      { "icon": "ui-icons/fi-rr-settings-sliders.svg", "title": "Color",
+        "desc": "El selector de color cambia cómo se dibuja ese tramo en el mapa." },
+      { "icon": "ui-icons/fi-rr-user-roadmap.svg", "title": "Perfil del tramo",
+        "desc": "Cambia el perfil solo de ese tramo y recalcula la ruta. Así puedes, por ejemplo, ir en bici hasta un punto y seguir a pie." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-list-check.svg", "title": "Unir tramos" },
+      { "icon": "ui-icons/fi-rr-list-check.svg", "title": "Seleccionar",
+        "desc": "Marca dos o más tramos seguidos y pulsa «Unir». «Unir todos» los une de una vez." },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Qué hace la unión",
+        "desc": "El trazado no cambia ni se recalcula: se quitan los puntos intermedios (los POIs se conservan). Si los perfiles son distintos te pide cuál asignar." },
+      { "icon": "ui-icons/fi-rr-lock.svg", "title": "Tramo unido: trazado fijado",
+        "desc": "Conserva su trazado mientras no muevas sus extremos ni cambies su perfil." },
+      { "icon": "ui-icons/fi-rr-rotate-reverse.svg", "title": "Deshacer la unión",
+        "desc": "Durante 8 segundos aparece el botón «Deshacer»." }
+    ]
+  },
+
+  "pois": {
+    "title": "Puntos de interés (POIs)",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-map-marker-plus.svg", "title": "Qué son" },
+      { "icon": "ui-icons/fi-rr-map-marker-plus.svg", "title": "POI",
+        "desc": "Un lugar que quieres señalar (fuente, cima, mirador, giro...). No cambia la ruta salvo que tú lo integres en ella. Arriba eliges entre Mis POIs, Favoritos y Papelera." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-square-plus.svg", "title": "Crear" },
+      { "icon": "ui-icons/fi-rr-square-plus.svg", "title": "En el centro del mapa",
+        "desc": "Crea el POI en la retícula central y abre su ficha." },
+      { "icon": "ui-icons/fi-rr-location-arrow.svg", "title": "Coordenadas o enlace geo:",
+        "desc": "Pega «latitud, longitud», un enlace geo: o un enlace de mapa con coordenadas y pulsa «Ir»." },
+      { "icon": "ui-icons/fi-rr-search.svg", "title": "Buscar un lugar",
+        "desc": "Escribe al menos 4 letras (o 3 y pulsa Intro). Toca un resultado para verlo en el mapa o «+ POI» para guardarlo directamente." },
+      { "icon": "ui-icons/fi-rr-global-research.svg", "title": "Explorar POIs de OpenStreetMap",
+        "desc": "Busca por categorías (cimas, fuentes, refugios, patrimonio...) en la zona visible del mapa. Solo encuentra lugares que tienen nombre en OpenStreetMap. Acerca el mapa y ponlo sin inclinación; cada resultado se guarda con «+»." },
+      { "icon": "ui-icons/fi-rr-file-upload.svg", "title": "Waypoints importados",
+        "desc": "Si importas un GPX o KML con varios waypoints, aparece un aviso para pasarlos todos a POIs." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-list-timeline.svg", "title": "Cada POI" },
+      { "icon": "ui-icons/fi-rr-star.svg", "title": "Estrella",
+        "desc": "Lo marca como favorito: se guarda en Favoritos aunque lo borres o vacíes la lista." },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Integrar en la ruta",
+        "desc": "La ruta pasa a tener que pasar por ese punto. Púlsalo de nuevo para sacarlo del trazado. Con ruta calculada verás su kilómetro o a cuánto queda del trazado." },
+      { "icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Centrar",
+        "desc": "Lleva el mapa hasta el POI." },
+      { "icon": "ui-icons/fi-rr-pencil.svg", "title": "Editar",
+        "desc": "Abre la ficha: nombre, icono, notas, incluirlo en la ruta, moverlo en el mapa (termina con «Listo») o eliminarlo. También se abre tocando el POI." },
+      { "icon": "ui-icons/fi-rr-trash.svg", "title": "Eliminar",
+        "desc": "Los que no son favoritos van a la Papelera, donde se guardan 30 días (máximo 100)." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-tools.svg", "title": "Opciones de la lista" },
+      { "icon": "ui-icons/fi-rr-eye.svg", "title": "Mostrar nombres siempre",
+        "desc": "Si está desactivado, el nombre aparece al acercar la diana o el ratón al POI." },
+      { "icon": "ui-icons/fi-rr-list-check.svg", "title": "Gestión en lote",
+        "desc": "«Seleccionar» marca varios para añadirlos a favoritos o borrarlos. «Vaciar todos» borra la lista, pidiendo confirmación." },
+      { "icon": "ui-icons/fi-rr-global-research.svg", "title": "Enriquecer con OSM",
+        "desc": "En los POIs que vienen de OpenStreetMap, añade a las notas los datos disponibles del lugar." }
     ]
   }
 };
