@@ -5221,6 +5221,20 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             }
         }
 
+        // Dónde poner el número de cada subida en el mapa o croquis: hacia la mitad y, si taparía otra marca, algo antes o después.
+        _climbBadges(prof, project, gap, taken = []) {
+            if (!prof || !prof.hasEle) return [];
+            const placed = taken.slice();
+            return this._getClimbs(prof).map((c, k) => {
+                const at = (f) => { const p = prof.coords[Math.min(prof.n - 1, ceilIdx(prof.dist, c.d0 + f * c.len))]; return project(p); };
+                const free = (q) => placed.every((u) => Math.hypot(u[0] - q[0], u[1] - q[1]) >= gap);
+                let q = at(0.5);
+                for (const f of [0.5, 0.3, 0.7, 0.15, 0.85]) { const t = at(f); if (free(t)) { q = t; break; } }
+                placed.push(q);
+                return { n: k + 1, x: q[0], y: q[1] };
+            });
+        }
+
         _cropMapCanvas(map) {
             const canvas = map.getCanvas();
             const rx = canvas.width / canvas.clientWidth, ry = canvas.height / canvas.clientHeight;
@@ -5249,14 +5263,26 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const R = 9 * rx * scale;
             ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
             ctx.font = `bold ${R * 1.15}px sans-serif`;
+            const toCanvas = (c) => { const q = map.project([c[0], c[1]]); return [q.x * rx * scale, (q.y - topH) * ry * scale]; };
+            const taken = [];
             (this.planner.points || []).forEach((pt, k) => {
-                const q = map.project([pt.coords[0], pt.coords[1]]);
-                const cx = q.x * rx * scale, cy = (q.y - topH) * ry * scale;
+                const [cx, cy] = toCanvas(pt.coords);
+                taken.push([cx, cy]);
                 if (cx < -R || cy < -R || cx > w + R || cy > h + R) return;
                 ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2);
                 ctx.fillStyle = '#121212'; ctx.fill();
                 ctx.lineWidth = R * 0.2; ctx.strokeStyle = ACCENT; ctx.stroke();
                 ctx.fillStyle = '#ffffff'; ctx.fillText(String(k + 1), cx, cy + R * 0.05);
+            });
+            // Números de las subidas destacadas (los mismos de la tabla y de las fichas).
+            const Rc = 11 * rx * scale;
+            ctx.font = `bold ${Rc * 1.25}px sans-serif`;
+            this._climbBadges(this._prof, toCanvas, Rc * 2.1, taken).forEach((b) => {
+                if (b.x < -Rc || b.y < -Rc || b.x > w + Rc || b.y > h + Rc) return;
+                ctx.beginPath(); ctx.arc(b.x, b.y, Rc, 0, Math.PI * 2);
+                ctx.fillStyle = '#e67800'; ctx.fill();
+                ctx.lineWidth = Rc * 0.22; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+                ctx.fillStyle = '#ffffff'; ctx.fillText(String(b.n), b.x, b.y + Rc * 0.07);
             });
             return { url: off.toDataURL('image/jpeg', 0.85), w, h };
         }
@@ -6106,6 +6132,11 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 font(6, false); ink(GRAY);
                 doc.splitTextToSize(pdfText(this._mapAttribution(L)), CW).forEach((ln) => { doc.text(ln, M, y); y += 2.7; });
                 y += 1;
+                if (prof.hasEle && this._getClimbs(prof).length) {
+                    const note = { es: 'Números naranjas: subidas destacadas.', en: 'Orange numbers: main climbs.', fr: 'Numéros orange : montées principales.',
+                        de: 'Orange Zahlen: wichtigste Anstiege.', pt: 'Números laranja: principais subidas.', it: 'Numeri arancioni: salite principali.' };
+                    text(note[lang] || note.es, M, y); y += 2.7;
+                }
             } else {
                 this._pdfSketch(doc, M, y, CW, 62, prof, { fill, stroke, ink, font, text, col, ACC, GRAY }, L);
                 y += 64;
@@ -6167,7 +6198,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             // ---------- perfil de elevación ----------
             if (prof.hasEle) {
                 const room = BOT - y - 23;   // si cabe algo más bajo en la página actual (la portada), se ajusta
-                const H = room >= 34 && room < 52 ? room : 52;
+                const H = room >= 30 && room < 52 ? room : 52;
                 ensure(H + 22);
                 section(L.secElevation);
                 const cx = M + 9, cw = CW - 11;
@@ -6690,6 +6721,10 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             const a = prof.coords[0], b = prof.coords[prof.n - 1];
             u.fill([60, 170, 90]); doc.circle(px(a), py(a), 1.5, 'F');
             u.fill([220, 70, 60]); doc.circle(px(b), py(b), 1.5, 'F');
+            this._climbBadges(prof, (c) => [px(c), py(c)], 4.6).forEach((m) => {
+                u.fill([230, 120, 0]); doc.circle(m.x, m.y, 2.1, 'F');
+                u.font(6, true); u.ink([255, 255, 255]); u.text(String(m.n), m.x, m.y + 0.8, { align: 'center' });
+            });
             u.font(6.5, false); u.ink(u.GRAY);
             u.text(t.sketchNote, x + 3, y + h - 2.5);
         }
