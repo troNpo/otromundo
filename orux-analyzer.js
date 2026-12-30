@@ -1946,7 +1946,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-band.ox-prof{grid-template-columns:96px 1fr 112px}
 .ox-pdf{flex:0 0 auto;background:rgba(255,255,255,.05);color:${ACCENT};border:1px solid rgba(${ACCENT_RGB},.5);border-radius:8px;padding:8px 12px;font-size:.78rem;font-weight:bold;cursor:pointer}
 .ox-pdf:disabled{opacity:.5}
-.ox-pdf-bar{position:fixed;left:10px;right:10px;z-index:9100;display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:rgba(18,18,20,.97);
+.ox-pdf-bar{position:fixed;left:10px;right:10px;z-index:9100;max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);overflow-y:auto;box-sizing:border-box;display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:rgba(18,18,20,.97);
   border:1px solid rgba(${ACCENT_RGB},.65);border-radius:12px;padding:8px 10px;font:600 .78rem sans-serif;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.5)}
 .ox-pdf-bar .msg{flex:1;min-width:0}
 .ox-pdf-bar .nm{flex:1 1 100%;display:flex;align-items:center;gap:4px;order:2}
@@ -2065,6 +2065,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-z-layers{flex-shrink:0;display:flex;gap:6px}
 .ox-zoom .ox-z-layers button{flex:1 1 0;min-width:0;height:32px;padding:0 2px;font-size:.74rem;white-space:nowrap;background:rgba(255,255,255,.05);color:#bbb;border:1px solid rgba(255,255,255,.14);border-radius:999px}
 .ox-zoom .ox-z-layers button.active{color:var(--c);border-color:var(--c);background:rgba(255,255,255,.1)}
+.ox-zoom .ox-z-layers button[data-m]{font-weight:bold;border-color:rgba(255,255,255,.4)}
 .ox-z-main{position:relative;flex:1;min-height:0}
 .ox-z-main svg,.ox-z-mini svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .ox-z-foot{flex-shrink:0;display:flex;flex-direction:column;gap:8px}
@@ -3418,11 +3419,20 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
 
             const bar = el.querySelector('.ox-z-layers');
             if (cmp) bar.classList.add('ox-z-wrap');   // hasta ocho gráficas: en varias filas
-            if (!layers.length) bar.style.display = 'none';
-            bar.innerHTML = layers.map((l) => `<button type="button" data-l="${l.k}" style="--c:${l.color}">${l.short}</button>`).join('');
+            if (!layers.length && cmp) bar.style.display = 'none';
+            bar.innerHTML = (cmp ? '' : '<button type="button" data-m="1" style="--c:#fff" aria-pressed="false">⟷ Medir</button>')
+                + layers.map((l) => `<button type="button" data-l="${l.k}" style="--c:${l.color}">${l.short}</button>`).join('');
             const syncBar = () => bar.querySelectorAll('[data-l]').forEach((b) => b.classList.toggle('active', Z.on.includes(b.dataset.l)));
             syncBar();
             bar.addEventListener('click', (e) => {
+                const m = e.target.closest('[data-m]');
+                if (m) {
+                    Z.measuring = !Z.measuring; Z.meas = null; Z.drag = null;
+                    m.classList.toggle('active', Z.measuring);
+                    m.setAttribute('aria-pressed', String(Z.measuring));
+                    this._zoomDraw();
+                    return;
+                }
                 const b = e.target.closest('[data-l]');
                 if (!b) return;
                 const k = b.dataset.l;
@@ -3499,8 +3509,17 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                     Z.curBefore = Z.cur;
                     const k = e.target && e.target.getAttribute ? e.target.getAttribute('data-climb') : null;
                     Z.tap = k != null ? { k: +k, x: p.x, y: p.y } : null;   // sobre un número de subida: se decide al levantar
-                    if (!Z.tap) { Z.cur = dAt(p.x); this._zoomSchedule(); }
-                } else { Z.tap = null; Z.multi = true; Z.cur = Z.curBefore; startPinch(); this._zoomSchedule(); }  // el primer dedo no mueve el cursor al hacer zoom
+                    Z.measBefore = Z.meas ? { a: Z.meas.a, b: Z.meas.b } : null;
+                    if (!Z.tap && Z.measuring) {
+                        const d = dAt(p.x);
+                        // Cerca de A o B (24 px) se ajusta ese punto; en otro sitio empieza una medida nueva.
+                        const near = (k) => Z.meas ? Math.abs(Z.geo.pl + ((Z.meas[k] - Z.z0) / (Z.z1 - Z.z0)) * Z.geo.pw - p.x) : Infinity;
+                        const na = near('a'), nb = near('b');
+                        if (Math.min(na, nb) <= 24) Z.drag = na < nb ? 'a' : 'b';
+                        else { Z.meas = { a: d, b: d }; Z.drag = 'b'; }
+                        this._zoomSchedule();
+                    } else if (!Z.tap) { Z.cur = dAt(p.x); this._zoomSchedule(); }
+                } else { Z.tap = null; Z.multi = true; Z.cur = Z.curBefore; Z.meas = Z.measBefore; Z.drag = null; startPinch(); this._zoomSchedule(); }  // el primer dedo no mueve el cursor al hacer zoom
             };
             const move = (e) => {
                 if (!Z.pts.has(e.pointerId)) return;
@@ -3515,7 +3534,9 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 } else if (!Z.multi) {
                     if (Z.tap && Math.hypot(p.x - Z.tap.x, p.y - Z.tap.y) < 12) return;
                     Z.tap = null;
-                    Z.cur = dAt(p.x); this._zoomSchedule();
+                    if (Z.measuring) { if (Z.meas && Z.drag) Z.meas[Z.drag] = dAt(p.x); }
+                    else Z.cur = dAt(p.x);
+                    this._zoomSchedule();
                 }
             };
             const up = (e) => {
@@ -3767,7 +3788,22 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             });
 
             let cursor = '';
-            if (c) {
+            if (Z.measuring) {
+                if (Z.meas) {
+                    const lo = Math.min(Z.meas.a, Z.meas.b), hi = Math.max(Z.meas.a, Z.meas.b);
+                    if (hi > z0 && lo < z1) {
+                        const xa = g.xOf(Math.max(lo, z0)), xb = g.xOf(Math.min(hi, z1));
+                        cursor += `<rect x="${xa.toFixed(1)}" y="${g.pt}" width="${Math.max(1, xb - xa).toFixed(1)}" height="${g.ph}" fill="rgba(255,255,255,.14)"/>`;
+                    }
+                    [['A', lo], ['B', hi]].forEach(([name, d], q) => {
+                        if (d < z0 || d > z1) return;
+                        const x = X(d), y = base - 12 - q * 20;
+                        cursor += `<line x1="${x}" x2="${x}" y1="${g.pt}" y2="${base}" stroke="#fff" stroke-width="1.4"/>`
+                            + `<circle cx="${x}" cy="${Y(this._zoomAt(d).ele)}" r="5" fill="#fff" stroke="#121214" stroke-width="2"/>`
+                            + `<circle cx="${x}" cy="${y}" r="9" fill="#fff"/><text x="${x}" y="${y + 3.8}" text-anchor="middle" font-size="11" font-weight="bold" fill="#111">${name}</text>`;
+                    });
+                } else cursor = `<text x="${((g.pl + W - g.pr) / 2).toFixed(1)}" y="${g.pt + 34}" text-anchor="middle" font-size="11" fill="#fff" stroke="#121214" stroke-width="3" paint-order="stroke">Arrastra de A a B para medir</text>`;
+            } else if (c) {
                 cursor = `<line x1="${X(c.d)}" x2="${X(c.d)}" y1="${g.pt}" y2="${base}" stroke="#fff" stroke-width="1.2" stroke-dasharray="3 2"/>`
                     + dots + `<circle cx="${X(c.d)}" cy="${Y(c.ele)}" r="5.5" fill="${ACCENT}" stroke="#fff" stroke-width="2"/>`;
             } else {
@@ -3777,7 +3813,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
             svg.innerHTML = `<defs>${defs}</defs>${grid}${bands}${body}${lines}${marks}${cursor}${badges}`;
 
-            this._zoomTexts(c);
+            this._zoomTexts(Z.measuring ? null : c);
             this._zoomMini();
         }
 
@@ -3887,6 +3923,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             }
 
             const info = Z.el.querySelector('.ox-z-info');
+            if (Z.measuring) { this._zoomMeasInfo(info); return; }
             if (Z.compact) {
                 // Una sola línea: lo básico y las capas activas.
                 if (!c) { info.innerHTML = '<span class="ox-z-hint">Toca la gráfica para ver los datos</span>'; return; }
@@ -3952,6 +3989,35 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 + (Z.cur != null ? `<line x1="${X(Z.cur).toFixed(1)}" x2="${X(Z.cur).toFixed(1)}" y1="0" y2="${H}" stroke="#fff"/>` : '');
         }
 
+        // Datos del tramo A-B (mismos cálculos que "Medir" en la gráfica normal). Las casillas son fijas para que
+        // la gráfica no cambie de altura mientras se arrastra.
+        _zoomMeasInfo(info) {
+            const Z = this._zm, prof = this._prof, m = Z.meas;
+            const times = this._timeStats() ? this.planner.times : null;
+            let v = null;
+            if (m && Math.abs(m.b - m.a) >= 1) {
+                const lo = Math.min(m.a, m.b), hi = Math.max(m.a, m.b);
+                const ia = floorIdx(prof.dist, lo), ib = Math.min(prof.n - 1, Math.max(ia + 1, ceilIdx(prof.dist, hi)));
+                const gl = this._gainLoss(prof.ele, ia, ib, 2), span = prof.dist[ib] - prof.dist[ia];
+                const avg = span > 0 ? ((prof.ele[ib] - prof.ele[ia]) / span) * 100 : 0;
+                let mx = -Infinity;
+                for (let k = ia; k <= ib; k++) if (prof.slope[k] > mx) mx = prof.slope[k];
+                const elapsed = times && Number.isFinite(times[ia]) && Number.isFinite(times[ib]) ? (times[ib] - times[ia]) / 1000 : 0;
+                const moving = elapsed > 0 ? this._movingBetween(ia, ib) : 0;
+                const hr = this._hrRange(ia, ib);
+                v = { dist: fmtKm(hi - lo), up: '+' + Math.round(gl.up) + ' m', down: '−' + Math.round(gl.down) + ' m', avg, mx,
+                    time: elapsed > 0 ? fmtDur(elapsed) : '—', speed: moving > 0 ? comma((span / moving * 3.6).toFixed(1)) : '—', hr: hr ? Math.round(hr.avg) + ' ppm' : null };
+            }
+            const cell = (label, val, col) => `<div><small>${label}</small><b style="color:${col || '#eee'}">${val}</b></div>`;
+            let h = cell('Distancia', v ? v.dist : '—') + cell('Sube', v ? v.up : '—', '#81c784') + cell('Baja', v ? v.down : '—', '#ff8a65')
+                + cell('Pend. media', v ? fmtPct(v.avg, true) : '—', v ? BANDS[bandOf(v.avg)].color : '');
+            if (Z.compact) { info.innerHTML = v ? `<b>${v.dist}</b><b style="color:#81c784">${v.up}</b><b style="color:#ff8a65">${v.down}</b><b>${fmtPct(v.avg, true)}</b>${times ? `<b>${v.time}</b>` : ''}` : '<span class="ox-z-hint">Arrastra de A a B para medir</span>'; return; }
+            h += cell('Pend. máx.', v ? fmtPct(v.mx, true) : '—');
+            if (times) h += cell('Tiempo', v ? v.time : '—') + cell('km/h', v ? v.speed : '—');
+            if (this._hrStats()) h += cell('Pulso medio', v && v.hr ? v.hr : '—', HR_COLOR);
+            info.innerHTML = h;
+        }
+
         // Al cerrar (apply): el cursor pasa a la gráfica normal y, si había zoom, el tramo visible se resalta en el mapa.
         _closeZoom(apply) {
             const Z = this._zm; if (!Z) return;
@@ -3971,8 +4037,10 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             // Las gráficas pequeñas de la pestaña se repintan con el mismo tramo y cursor.
             if (Z.cmp) { this._cmpSlide = Math.max(0, Z.layers.findIndex((l) => l.k === Z.on[0])); if (this._cmpRedraw) this._cmpRedraw(this._cmpSlide); }
             else if (['cad', 'pow', 'temp'].includes(this._tab)) { const st = this._body.scrollTop; this._render(); this._body.scrollTop = st; }
-            if (zoomed && Z.z0 < prof.total) {
-                const slice = prof.coords.slice(floorIdx(prof.dist, Z.z0), ceilIdx(prof.dist, Z.z1) + 1);
+            const meas = Z.meas && Math.abs(Z.meas.b - Z.meas.a) >= 1 ? [Math.min(Z.meas.a, Z.meas.b), Math.max(Z.meas.a, Z.meas.b)] : null;
+            if (meas || (zoomed && Z.z0 < prof.total)) {   // lo medido manda sobre el tramo visible
+                const [h0, h1] = meas || [Z.z0, Z.z1];
+                const slice = prof.coords.slice(floorIdx(prof.dist, h0), ceilIdx(prof.dist, h1) + 1);
                 if (slice.length >= 2) {
                     this._setHighlight(slice);
                     this._zoomHl = true;
@@ -4017,19 +4085,19 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             let start = 0, peak = 0;
             // Quita de los extremos los llanos largos (≥ 500 m al 1 % o menos) cuando lo que queda por fuera
             // sube menos que una subida destacada: así un valle o un falso llano no diluye la media.
-            const FLAT_M = 500, FLAT_G = 0.01;
+            const FLAT_M = 500, FLAT_G = 0.01, EDGE_G = 0.02;   // lo recortado debe promediar ≤ 2 %
             const trimFlats = (a, b) => {
                 let na = a, j = a;
                 for (let c = a + 1; c < b && ele[c] - ele[a] < P.minGain; c++) {
                     while (j + 1 < c && dist[c] - dist[j + 1] >= FLAT_M) j++;
                     const l = dist[c] - dist[j];
-                    if (l >= FLAT_M && ele[c] - ele[j] <= FLAT_G * l) na = c;
+                    if (l >= FLAT_M && ele[c] - ele[j] <= FLAT_G * l && ele[c] - ele[a] <= EDGE_G * (dist[c] - dist[a])) na = c;
                 }
                 let nb = b; j = b;
                 for (let c = b - 1; c > na && ele[b] - ele[c] < P.minGain; c--) {
                     while (j - 1 > c && dist[j - 1] - dist[c] >= FLAT_M) j--;
                     const l = dist[j] - dist[c];
-                    if (l >= FLAT_M && ele[j] - ele[c] <= FLAT_G * l) nb = c;
+                    if (l >= FLAT_M && ele[j] - ele[c] <= FLAT_G * l && ele[b] - ele[c] <= EDGE_G * (dist[b] - dist[c])) nb = c;
                 }
                 return [na, nb];
             };
@@ -4724,7 +4792,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 const mapImg = await this._captureFramed();
                 const lang = this._resolvePdfLang();
                 const L = PDF_I18N[lang] || PDF_I18N.es;
-                const doc = this._buildPdf(jsPDF, mapImg, lang);
+                const doc = this._buildPdf(jsPDF, mapImg, lang, this._pdfShortPref());
                 const d = new Date(), z = (n) => String(n).padStart(2, '0');
                 const name = `${L.pdfPrefix}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}.pdf`;
                 this._showPdfBar('PDF listo' + (mapImg ? '' : ' (sin foto del mapa: croquis de la ruta)'), doc.output('blob'), name, jsPDF, mapImg);
@@ -4868,6 +4936,18 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 langRow.append('Idioma PDF', langSel);
                 bar.appendChild(langRow);
 
+                const verSel = document.createElement('select');
+                verSel.id = 'ox-pdf-ver';
+                verSel.setAttribute('aria-label', 'Contenido del PDF');
+                [['full', 'Completo'], ['short', 'Corto (perfil y subidas)']].forEach(([v, l]) => {
+                    const o = document.createElement('option'); o.value = v; o.textContent = l; verSel.appendChild(o);
+                });
+                verSel.value = this._pdfShortPref() ? 'short' : 'full';
+                const verRow = document.createElement('label');
+                verRow.className = 'ex';
+                verRow.append('Contenido', verSel);
+                bar.appendChild(verRow);
+
                 const EX = window.RouteExporter;
                 const TRACK_MIME = { gpx: 'application/gpx+xml', kml: 'application/vnd.google-earth.kml+xml', kmz: 'application/vnd.google-earth.kmz' };
                 let extra = null;
@@ -4987,7 +5067,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     try { localStorage.setItem('otromundo_orux_pdf_lang', langSel.value); } catch (_) {}
                     if (jsPDF) {
                         const chosen = detectPdfLang(langSel.value);
-                        const doc = this._buildPdf(jsPDF, mapImg, chosen);
+                        const doc = this._buildPdf(jsPDF, mapImg, chosen, verSel.value === 'short');
                         curBlob = doc.output('blob');
                         if (this._pdfUrl) URL.revokeObjectURL(this._pdfUrl);
                         url = URL.createObjectURL(curBlob);
@@ -5001,6 +5081,15 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         extra = null;
                         prepare();
                     }
+                });
+                verSel.addEventListener('change', () => {
+                    try { localStorage.setItem('otromundo_orux_pdf_ver', verSel.value); } catch (_) {}
+                    curBlob = this._buildPdf(jsPDF, mapImg, detectPdfLang(langSel.value), verSel.value === 'short').output('blob');
+                    if (this._pdfUrl) URL.revokeObjectURL(this._pdfUrl);
+                    url = URL.createObjectURL(curBlob);
+                    this._pdfUrl = url;
+                    extra = null;
+                    prepare();
                 });
                 pdfChk.addEventListener('change', () => {
                     try { localStorage.setItem('otromundo_orux_pdf_in_kmz', pdfChk.checked ? '1' : '0'); } catch (_) {}
@@ -5053,6 +5142,8 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             }
             addBtn('✕', () => this._closePdfBar());
             document.body.appendChild(bar);
+            // Si con el panel abierto no cabe en pantalla, baja la barra (y si aun así no cabe, se desplaza por dentro).
+            if (bar.getBoundingClientRect().top < 8) bar.style.bottom = '10px';
         }
 
         _closePdfBar() {
@@ -5887,7 +5978,12 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         }
 
         // ---------------------------------------------------------------- maquetación del PDF
-        _buildPdf(jsPDF, mapImg, lang) {
+        _pdfShortPref() {
+            try { return localStorage.getItem('otromundo_orux_pdf_ver') === 'short'; } catch (_) { return false; }
+        }
+
+        // short: versión para compartir (portada, perfil y tabla de subidas).
+        _buildPdf(jsPDF, mapImg, lang, short) {
             const L = PDF_I18N[lang] || PDF_I18N.es;
             const p = this.planner, prof = this._prof;
             const sd = this._summaryData();
@@ -6107,6 +6203,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 });
                 y += 3;
 
+                if (!short) {
                 const tx = this._timeExtras();
                 const hsPdf = this._hrStats(), hbPdf = hsPdf ? this._hrBands(hsPdf) : null;
                 ensure(52);
@@ -6131,6 +6228,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         : '';
                     text(L.stopFoot + shortPart, M, y); y += 4;
                 }
+                }
             } else {
                 font(8.5, false); ink(GRAY);
                 text(L.noEleNote, M, y + 4);
@@ -6139,7 +6237,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
 
             // ---------- frecuencia cardiaca ----------
             const hs = this._hrStats();
-            if (hs) {
+            if (hs && !short) {
                 const zn = this._hrZones(hs), H = 46;
                 ensure(H + 34);
                 section(L.secHr);
@@ -6178,6 +6276,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 font(6.5, false); ink(GRAY); text(fmtTpl(L.hrNote, { max: zn.max }), M, y + 2.5); y += 6.5;
             }
 
+            if (!short) {
             // ---------- potencia y cadencia ----------
             [['pow', [230, 140, 0], 'W'], ['cad', [0, 150, 170], 'rpm']].forEach(([key, lineCol, unit]) => {
                 const st = this._sensorStats(key);
@@ -6247,6 +6346,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                     right: fmtKm(x.len) + (x.time > 0 ? '  ·  ' + fmtTime(x.time) : '')
                 })));
             }
+            }
 
             // ---------- subidas destacadas ----------
             const climbs = prof.hasEle ? this._getClimbs(prof) : [];
@@ -6269,6 +6369,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 );
             }
 
+            if (!short) {
             // ---------- segmentos del GPX (solo con 2 o más <trkseg>) ----------
             if (this._trkSegs().length > 1) {
                 const SL = PDF_SEG_I18N[lang] || PDF_SEG_I18N.es;
@@ -6400,6 +6501,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             }
 
             if (prof.hasEle) this._pdfOverview(tools);
+            }
 
             // ---------- pie de página ----------
             const n = doc.getNumberOfPages();
