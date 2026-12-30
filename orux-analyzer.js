@@ -2070,6 +2070,8 @@ body.ox-analysis-mode .maplibregl-ctrl {
 .ox-z-foot{flex-shrink:0;display:flex;flex-direction:column;gap:8px}
 .ox-z-mini{position:relative;height:44px;background:rgba(255,255,255,.04);border-radius:8px}
 .ox-z-btns{display:flex;gap:8px}.ox-z-btns button{flex:1}
+.ox-zoom .ox-z-btns button[data-z="prev"],.ox-zoom .ox-z-btns button[data-z="next"]{font-size:1.6rem;line-height:1}
+.ox-zoom .ox-z-btns button:disabled{opacity:.3}
 @media (orientation: landscape) and (max-height: 560px){
   .ox-zoom{gap:4px}
   .ox-z-head{pointer-events:none;position:absolute;top:calc(env(safe-area-inset-top,0px) + 6px);left:calc(env(safe-area-inset-left,0px) + 8px);right:calc(env(safe-area-inset-right,0px) + 8px)}
@@ -3388,7 +3390,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
 <div class="ox-z-layers"></div>
 <div class="ox-z-main"><svg xmlns="http://www.w3.org/2000/svg"></svg></div>
 <div class="ox-z-foot"><div class="ox-z-mini"><svg xmlns="http://www.w3.org/2000/svg"></svg></div>
-<div class="ox-z-btns"><button type="button" data-z="out" aria-label="Alejar">−</button><button type="button" data-z="all">Todo</button><button type="button" data-z="in" aria-label="Acercar">＋</button></div></div>`;
+<div class="ox-z-btns"><button type="button" data-z="prev" aria-label="Subida anterior">‹</button><button type="button" data-z="out" aria-label="Alejar">−</button><button type="button" data-z="all">Todo</button><button type="button" data-z="in" aria-label="Acercar">＋</button><button type="button" data-z="next" aria-label="Subida siguiente">›</button></div></div>`;
             document.body.appendChild(el);
 
             const layers = cmp ? slides.map((x) => ({ k: x.k, short: x.title, color: x.k === 'dt' ? '#ffb74d' : ACCENT, slide: x })) : this._zoomLayerDefs();
@@ -3456,7 +3458,8 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             el.querySelector('.ox-z-btns').addEventListener('click', (e) => {
                 const b = e.target.closest('[data-z]');
                 if (!b) return;
-                if (b.dataset.z === 'all') this._zoomSet(0, Z.total);
+                if (b.dataset.z === 'prev' || b.dataset.z === 'next') this._zoomToClimb(this._zoomNextClimb(b.dataset.z === 'next' ? 1 : -1));
+                else if (b.dataset.z === 'all') this._zoomSet(0, Z.total);
                 else {
                     const span = (Z.z1 - Z.z0) * (b.dataset.z === 'in' ? 0.5 : 2);
                     // Se centra en el punto marcado si está a la vista; si no, en el centro del tramo.
@@ -3468,6 +3471,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             ['gesturestart', 'gesturechange'].forEach((ev) => el.addEventListener(ev, (e) => e.preventDefault()));
             el.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
+            if (!Z.climbs.length) el.querySelectorAll('[data-z="prev"],[data-z="next"]').forEach((b) => { b.style.display = 'none'; });
             this._zoomGestures(Z);
             if (typeof ResizeObserver === 'function') {
                 Z.ro = new ResizeObserver(() => this._zoomDraw());
@@ -3585,6 +3589,23 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 cum[i] = up;
             }
             return cum;
+        }
+
+        // Subida que se está viendo (la elegida, si el tramo no se ha movido), o -1.
+        _zoomCurClimb() {
+            const Z = this._zm, c = Z.climb;
+            return c && Math.abs(c.z0 - Z.z0) < 1 && Math.abs(c.z1 - Z.z1) < 1 ? c.k : -1;
+        }
+
+        // Índice de la subida anterior (-1) o siguiente (+1); -1 si no hay.
+        _zoomNextClimb(dir) {
+            const Z = this._zm, list = Z.climbs, k = this._zoomCurClimb();
+            if (k >= 0) return k + dir >= 0 && k + dir < list.length ? k + dir : -1;
+            const full = Z.z1 - Z.z0 >= Z.total - 0.5, mid = (Z.z0 + Z.z1) / 2;
+            if (full) return dir > 0 ? (list.length ? 0 : -1) : list.length - 1;
+            if (dir > 0) return list.findIndex((c) => (c.d0 + c.d1) / 2 > mid + 1);
+            for (let i = list.length - 1; i >= 0; i--) if ((list[i].d0 + list[i].d1) / 2 < mid - 1) return i;
+            return -1;
         }
 
         _zoomToClimb(k) {
@@ -3845,7 +3866,10 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             const km = (m) => comma((m / 1000).toFixed(2));
             const full = Z.z1 - Z.z0 >= prof.total - 0.5;
             const range = Z.el.querySelector('.ox-z-range');
-            const cl = Z.climb && Math.abs(Z.climb.z0 - Z.z0) < 1 && Math.abs(Z.climb.z1 - Z.z1) < 1 ? Z.climbs[Z.climb.k] : null;
+            const cl = this._zoomCurClimb() >= 0 ? Z.climbs[Z.climb.k] : null;
+            [['prev', -1], ['next', 1]].forEach(([id, dir]) => {
+                const b = Z.el.querySelector(`[data-z="${id}"]`); if (b) b.disabled = this._zoomNextClimb(dir) < 0;
+            });
             if (cl) {
                 range.innerHTML = `<b>Subida ${Z.climb.k + 1} de ${Z.climbs.length} · <span style="color:#81c784">+${Math.round(cl.gain)} m</span></b>`
                     + `<small>${fmtKm(cl.len)} · media ${fmtPct(cl.avg, true)} · máx ${fmtPct(cl.max, true)}</small>`;
@@ -3991,7 +4015,26 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             const P = this._runParams(dir === 1 ? prof.gain : prof.loss);
             const out = [];
             let start = 0, peak = 0;
+            // Quita de los extremos los llanos largos (≥ 500 m al 1 % o menos) cuando lo que queda por fuera
+            // sube menos que una subida destacada: así un valle o un falso llano no diluye la media.
+            const FLAT_M = 500, FLAT_G = 0.01;
+            const trimFlats = (a, b) => {
+                let na = a, j = a;
+                for (let c = a + 1; c < b && ele[c] - ele[a] < P.minGain; c++) {
+                    while (j + 1 < c && dist[c] - dist[j + 1] >= FLAT_M) j++;
+                    const l = dist[c] - dist[j];
+                    if (l >= FLAT_M && ele[c] - ele[j] <= FLAT_G * l) na = c;
+                }
+                let nb = b; j = b;
+                for (let c = b - 1; c > na && ele[b] - ele[c] < P.minGain; c--) {
+                    while (j - 1 > c && dist[j - 1] - dist[c] >= FLAT_M) j--;
+                    const l = dist[j] - dist[c];
+                    if (l >= FLAT_M && ele[j] - ele[c] <= FLAT_G * l) nb = c;
+                }
+                return [na, nb];
+            };
             const finish = (a, b) => {
+                [a, b] = trimFlats(a, b);
                 let a2 = a;
                 for (let k = a; k < b; k++) { if (ele[k] <= ele[a] + P.trim) a2 = k; else break; }
                 a = a2;
