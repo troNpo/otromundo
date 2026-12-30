@@ -10,6 +10,16 @@
         try {
             var q = location.search, ret = /[?&]orux_return=/.test(q);
             if (!ret && !/[?&]orux=1(&|$)/.test(q)) return;
+            // Vuelta a OruxMaps (?orux_return=): se hace ya desde aquí, sin cargar el planificador, para no hacer
+            // esperar al servidor local de Orux. Misma validación que parseReturnUrl() de orux-analyzer.js.
+            var back = null;
+            if (ret) {
+                try {
+                    var u = new URL(new URLSearchParams(q).get('orux_return'));
+                    if (u.protocol === 'http:' && u.hostname === '127.0.0.1' && /^\d{2,5}$/.test(u.port) && !u.username && !u.password) back = u;
+                } catch (e) { /* URL no válida: se ignora */ }
+            }
+            if (back) window.stop();   // el resto de la página no hace falta: se deja de cargar
             var de = document.documentElement, st = document.createElement('style'), box = document.createElement('div'), t;
             st.id = 'ox-early-style';
             st.textContent = 'html{background:#121214!important}body>*:not(#ox-early){visibility:hidden!important}'
@@ -17,9 +27,24 @@
                 + 'align-items:center;justify-content:center;gap:14px;font:15px/1.4 system-ui,-apple-system,sans-serif;text-align:center;padding:24px}';
             box.id = 'ox-early';
             box.innerHTML = '<img src="ui-icons/logo_rojo.png" alt="" style="width:64px;height:64px;object-fit:contain">'
-                + '<div style="font-weight:700;font-size:1.1rem">' + (ret ? 'Preparando el análisis…' : 'Abriendo el análisis…') + '</div>'
-                + (ret ? '<div style="color:#9aa;font-size:.85rem">Primer uso: se está instalando OtroMundo en este dispositivo.</div>' : '');
+                + '<div style="font-weight:700;font-size:1.1rem">' + (ret ? 'Preparando el análisis…' : 'Abriendo el análisis…') + '</div>';
             de.appendChild(st); de.appendChild(box);
+            if (back) {
+                // Se registra el SW, se espera a que esté activo (máx. 20 s) y se vuelve con orux_sw=ready o fail.
+                var done = false, goBack = function (ok) {
+                    if (done) return;
+                    done = true;
+                    back.searchParams.set('orux_sw', ok ? 'ready' : 'fail');
+                    location.replace(back.toString());
+                };
+                if (!('serviceWorker' in navigator)) { goBack(false); return; }
+                setTimeout(function () { goBack(false); }, 20000);
+                navigator.serviceWorker.register('./sw.js')
+                    .catch(function () { /* puede haber uno ya activo */ })
+                    .then(function () { return navigator.serviceWorker.ready; })
+                    .then(function (reg) { goBack(!!(reg && reg.active)); }, function () { goBack(false); });
+                return;
+            }
             window.oxDropEarly = function () {
                 clearTimeout(t);
                 var a = document.getElementById('ox-early'), b = document.getElementById('ox-early-style');

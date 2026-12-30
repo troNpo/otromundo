@@ -7590,8 +7590,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
         ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#121214;color:#eee;display:flex;flex-direction:column;'
             + 'align-items:center;justify-content:center;gap:14px;font:15px/1.4 system-ui,sans-serif;text-align:center;padding:24px';
         ov.innerHTML = '<img src="ui-icons/logo_rojo.png" alt="" style="width:64px;height:64px;object-fit:contain">'
-            + '<div style="font-weight:700;font-size:1.1rem">Preparando el análisis…</div>'
-            + '<div style="color:#9aa;font-size:.85rem">Primer uso: se está instalando OtroMundo en este dispositivo.</div>';
+            + '<div style="font-weight:700;font-size:1.1rem">Preparando el análisis…</div>';
         document.body.appendChild(ov);
         dropEarly();
         const ok = await swReady(SW_WAIT_MS);
