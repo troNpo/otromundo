@@ -24,6 +24,7 @@
     const ICON_HELP = 'ui-icons/fi-rr-interrogation.svg';
     const TINT = 'brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg)';
     const TARGETS = [
+        { panel: 'side-panel-maps', key: 'maps' },
         { panel: 'side-panel-profiles', key: 'profiles' },
         { panel: 'side-panel-planner-options', key: 'general' },
         { panel: 'side-panel-points-list', key: () => (window.RoutePlanner && window.RoutePlanner.activeTab) || 'points' }

@@ -353,7 +353,7 @@ const MapLegendManager = {
                 ${this.buildLegendSectionsHTML()}
 
                 <div style="display: flex; flex-direction: column; gap: 6px; background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0, 229, 255, 0.2); border-radius: 10px; padding: 10px;">
-                    <div style="font-weight: bold; color: #00e5ff; font-size: 0.82rem;">💡 Consejos de Lectura</div>
+                    <div style="font-weight: bold; color: #00e5ff; font-size: 0.82rem;"><img src="ui-icons/fi-rr-info.svg" width="13" height="13" style="filter: brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg); vertical-align: -2px; margin-right: 5px;" alt="">Consejos de Lectura</div>
                     <div style="color: #bbb; font-size: 0.75rem; line-height: 1.4;">
                     • Combina el mapa vectorial con la capa de curvas DEM 
                        Las <strong>curvas maestras</strong> muestran cotas de altitud en metros con contraste automático.<br>

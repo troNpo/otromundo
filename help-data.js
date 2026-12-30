@@ -198,5 +198,39 @@ window.PLANNER_HELP_DATA = {
       { "icon": "ui-icons/fi-rr-global-research.svg", "title": "Enriquecer con OSM",
         "desc": "En los POIs que vienen de OpenStreetMap, añade a las notas los datos disponibles del lugar." }
     ]
+  },
+  "maps": {
+    "title": "Mapas y capas",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-map.svg", "title": "Mapa base" },
+      { "icon": "ui-icons/fi-rr-map.svg", "title": "Elegir mapa",
+        "desc": "Toca uno para cambiar el fondo. La elección queda guardada, y tus puntos y la ruta se vuelven a dibujar encima. Solo puede haber un mapa base a la vez." },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Para montaña",
+        "desc": "OtroMundo (el de inicio) combina satélite y datos topográficos. OtroMundoTopo, Outdoors, OpenTopoMap e IGN Raster son de estilo topográfico." },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Otros",
+        "desc": "OpenCycleMap está pensado para bici, OpenStreetMap es el mapa general y Esri Satélite muestra solo la foto aérea." },
+      { "icon": "ui-icons/fi-rr-info.svg", "title": "Leyenda",
+        "desc": "El botón «Leyenda», en la tarjeta OtroMundo, explica los colores y símbolos de ese mapa. Con ‹ vuelves a este panel." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-land-layer-location.svg", "title": "Capas complementarias" },
+      { "icon": "ui-icons/fi-rr-check.svg", "title": "Activar y ajustar",
+        "desc": "Cada tarjeta tiene un interruptor para mostrar la capa y un botón ▾ con sus ajustes. Puedes combinar varias; todo queda guardado." },
+      { "icon": "ui-icons/fi-rr-map-location-track.svg", "title": "Mapa de Calor SICAMI",
+        "desc": "Muestra por dónde pasan más las trazas y los senderos populares. Ajuste: opacidad." },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Senderos, Bici y MTB",
+        "desc": "Dibujan las rutas balizadas de Waymarked Trails para senderismo, ciclismo y BTT. Ajuste: opacidad." },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Sombreado de Relieve",
+        "desc": "Da volumen a montes y valles. Ajustes: desde dónde llega la luz del sol (Noroeste es lo habitual en cartografía) e intensidad." },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Curvas de Nivel",
+        "desc": "Ajustes: equidistancia entre curvas, color, opacidad y etiquetas de altitud. En satélite se ven mejor en blanco." },
+      { "icon": "ui-icons/fi-rr-grow-graphs-box.svg", "title": "Mapa de Pendientes",
+        "desc": "Colorea las laderas según su inclinación en grados. Ajustes: desde qué pendiente mostrar (20°, 25°, 30° o 35°; a partir de 30° es la zona típica de aludes), esquema de color y opacidad. Incluye su leyenda de colores." },
+      { "icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Orientación (Aspecto)",
+        "desc": "Colorea las laderas según hacia dónde miran: en 8 rumbos o en Solana / Umbría (rojo y azul). Ajustes: ocultar llanos y opacidad." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-danger-sign.svg", "title": "A tener en cuenta" },
+      { "icon": "ui-icons/fi-rr-info.svg", "title": "Necesitan conexión",
+        "desc": "Las capas se descargan de internet: sin cobertura pueden no verse." },
+      { "icon": "ui-icons/fi-rr-danger-sign.svg", "title": "Orientativas",
+        "desc": "Pendientes, orientación y curvas se calculan a partir de un modelo del terreno. Sirven para planificar, pero no sustituyen lo que veas sobre el terreno ni el boletín de aludes." }
+    ]
   }
 };
