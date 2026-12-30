@@ -13,8 +13,8 @@
 //   - maplibregl ............ librería del mapa (se carga antes en el HTML).
 //   - CircularRouteManager .. gestor de rutas circulares (otro archivo).
 //   - RouteActionsManager ... acciones sobre la ruta (otro archivo); se crea en init().
-//   - window.PLANNER_CHANGELOG_DATA / PLANNER_GUIDE_DATA / PLANNER_ATTRIBUTIONS_DATA:
-//     textos de los modales (novedades, guía rápida, atribuciones).
+//   - window.PLANNER_CHANGELOG_DATA / PLANNER_ATTRIBUTIONS_DATA:
+//     textos de los modales (novedades, atribuciones).
 //   - exporter.js lee RoutePlanner.points, .segments, .currentRouteData y
 //     .routesList para generar el KML/GPX (incluidas las indicaciones de giro).
 //
@@ -233,7 +233,6 @@ const RoutePlanner = {
         this.syncSavedMapUI();
         this.setupEvents();
         this.activateMapInteractions();
-        this.setupGuideModalEvents();
         this.setupAttributionsModalEvents();
         this.setupChangelogModalEvents();
         this.checkAndShowChangelog();
@@ -791,32 +790,10 @@ const RoutePlanner = {
     },
 
     // ------------------------------------------------------------------
-    // Modales: guía rápida, atribuciones y novedades
-    // Los tres funcionan igual: abrir (carga contenido + cierra el panel de opciones),
+    // Modales: atribuciones y novedades
+    // Los dos funcionan igual: abrir (carga contenido + cierra el panel de opciones),
     // cerrar con el botón o pulsando fuera del cuadro.
     // ------------------------------------------------------------------
-    // Eventos del modal de GUÍA RÁPIDA (contenido en window.PLANNER_GUIDE_DATA).
-    setupGuideModalEvents() {
-        const card = document.getElementById("planner-quick-guide-card");
-        const modal = document.getElementById("planner-guide-modal");
-        const closeBtn = document.getElementById("btn-close-guide-modal");
-        const optionsDrawer = document.getElementById("side-panel-planner-options");
-
-        card?.addEventListener("click", () => {
-            this.loadGuideContent();
-            if (modal) modal.style.display = "flex";
-            if (optionsDrawer) optionsDrawer.classList.remove("active");
-        });
-
-        closeBtn?.addEventListener("click", () => {
-            if (modal) modal.style.display = "none";
-        });
-
-        modal?.addEventListener("click", (e) => {
-            if (e.target === modal) modal.style.display = "none";
-        });
-    },
-
     // Eventos del modal de ATRIBUCIONES (contenido en window.PLANNER_ATTRIBUTIONS_DATA).
     setupAttributionsModalEvents() {
         const modal = document.getElementById("planner-attributions-modal");
@@ -948,56 +925,6 @@ const RoutePlanner = {
                 window.history.pushState({ page: 'planner' }, '', window.location.href);
             }
         });
-    },
-
-    // Rellena el modal de la guía rápida desde window.PLANNER_GUIDE_DATA (solo la primera vez: usa dataset.loaded).
-    loadGuideContent() {
-        const contentContainer = document.getElementById("guide-modal-content");
-        const titleEl = document.getElementById("guide-modal-title");
-        if (!contentContainer) return;
-
-        if (contentContainer.dataset.loaded === "true") return;
-
-        const data = window.PLANNER_GUIDE_DATA;
-        if (!data) return;
-
-        if (titleEl && data.title) titleEl.innerText = data.title;
-
-        contentContainer.innerHTML = "";
-        data.sections.forEach(sec => {
-            const item = document.createElement("div");
-
-            if (sec.isHeader) {
-                item.style.cssText = `
-                    font-weight: bold; color: #00e5ff; font-size: 0.95rem; 
-                    margin-top: 14px; margin-bottom: -2px; padding-bottom: 6px;
-                    border-bottom: 1px solid rgba(0,229,255,0.3); font-family: sans-serif;
-                    display: flex; align-items: center; gap: 8px;
-                `;
-                item.innerHTML = `
-                    <img src="${sec.icon}" width="16" height="16" style="filter: brightness(0) saturate(100%) invert(77%);" alt="${sec.title}">
-                    <span>${sec.title}</span>
-                `;
-            } else {
-                item.style.cssText = `
-                    display: flex; gap: 14px; align-items: flex-start;
-                    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
-                    border-radius: 10px; padding: 12px;
-                `;
-                item.innerHTML = `
-                    <div style="background: rgba(0,229,255,0.1); border-radius: 8px; padding: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                        <img src="${sec.icon}" width="20" height="20" style="filter: brightness(0) saturate(100%) invert(77%);" alt="${sec.title}">
-                    </div>
-                    <div>
-                        <div style="font-weight: bold; color: #00e5ff; margin-bottom: 4px; font-size: 0.9rem;">${sec.title}</div>
-                        <div style="color: #ccc; font-size: 0.82rem; line-height: 1.4;">${sec.desc}</div>
-                    </div>
-                `;
-            }
-            contentContainer.appendChild(item);
-        });
-
-        contentContainer.dataset.loaded = "true";
     },
 
     // Rellena el modal de atribuciones desde window.PLANNER_ATTRIBUTIONS_DATA (solo la primera vez).

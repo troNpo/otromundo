@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.5.18';
+const CACHE_NAME = 'otromundo-v2.5.20';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -40,9 +40,8 @@ const ASSETS_TO_CACHE = [
     './map-overlays.js',
     './map-legend.js',
     './sicami-layer.js',
-    // Datos, guía y atribuciones
+    // Datos, ayuda y atribuciones
     './changelog-data.js',
-    './guide-data.js',
     './help-data.js',
     './help-modal.js',
     './attributions-manager.js',
@@ -92,6 +91,17 @@ const ASSETS_TO_CACHE = [
     './ui-icons/fi-rr-file-upload.svg',
     './ui-icons/fi-rr-global-research.svg',
     './ui-icons/fi-rr-interrogation.svg',
+    './ui-icons/fi-rr-bug.svg',
+    './ui-icons/fi-rr-computer.svg',
+    './ui-icons/fi-rr-lock-open-alt.svg',
+    './ui-icons/fi-rr-share.svg',
+    './ui-icons/fi-rr-sort-amount-down.svg',
+    './ui-icons/fi-rr-sort-amount-up.svg',
+    './ui-icons/fi-rr-street-view.svg',
+    './ui-icons/fi-rr-user-interface-ui.svg',
+    './ui-icons/otromundo-legend.png',
+    './ui-icons/otromundoazul.png',
+    './ui-icons/otromundorojo.png',
     './ui-icons/fi-rr-scissors.svg',
     './ui-icons/fi-rr-arrows-to-dotted-line.svg',
     './ui-icons/fi-rr-info.svg',

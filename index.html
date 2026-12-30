@@ -513,17 +513,6 @@
             
             <!-- Contenedor superior para las tarjetas (scrollable para que el pie no se desborde en pantallas pequeñas) -->
             <div id="planner-options-cards" style="display: flex; flex-direction: column; gap: 14px; overflow-y: auto; flex: 1; min-height: 0;">
-<!-- 1. Tarjeta Guía: Tono Ámbar/Información -->
-<div id="planner-quick-guide-card" style="background: rgba(255, 171, 0, 0.08); border: 1px solid rgba(255, 171, 0, 0.35); border-radius: 12px; padding: 12px 14px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; transition: background 0.2s;">
-    <div style="display: flex; align-items: center; gap: 10px;">
-        <img src="./ui-icons/fi-rr-guide-alt.svg" width="18" height="18" style="filter: brightness(0) saturate(100%) invert(84%) sepia(51%) saturate(1478%) hue-rotate(358deg) brightness(101%) contrast(101%);" alt="Guía">
-        <div>
-            <div style="font-weight: bold; color: #ffab00; font-size: 0.9rem; font-family: sans-serif;">Manual Rápido</div>
-            <div style="font-size: 0.75rem; color: #aaa; font-family: sans-serif;">Guía de uso y gestos táctiles</div>
-        </div>
-    </div>
-    <span style="color: #ffab00; font-size: 1.1rem; font-weight: bold;">›</span>
-</div>
 <!-- 2. Tarjeta Descargar Ruta: Tono Violeta/Exportar -->
 <details id="export-accordion" style="background: rgba(171, 71, 188, 0.08); border: 1px solid rgba(171, 71, 188, 0.35); border-radius: 12px; overflow: hidden; transition: all 0.2s ease;">
     <summary style="padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; user-select: none; list-style: none;">
@@ -772,17 +761,6 @@
     <div id="route-stats-topbar" style="display: none;"></div>
     <div id="route-stats-panel" style="display: none;"></div>
 
-<!-- MODAL GUÍA RÁPIDA (Estilo Híbrido Ámbar) -->
-<div id="planner-guide-modal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px); z-index: 10000; display: none; align-items: center; justify-content: center; padding: 20px;">
-<div style="background: #18181b; border: 1.5px solid rgba(255, 171, 0, 0.45); border-radius: 16px; width: 100%; max-width: 420px; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5);">
-<div style="padding: 16px 20px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: space-between;">
-<h3 id="guide-modal-title" style="margin: 0; color: #ffab00; font-size: 1.1rem; font-family: sans-serif;">Guía de Uso</h3>
-<button id="btn-close-guide-modal" style="background: transparent; border: none; color: #fff; font-size: 1.2rem; cursor: pointer; padding: 4px;">✕</button>
-</div>
-<div id="guide-modal-content" style="padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; color: #ddd; font-size: 0.88rem; font-family: sans-serif;"></div>
-</div>
-</div>
-
     <!-- MODAL DE ATRIBUCIONES -->
     <div id="planner-attributions-modal" style="position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px); z-index: 10000; display: none; align-items: center; justify-content: center; padding: 20px;">
         <div style="background: #18181b; border: 1px solid rgba(0,229,255,0.3); border-radius: 16px; width: 100%; max-width: 420px; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5);">
@@ -821,7 +799,6 @@
     <script src="geocoder.js"></script>
     <script src="exporter.js"></script>
     <script src="track-importer.js"></script>
-    <script src="guide-data.js"></script>
     <script src="ui-enhancements.js"></script>
     <script src="cursor-fix.js"></script>
     <script src="planner-attributions-data.js"></script>
