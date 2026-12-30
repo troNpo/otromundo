@@ -264,5 +264,36 @@ window.PLANNER_HELP_DATA = {
       { "icon": "ui-icons/fi-rr-info.svg", "title": "Cerrar",
         "desc": "Con ✕ se cierra el panel y los resultados siguen en el mapa. Necesita conexión: los datos vienen de OpenStreetMap." }
     ]
+  },
+  "editor": {
+    "title": "Editor de track",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-pencil.svg", "title": "Cómo funciona" },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Editar la ruta",
+        "desc": "Trabajas sobre una copia: la línea violeta es el recorrido original. Arriba ves puntos, distancia y segmentos, con lo que ha cambiado. Mientras editas, el planificador queda bloqueado." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-scissors.svg", "title": "Cortar" },
+      { "icon": "ui-icons/fi-rr-marker.svg", "title": "Marcar A y B",
+        "desc": "Toca el track para marcar A y vuelve a tocar para B. Con los dos puestos, otro toque empieza una selección nueva. «Limpiar A/B» la quita." },
+      { "icon": "ui-icons/fi-rr-trash.svg", "title": "Borrar A→B (recto)",
+        "desc": "Elimina ese tramo y une A con B en línea recta." },
+      { "icon": "ui-icons/fi-rr-scissors.svg", "title": "Quedarse con A→B",
+        "desc": "Conserva solo ese tramo y borra el resto." },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Recalcular tramo",
+        "desc": "Sustituye A→B. Elige un perfil y pulsa «Calcular»; arrastra el punto amarillo para decidir por dónde pasa y confirma con «Usar este tramo». Necesita conexión." },
+      { "icon": "ui-icons/fi-rr-pencil.svg", "title": "Punto a punto (a mano)",
+        "desc": "En la lista de perfiles. Toca el mapa para ir poniendo puntos entre A y B, en líneas rectas. Funciona sin conexión." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-lasso.svg", "title": "Lazo y Partir" },
+      { "icon": "ui-icons/fi-rr-lasso.svg", "title": "Lazo",
+        "desc": "Rodea con el dedo los puntos que sobran; puedes hacer varios lazos y luego «Borrar». Los huecos se unen en línea recta. Con el lazo activo el mapa no se mueve: cambia a Cortar para desplazarte." },
+      { "icon": "ui-icons/fi-rr-arrows-to-dotted-line.svg", "title": "Partir",
+        "desc": "Toca un punto del track para dividirlo en dos segmentos, cada uno de un color. No se puede partir en los extremos." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-check.svg", "title": "Terminar" },
+      { "icon": "ui-icons/fi-rr-left.svg", "title": "Deshacer y rehacer",
+        "desc": "Las flechas recorren hasta 25 cambios." },
+      { "icon": "ui-icons/fi-rr-check.svg", "title": "Aplicar",
+        "desc": "Pasa los cambios a tu ruta y recalcula distancia, desnivel y tiempo." },
+      { "icon": "ui-icons/fi-rr-info.svg", "title": "Cancelar",
+        "desc": "Sale del editor y descarta todo lo que hayas cambiado." }
+    ]
   }
 };

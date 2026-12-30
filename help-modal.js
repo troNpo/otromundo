@@ -68,7 +68,7 @@
         ['click', 'touchstart', 'pointerdown', 'mousedown'].forEach(t => overlay.addEventListener(t, (e) => e.stopPropagation()));
         overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
         document.body.appendChild(overlay);
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && overlay.style.display !== 'none') close(); });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && overlay.style.display !== 'none') { e.stopImmediatePropagation(); close(); } }, true);
     }
 
     function fill(entry) {

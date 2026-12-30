@@ -286,9 +286,10 @@
             '<div class="te-row"><button type="button" class="te-tool" data-tool="cut">' + ic('fi-rr-scissors') + '<span>Cortar</span></button><button type="button" class="te-tool" data-tool="lasso">' + ic('fi-rr-lasso') + '<span>Lazo</span></button><button type="button" class="te-tool" data-tool="split">' + ic('fi-rr-arrows-to-dotted-line') + '<span>Partir</span></button>' +
             '<button type="button" class="te-ico" id="te-undo" title="Deshacer" aria-label="Deshacer">' + ic('fi-rr-left') + '</button><button type="button" class="te-ico" id="te-redo" title="Rehacer" aria-label="Rehacer">' + ic('fi-rr-right') + '</button></div>' +
             '<div class="te-hint" id="te-hint"></div><div class="te-row te-ctx" id="te-ctx"></div>' +
-            '<div class="te-row"><button type="button" id="te-cancel">✕ Cancelar</button><button type="button" class="te-apply" id="te-apply">✓ Aplicar</button></div>';
+            '<div class="te-row">' + (window.HelpModal ? '<button type="button" class="te-ico" id="te-help" title="Ayuda del editor" aria-label="Ayuda del editor" style="color:#00e5ff">' + ic('fi-rr-interrogation') + '</button>' : '') + '<button type="button" id="te-cancel">✕ Cancelar</button><button type="button" class="te-apply" id="te-apply">✓ Aplicar</button></div>';
         document.body.appendChild(p);
         p.querySelectorAll('.te-tool').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+        p.querySelector('#te-help')?.addEventListener('click', () => window.HelpModal.open('editor'));
         p.querySelector('#te-undo').addEventListener('click', undo);
         p.querySelector('#te-redo').addEventListener('click', redo);
         p.querySelector('#te-cancel').addEventListener('click', () => close(false));
