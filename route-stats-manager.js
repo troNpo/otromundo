@@ -507,6 +507,8 @@
 
     const ALT_COLORS = ['#ff9800', '#ab47bc', '#4caf50']; // mismos que las alternativas del mapa
     const CYAN = '#00e5ff';
+    // Contenido del botón Play/Pausa (icono SVG + texto)
+    const playLabel = (playing) => `<span class="rs-play-ico ${playing ? 'pause' : 'play'}" aria-hidden="true"></span>${playing ? 'Pausa' : 'Play'}`;
     const TRAIL_COLOR = '#ff2a85'; // estela recorrida: magenta, no usado por rutas, alternativas ni tramos
     const SLOPE_HALF_WINDOW_M = 20; // ventana móvil total ≈ 40 m (20 atrás + 20 adelante)
     const PLAY_SPEEDS = [1, 2, 4];
@@ -974,6 +976,9 @@ body.rs-analysis-mode .maplibregl-ctrl {
 .rs-player button{background:rgba(255,255,255,.06);color:#ddd;border:1px solid rgba(255,255,255,.14);border-radius:8px;
   padding:5px 10px;font-size:.74rem;font-weight:bold;cursor:pointer;white-space:nowrap}
 .rs-player button.rs-play-btn{background:rgba(0,229,255,.16);color:${CYAN};border-color:rgba(0,229,255,.5);min-width:86px}
+.rs-play-ico{display:inline-block;width:1em;height:1em;margin-right:5px;vertical-align:-0.15em;background-color:currentColor;-webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}
+.rs-play-ico.play{-webkit-mask-image:url('ui-icons/fi-rr-play-alt.svg');mask-image:url('ui-icons/fi-rr-play-alt.svg')}
+.rs-play-ico.pause{-webkit-mask-image:url('ui-icons/fi-rr-pause-square.svg');mask-image:url('ui-icons/fi-rr-pause-square.svg')}
 .rs-player button.active{background:rgba(0,229,255,.22);color:${CYAN};border-color:${CYAN}}
 .rs-player .rs-prog{flex:1;height:4px;background:rgba(255,255,255,.1);border-radius:2px;overflow:hidden}
 .rs-player .rs-prog>div{height:100%;width:0%;background:${CYAN}}
@@ -1211,7 +1216,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
 </div>
 <div class="rs-range" id="rs-range-info" style="display:none"></div>
 <div class="rs-player">
-  <button type="button" class="rs-play-btn" id="rs-btn-play">${this._playing ? '⏸ Pausa' : '▶ Play'}</button>
+  <button type="button" class="rs-play-btn" id="rs-btn-play">${playLabel(this._playing)}</button>
   <button type="button" id="rs-btn-speed">${PLAY_SPEEDS[this._playSpeedIdx]}×</button>
   <button type="button" id="rs-btn-follow" class="${this._followCamera ? 'active' : ''}">Seguir</button>
   <button type="button" id="rs-btn-measure" class="${this._measure ? 'active' : ''}">Medir</button>
@@ -1287,7 +1292,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             this._playing = true;
             this._playLastTs = performance.now();
             const btn = document.getElementById('rs-btn-play');
-            if (btn) btn.textContent = '⏸ Pausa';
+            if (btn) btn.innerHTML = playLabel(true);
 
             const step = (now) => {
                 if (!this._playing || !this.isOpen) return;
@@ -1311,7 +1316,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             this._playing = false;
             if (this._playRaf) { cancelAnimationFrame(this._playRaf); this._playRaf = null; }
             const btn = document.getElementById('rs-btn-play');
-            if (btn) btn.textContent = '▶ Play';
+            if (btn) btn.innerHTML = playLabel(false);
         }
 
         // Rejilla + ejes (compartida por la gráfica de perfil y la comparativa).

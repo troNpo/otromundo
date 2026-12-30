@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.5.20';
+const CACHE_NAME = 'otromundo-v2.5.21';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -119,6 +119,9 @@ const ASSETS_TO_CACHE = [
     './ui-icons/fi-rr-stopwatch.svg',
     './ui-icons/fi-rr-tools.svg',
     './ui-icons/fi-rr-danger-sign.svg',
+    './ui-icons/fi-rr-heart.svg',
+    './ui-icons/fi-rr-play-alt.svg',
+    './ui-icons/fi-rr-pause-square.svg',
     './ui-icons/logo_rojo.png',
     './ui-icons/sicami.png',
     './ui-icons/icon-192.png',

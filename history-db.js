@@ -275,6 +275,7 @@
 .omh-it.dis{opacity:.45;cursor:default}
 .omh-m{flex:1;min-width:0}.omh-m b{display:block;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .omh-m small{color:#9aa;font-size:.74rem}.omh-m small i{font-style:normal;color:#ff6b6b;margin-left:4px}
+.omh-m small i::before{content:'';display:inline-block;width:1em;height:1em;vertical-align:-0.15em;background-color:currentColor;-webkit-mask:url('ui-icons/fi-rr-heart.svg') center/contain no-repeat;mask:url('ui-icons/fi-rr-heart.svg') center/contain no-repeat}
 .omh-a button{background:rgba(255,255,255,.08);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:8px;padding:6px 9px;font-size:.74rem;margin-left:4px;cursor:pointer}
 .omh-a button.pri{border-color:var(--omh-acc);background:var(--omh-acc-bg)}
 .omh-a button.del{border:none;background:none;color:#999;font-size:16px;padding:6px 8px}
@@ -332,7 +333,7 @@
                 const dis = opts.excludeId && m.id === opts.excludeId;
                 const sub = [fmtDate(m.updatedAt), m.distanceKm ? m.distanceKm.toFixed(1).replace('.', ',') + ' km' : '', m.elevationGain != null ? '+' + Math.round(m.elevationGain) + ' m' : ''].filter(Boolean).join(' · ');
                 const btns = actions.length > 1 && !dis ? actions.map((a) => `<button data-act="${esc(a.id)}" class="${a.primary ? 'pri' : ''}">${esc(a.label)}</button>`).join('') : '';
-                return `<div class="omh-it${dis ? ' dis' : ''}" data-id="${esc(m.id)}"><div class="omh-m"><b>${esc(m.name)}</b><small>${esc(sub)}${m.hasSensors ? '<i title="Con sensores">♥</i>' : ''}${dis ? ' · abierta ahora' : ''}</small></div><div class="omh-a">${btns}<button class="del" data-del="1" aria-label="Eliminar" title="Eliminar">✕</button></div></div>`;
+                return `<div class="omh-it${dis ? ' dis' : ''}" data-id="${esc(m.id)}"><div class="omh-m"><b>${esc(m.name)}</b><small>${esc(sub)}${m.hasSensors ? '<i title="Con sensores" role="img" aria-label="Con sensores"></i>' : ''}${dis ? ' · abierta ahora' : ''}</small></div><div class="omh-a">${btns}<button class="del" data-del="1" aria-label="Eliminar" title="Eliminar">✕</button></div></div>`;
             }).join('');
             const byId = new Map(items.map((m) => [m.id, m]));
             listEl.querySelectorAll('.omh-it').forEach((row) => {

@@ -288,7 +288,7 @@ const RouteExporter = {
         return `${custom} ${idx + 1}${distKm}`;
     },
 
-    showExportNotice(message, isError = false) {
+    showExportNotice(message, isError = false, warn = false) {
         document.getElementById("exporter-floating-toast")?.remove();
 
         const toast = document.createElement("div");
@@ -313,6 +313,12 @@ const RouteExporter = {
             pointer-events: none;
         `;
         toast.innerText = message;
+        if (warn) {
+            const icon = document.createElement("span");
+            const mask = "url('ui-icons/fi-rr-danger-sign.svg') center / contain no-repeat";
+            icon.style.cssText = `display:inline-block;width:1.1em;height:1.1em;margin-right:6px;vertical-align:-0.2em;background-color:currentColor;-webkit-mask:${mask};mask:${mask};`;
+            toast.prepend(icon);
+        }
         document.body.appendChild(toast);
 
         setTimeout(() => {
@@ -343,7 +349,7 @@ const RouteExporter = {
         const hasPois = poiMgr && Array.isArray(poiMgr.pois) && poiMgr.pois.length > 0;
 
         if (!hasRouteOrPoints && !hasPois) {
-            this.showExportNotice("⚠️ No hay ruta, puntos ni POIs para exportar", true);
+            this.showExportNotice("No hay ruta, puntos ni POIs para exportar", true, true);
             return null;
         }
 
@@ -400,7 +406,7 @@ const RouteExporter = {
         } catch (err) {
             console.error("Error generando archivo:", err);
             this._turnSel = null;
-            this.showExportNotice("⚠️ Error al generar el archivo", true);
+            this.showExportNotice("Error al generar el archivo", true, true);
             return;
         }
         this._turnSel = null;
@@ -448,7 +454,7 @@ const RouteExporter = {
         this._pdfFailNote = "";
         if (!this.canExportPdf(planner)) {
             this._pdfFailNote = "sin PDF: calcula la ruta primero";
-            if (share) this.showExportNotice("⚠️ No se pudo crear el PDF: calcula la ruta primero. Se entrega solo el archivo", true);
+            if (share) this.showExportNotice("No se pudo crear el PDF: calcula la ruta primero. Se entrega solo el archivo", true, true);
             return false;
         }
         document.getElementById("side-panel-planner-options")?.classList.remove("active");
@@ -460,7 +466,7 @@ const RouteExporter = {
             console.error("Error generando el PDF:", err);
             stopBusy();
             this._pdfFailNote = `sin PDF: ${(err && err.message) || err}`;
-            if (share) this.showExportNotice(`⚠️ No se pudo crear el PDF (${(err && err.message) || err}). Se entrega solo el archivo`, true);
+            if (share) this.showExportNotice(`No se pudo crear el PDF (${(err && err.message) || err}). Se entrega solo el archivo`, true, true);
             return false;
         }
         stopBusy();
