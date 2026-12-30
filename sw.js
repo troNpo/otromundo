@@ -1,6 +1,6 @@
 importScripts('./orux-sw.js');
 
-const CACHE_NAME = 'otromundo-v2.5.22';
+const CACHE_NAME = 'otromundo-v2.5.23';
 
 // Archivos estáticos clave a precachar para uso offline
 const ASSETS_TO_CACHE = [
@@ -126,6 +126,7 @@ const ASSETS_TO_CACHE = [
     './ui-icons/sicami.png',
     './ui-icons/icon-192.png',
     './ui-icons/icon-512.png',
+    './ui-icons/fi-rr-square-exclamation.svg',
     // Iconos POI genéricos y nuevos (pois_otromundo/)
     './pois_otromundo/generic.svg',
     './pois_otromundo/amenity/amenity.svg',

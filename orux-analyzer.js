@@ -5121,6 +5121,11 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 nm.firstChild.addEventListener('change', () => prepare());
                 prepare();
 
+                const save = (href, name) => {
+                    const a = document.createElement('a');
+                    a.href = href; a.download = name;
+                    document.body.appendChild(a); a.click(); a.remove();
+                };
                 const probe = mkFile(base + '.pdf');
                 if (probe && navigator.canShare && navigator.canShare({ files: [probe] })) {
                     addBtn('Compartir', async () => {
@@ -5128,7 +5133,14 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                         if (!f) return;
                         const tf = await prepare();
                         let files = [f];
-                        if (tf) {
+                        // Chrome en Android no deja compartir GPX/KMZ: la ruta se descarga y se comparte solo el PDF.
+                        const android = /android/i.test(navigator.userAgent) || (/linux/i.test(navigator.platform || '') && navigator.maxTouchPoints > 0);
+                        if (tf && android) {
+                            const u = URL.createObjectURL(tf);
+                            save(u, tf.name);
+                            setTimeout(() => URL.revokeObjectURL(u), 10000);
+                            msgEl.textContent = 'Android no permite compartir GPX/KMZ desde el navegador. Se ha guardado en Descargas: adjúntalo desde allí.';
+                        } else if (tf) {
                             if (navigator.canShare({ files: [f, tf] })) files = [f, tf];
                             else msgEl.textContent = 'Este dispositivo no permite compartir ese tipo de archivo junto al PDF: se comparte solo el PDF (usa Descargar para ambos).';
                         }
@@ -5137,11 +5149,6 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 }
                 addBtn('Descargar', async () => {
                     const n = getName();
-                    const save = (href, name) => {
-                        const a = document.createElement('a');
-                        a.href = href; a.download = name;
-                        document.body.appendChild(a); a.click(); a.remove();
-                    };
                     save(url, n);
                     const tf = await prepare();
                     if (tf) {
