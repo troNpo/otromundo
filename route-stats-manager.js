@@ -1109,6 +1109,7 @@ body.rs-analysis-mode .maplibregl-ctrl {
                 this._panel.querySelector('#rs-tabs').addEventListener('click', (e) => {
                     if (e.target.closest('#rs-btn-pdf')) { this.exportPdf(); return; }
                     if (e.target.closest('#rs-btn-card')) { this.openShareCard(); return; }
+                    if (e.target.closest('#rs-btn-help')) { this._stopPlay(); window.HelpModal.open('stats-' + this._tab); return; }
                     const b = e.target.closest('.rs-tab');
                     if (!b || b.dataset.tab === this._tab) return;
                     this._tab = b.dataset.tab;
@@ -1133,7 +1134,8 @@ body.rs-analysis-mode .maplibregl-ctrl {
             tabsEl.innerHTML = `<div class="rs-tabs-wrap"><div class="rs-tabs-scroll">${tabs.map(([k, l]) =>
                 `<button type="button" class="rs-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')}</div></div>`
                 + `<button type="button" class="rs-pdf" id="rs-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`
-                + `<button type="button" class="rs-pdf rs-card-btn" id="rs-btn-card" aria-label="Tarjeta para compartir" title="Tarjeta para compartir (imagen con el mapa y los datos)"><span class="rs-share-ic"></span></button>`;
+                + `<button type="button" class="rs-pdf rs-card-btn" id="rs-btn-card" aria-label="Tarjeta para compartir" title="Tarjeta para compartir (imagen con el mapa y los datos)"><span class="rs-share-ic"></span></button>`
+                + (window.HelpModal ? `<button type="button" class="rs-pdf rs-card-btn" id="rs-btn-help" aria-label="Ayuda del análisis" title="Ayuda del análisis"><img src="ui-icons/fi-rr-interrogation.svg" width="16" height="16" alt="" style="display:block;filter:brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg);pointer-events:none"></button>` : '');
 
             const scEl = tabsEl.querySelector('.rs-tabs-scroll');
             if (scEl) { scEl.scrollLeft = prevLeft; this._centerActiveTab(true); }

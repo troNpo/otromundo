@@ -295,5 +295,97 @@ window.PLANNER_HELP_DATA = {
       { "icon": "ui-icons/fi-rr-info.svg", "title": "Cancelar",
         "desc": "Sale del editor y descarta todo lo que hayas cambiado." }
     ]
+  },
+  "stats-profile": {
+    "title": "Estadísticas: Perfil",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-grow-graphs-box.svg", "title": "Perfil de altitud" },
+      { "icon": "ui-icons/fi-rr-hand-paper.svg", "title": "Recorrer la gráfica",
+        "desc": "Desliza el dedo sobre ella y verás esa posición en el mapa. El color indica la pendiente." },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Relleno",
+        "desc": "Activa o quita el color bajo la línea." },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Play, velocidad y Seguir",
+        "desc": "«Play» recorre la ruta, a 1×, 2× o 4×. Con «Seguir», el mapa acompaña la posición." },
+      { "icon": "ui-icons/fi-rr-measuring-tape.svg", "title": "Medir",
+        "desc": "Arrastra sobre la gráfica de un punto a otro para ver la distancia, el desnivel y las pendientes solo de ese tramo." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-tools.svg", "title": "En todas las pestañas" },
+      { "icon": "ui-icons/fi-rr-file-download.svg", "title": "PDF",
+        "desc": "Genera un informe con mapa, perfil y estadísticas. Antes de compartirlo o descargarlo puedes cambiar el nombre y el idioma." },
+      { "icon": "ui-icons/fi-rr-file-upload.svg", "title": "Tarjeta para compartir",
+        "desc": "Crea una imagen con el mapa y los datos: plantilla, formato y JPG o PNG. Puedes ocultar los 200 m del inicio y del final, y hacer un vídeo de 15 s." },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Pendiente",
+        "desc": "El botón del mapa colorea la ruta según la pendiente." },
+      { "icon": "ui-icons/fi-rr-expand.svg", "title": "Reencuadrar",
+        "desc": "Vuelve a mostrar la ruta entera y quita los resaltados." },
+      { "icon": "ui-icons/fi-rr-left.svg", "title": "Volver a editar",
+        "desc": "Cierra el análisis. Mientras está abierto, la ruta no se puede modificar." }
+    ]
+  },
+  "stats-summary": {
+    "title": "Estadísticas: Desglose",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-list.svg", "title": "Resumen" },
+      { "icon": "ui-icons/fi-rr-list.svg", "title": "Datos principales",
+        "desc": "Distancia, tiempo estimado, desniveles, cotas y pendientes medias y máximas." },
+      { "icon": "ui-icons/fi-rr-stopwatch.svg", "title": "Dificultad estimada",
+        "desc": "Elige Senderismo, Trail o Bici. Es orientativa, según distancia y desnivel: no tiene en cuenta la técnica del terreno ni las condiciones. En tracks importados también cambia el tiempo estimado." },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Repartos",
+        "desc": "Cuánto hay de cada pendiente y, si mezclas perfiles, cuánto de cada uno." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-tools.svg", "title": "En todas las pestañas" },
+      { "icon": "ui-icons/fi-rr-file-download.svg", "title": "PDF",
+        "desc": "Genera un informe con mapa, perfil y estadísticas. Antes de compartirlo o descargarlo puedes cambiar el nombre y el idioma." },
+      { "icon": "ui-icons/fi-rr-file-upload.svg", "title": "Tarjeta para compartir",
+        "desc": "Crea una imagen con el mapa y los datos: plantilla, formato y JPG o PNG. Puedes ocultar los 200 m del inicio y del final, y hacer un vídeo de 15 s." },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Pendiente",
+        "desc": "El botón del mapa colorea la ruta según la pendiente." },
+      { "icon": "ui-icons/fi-rr-expand.svg", "title": "Reencuadrar",
+        "desc": "Vuelve a mostrar la ruta entera y quita los resaltados." },
+      { "icon": "ui-icons/fi-rr-left.svg", "title": "Volver a editar",
+        "desc": "Cierra el análisis. Mientras está abierto, la ruta no se puede modificar." }
+    ]
+  },
+  "stats-climbs": {
+    "title": "Estadísticas: Subidas",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-mountains.svg", "title": "Subidas, bajadas y parciales" },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Subidas y Bajadas",
+        "desc": "Las más destacadas de la ruta, con su longitud, pendiente y desnivel. El umbral se ajusta al desnivel total." },
+      { "icon": "ui-icons/fi-rr-measuring-tape.svg", "title": "Parciales km",
+        "desc": "Divide la ruta en trozos iguales; elige cada cuánto." },
+      { "icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Ver en el mapa",
+        "desc": "Toca una fila para resaltarla. Tócala otra vez para quitar el resalte." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-tools.svg", "title": "En todas las pestañas" },
+      { "icon": "ui-icons/fi-rr-file-download.svg", "title": "PDF",
+        "desc": "Genera un informe con mapa, perfil y estadísticas. Antes de compartirlo o descargarlo puedes cambiar el nombre y el idioma." },
+      { "icon": "ui-icons/fi-rr-file-upload.svg", "title": "Tarjeta para compartir",
+        "desc": "Crea una imagen con el mapa y los datos: plantilla, formato y JPG o PNG. Puedes ocultar los 200 m del inicio y del final, y hacer un vídeo de 15 s." },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Pendiente",
+        "desc": "El botón del mapa colorea la ruta según la pendiente." },
+      { "icon": "ui-icons/fi-rr-expand.svg", "title": "Reencuadrar",
+        "desc": "Vuelve a mostrar la ruta entera y quita los resaltados." },
+      { "icon": "ui-icons/fi-rr-left.svg", "title": "Volver a editar",
+        "desc": "Cierra el análisis. Mientras está abierto, la ruta no se puede modificar." }
+    ]
+  },
+  "stats-compare": {
+    "title": "Estadísticas: Tramos",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-list-timeline.svg", "title": "Tramos o comparativa" },
+      { "icon": "ui-icons/fi-rr-list-timeline.svg", "title": "Tramos",
+        "desc": "Si solo hay una ruta: distancia, desnivel y parte del total de cada segmento. Toca uno para resaltarlo." },
+      { "icon": "ui-icons/fi-rr-route.svg", "title": "Comparativa",
+        "desc": "Si hay varias alternativas: sus perfiles superpuestos y las diferencias con la ruta activa. «Activar» cambia de ruta." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-tools.svg", "title": "En todas las pestañas" },
+      { "icon": "ui-icons/fi-rr-file-download.svg", "title": "PDF",
+        "desc": "Genera un informe con mapa, perfil y estadísticas. Antes de compartirlo o descargarlo puedes cambiar el nombre y el idioma." },
+      { "icon": "ui-icons/fi-rr-file-upload.svg", "title": "Tarjeta para compartir",
+        "desc": "Crea una imagen con el mapa y los datos: plantilla, formato y JPG o PNG. Puedes ocultar los 200 m del inicio y del final, y hacer un vídeo de 15 s." },
+      { "icon": "ui-icons/fi-rr-mountains.svg", "title": "Pendiente",
+        "desc": "El botón del mapa colorea la ruta según la pendiente." },
+      { "icon": "ui-icons/fi-rr-expand.svg", "title": "Reencuadrar",
+        "desc": "Vuelve a mostrar la ruta entera y quita los resaltados." },
+      { "icon": "ui-icons/fi-rr-left.svg", "title": "Volver a editar",
+        "desc": "Cierra el análisis. Mientras está abierto, la ruta no se puede modificar." }
+    ]
   }
 };
