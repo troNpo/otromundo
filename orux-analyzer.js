@@ -624,6 +624,10 @@
     const SENSOR_KMZ = [['heartrate', 'hr', 'int'], ['cadence', 'cad', 'int'], ['power', 'pow', 'int'], ['temperature', 'temp', 'float']];
     const HR_ZONE_COLORS = ['#64b5f6', '#66bb6a', '#ffee58', '#ffa726', '#ef5350'];
     const HR_COLOR = '#ff4081';                 // curva de pulso sobre el perfil
+    // Icono SVG de ui-icons/ (máscara: toma el color del texto). Las clases .oxi se definen en _injectStyles.
+    const ico = (n) => `<i class="oxi oxi-${n}" aria-hidden="true"></i>`;
+    // Dentro de una gráfica SVG no vale la máscara: trazado de ui-icons/fi-rr-heart.svg
+    const HEART_PATH = 'M17.5,1.917a6.4,6.4,0,0,0-5.5,3.3,6.4,6.4,0,0,0-5.5-3.3A6.8,6.8,0,0,0,0,8.967c0,4.547,4.786,9.513,8.8,12.88a4.974,4.974,0,0,0,6.4,0C19.214,18.48,24,13.514,24,8.967A6.8,6.8,0,0,0,17.5,1.917Zm-3.585,18.4a2.973,2.973,0,0,1-3.83,0C4.947,16.006,2,11.87,2,8.967a4.8,4.8,0,0,1,4.5-5.05A4.8,4.8,0,0,1,11,8.967a1,1,0,0,0,2,0,4.8,4.8,0,0,1,4.5-5.05A4.8,4.8,0,0,1,22,8.967C22,11.87,19.053,16.006,13.915,20.313Z';
     const WEIGHT_KEY = 'otromundo_orux_weight';   // peso (kg) para la estimación de calorías
     const SPEED_COLORS = ['#757575', '#3b82f6', '#22d3ee', '#4ade80', '#facc15', '#ef4444'];   // parado, lento … rápido
     const HR_KEY = 'otromundo_orux_hrmax';      // FC máxima elegida por el usuario
@@ -1281,7 +1285,7 @@
             if (this._dem && this._dem.applied) return `<div class="ox-demw ok"><span>Altitud corregida con DEM</span><button type="button" id="ox-demw-back">Volver</button>${x}</div>`;
             const steep = prof.maxUp > 35 || prof.maxDown < -35;
             if (!steep && !q.spikes && !q.noisy) return '';
-            const msg = steep ? `⚠ Saltos de altitud (+${Math.round(prof.maxUp)} / −${Math.round(-prof.maxDown)} %)` : q.spikes ? '⚠ Picos de altitud' : '⚠ Altitud ruidosa';
+            const msg = steep ? `${ico('warn')} Saltos de altitud (+${Math.round(prof.maxUp)} / −${Math.round(-prof.maxDown)} %)` : q.spikes ? `${ico('warn')} Picos de altitud` : `${ico('warn')} Altitud ruidosa`;
             return `<div class="ox-demw"><span>${msg}</span><button type="button" id="ox-demw-fix"${this._demBusy ? ' disabled' : ''}>${this._demBusy ? esc(this._demBusy) : 'Corregir con DEM'}</button>${x}</div>`;
         }
 
@@ -1638,7 +1642,7 @@
             host.innerHTML = `<div class="ox-car-chips">${slides.map((s, i) => `<button type="button" data-i="${i}">${s.title}</button>`).join('')}</div><div class="ox-car-track">${slides.map((s) =>
                 `<section class="ox-car-s"><div class="ox-car-lg">${s.series.map((x) => `<span><i style="background:${x.col}"></i>${esc(x.name)}</span>`).join('')}</div><div class="ox-car-c"></div>${s.note ? `<div class="ox-note">${esc(s.note)}</div>` : ''}</section>`).join('')}</div>`
                 + '<div class="ox-note">Desliza para cambiar de gráfica y toca para ver los valores en un punto.</div>';
-            host.insertAdjacentHTML('afterbegin', '<button type="button" class="ox-chip ox-big">⛶ Ampliar la gráfica</button>');
+            host.insertAdjacentHTML('afterbegin', `<button type="button" class="ox-chip ox-big">${ico('expand')} Ampliar la gráfica</button>`);
             host.querySelector('.ox-big').addEventListener('click', () => this._openZoom({ cmp: true }));
             if (!this._measure && this._playDist > 0) this._cmpCursor = this._playDist;
             const track = host.querySelector('.ox-car-track'), chips = Array.from(host.querySelectorAll('.ox-car-chips button'));
@@ -1862,6 +1866,14 @@
             const st = document.createElement('style');
             st.id = 'ox-styles';
             st.textContent = `
+.oxi.oxi{display:inline-block;width:1em;height:1em;margin:0;border-radius:0;vertical-align:-0.15em;background-color:currentColor;-webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}
+.oxi.oxi-warn{-webkit-mask-image:url('ui-icons/fi-rr-square-exclamation.svg');mask-image:url('ui-icons/fi-rr-square-exclamation.svg')}
+.oxi.oxi-play{-webkit-mask-image:url('ui-icons/fi-rr-play-alt.svg');mask-image:url('ui-icons/fi-rr-play-alt.svg')}
+.oxi.oxi-pause{-webkit-mask-image:url('ui-icons/fi-rr-pause-square.svg');mask-image:url('ui-icons/fi-rr-pause-square.svg')}
+.oxi.oxi-time{-webkit-mask-image:url('ui-icons/fi-rr-stopwatch.svg');mask-image:url('ui-icons/fi-rr-stopwatch.svg')}
+.oxi.oxi-expand{-webkit-mask-image:url('ui-icons/fi-rr-expand.svg');mask-image:url('ui-icons/fi-rr-expand.svg')}
+.oxi.oxi-heart{-webkit-mask-image:url('ui-icons/fi-rr-heart.svg');mask-image:url('ui-icons/fi-rr-heart.svg')}
+.oxi.oxi-bolt{-webkit-mask-image:url('ui-icons/fi-rr-bolt.svg');mask-image:url('ui-icons/fi-rr-bolt.svg')}
 /* Modo análisis: aislamiento visual declarativo (clase en <body>), sin recorrer el DOM */
 body.ox-analysis-mode #top-left-banner,
 body.ox-analysis-mode #route-planner-bottom-panel,
@@ -2133,7 +2145,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
             }
             if (!this._panel.dataset.ready) {
                 this._panel.innerHTML = `<div class="ox-grip" id="ox-grip" title="Arrastra para subir o bajar el panel"><i></i></div>
-<div class="ox-mini" id="ox-mini"><button type="button" id="ox-mini-play" aria-label="Reproducir">▶</button><span id="ox-mini-txt"></span></div>
+<div class="ox-mini" id="ox-mini"><button type="button" id="ox-mini-play" aria-label="Reproducir">${ico('play')}</button><span id="ox-mini-txt"></span></div>
 <div class="ox-tabs" id="ox-tabs"></div><div id="ox-body"></div>`;
                 this._initPanelDrag();
                 this._panel.querySelector('#ox-tabs').addEventListener('click', (e) => {
@@ -2335,7 +2347,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
             let xt = '';
             for (let k = 0; k * kmStep * 1000 <= prof.total; k++) xt += `<text x="${xOf(k * kmStep * 1000).toFixed(1)}" y="${H - 3}" text-anchor="middle" font-size="9" fill="#888">${comma(String(k * kmStep))}</text>`;
             html += `<div class="ox-h">Temperatura a lo largo del recorrido <small style="color:#888">(°C; km en el eje)</small></div>`
-                + `<button type="button" class="ox-chip ox-big">⛶ Ampliar la gráfica</button><svg class="ox-sens" viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${this._sensMarks(xOf, pt, ph)}${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+                + `<button type="button" class="ox-chip ox-big">${ico('expand')} Ampliar la gráfica</button><svg class="ox-sens" viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${this._sensMarks(xOf, pt, ph)}${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
             html += `<div class="ox-note">La temperatura es la que registra el sensor de tu móvil o de la baliza conectada; con el móvil en el bolsillo o al sol puede marcar más que el aire.</div>`;
             body.innerHTML = html;
             this._bindSensor(body, 'temp', st.sm, '°C', { W, pl, pw }, () => this._renderTempTab(body));
@@ -2367,7 +2379,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
             let xt = '';
             for (let k = 0; k * kmStep * 1000 <= prof.total; k++) xt += `<text x="${xOf(k * kmStep * 1000).toFixed(1)}" y="${H - 3}" text-anchor="middle" font-size="9" fill="#888">${comma(String(k * kmStep))}</text>`;
             html += `<div class="ox-h">${isPow ? 'Potencia' : 'Cadencia'} a lo largo del recorrido <small style="color:#888">(${unit}, media de ≈15 s; km en el eje)</small></div>`
-                + `<button type="button" class="ox-chip ox-big">⛶ Ampliar la gráfica</button><svg class="ox-sens" viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${this._sensMarks(xOf, pt, ph)}${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+                + `<button type="button" class="ox-chip ox-big">${ico('expand')} Ampliar la gráfica</button><svg class="ox-sens" viewBox="0 0 ${W} ${H}" width="100%" style="display:block">${this._sensMarks(xOf, pt, ph)}${yt}${xt}${ele ? `<path d="${ele}" fill="rgba(255,255,255,.07)"/>` : ''}<path d="${line}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
             // Distribución del tiempo por rangos.
             const mxT = Math.max(...st.bt) || 1;
             html += `<div class="ox-h">Distribución del ${st.byTime ? 'tiempo' : 'recorrido'}</div>` + st.bins.map((b, i) => {
@@ -2425,16 +2437,16 @@ body.ox-analysis-mode .maplibregl-ctrl {
             const gapOf = (i) => items[i].gapBefore;
             const inSeg = items.reduce((t, x) => t + x.sec, 0), pauses = items.reduce((t, x, i) => t + gapOf(i), 0);
             let html = `<div class="ox-note" style="margin:0 0 8px"><b style="color:#fff">${items.length} segmentos</b> · ${fmtKm(items.reduce((t, x) => t + x.len, 0))}`
-                + (inSeg ? ` · ⏱ ${fmtTime(inSeg)}` : '') + (pauses ? ` · pausas entre segmentos ${fmtTime(pauses)}` : '') + `.</div>`;
+                + (inSeg ? ` · ${ico('time')} ${fmtTime(inSeg)}` : '') + (pauses ? ` · pausas entre segmentos ${fmtTime(pauses)}` : '') + `.</div>`;
             items.forEach((c, i) => {
                 const g = gapOf(i);
-                if (g) html += `<div class="ox-note" style="margin:2px 4px;text-align:center;font-size:.7rem">⏸ Pausa de ${fmtTime(g)} antes del segmento ${i + 1}</div>`;
+                if (g) html += `<div class="ox-note" style="margin:2px 4px;text-align:center;font-size:.7rem">${ico('pause')} Pausa de ${fmtTime(g)} antes del segmento ${i + 1}</div>`;
                 const col = prof.hasEle ? BANDS[bandOf(c.len > 0 ? ((prof.ele[c.b] - prof.ele[c.a]) / c.len) * 100 : 0)].color : '#555';
                 html += `<div class="ox-seg" data-item="${i}"><span class="badge" style="background:${col}">${i + 1}</span>
 <div class="m"><b>${esc(c.name)}</b><small>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))} · ${fmtKm(c.len)}</small>`
-                    + (c.sec ? `<small>⏱ ${fmtTime(c.sec)}${c.mv ? ' (mov. ' + fmtTime(c.mv) + ')' : ''} · ${fmtSp(c.len / (c.mv || c.sec))}</small>` : '')
-                    + (c.hr ? `<small>♥ ${Math.round(c.hr.avg)} ppm · máx ${Math.round(c.hr.max)}</small>` : '')
-                    + (c.pow || c.cad ? `<small>${c.pow ? '⚡ ' + Math.round(c.pow.avg) + ' W' : ''}${c.pow && c.cad ? ' · ' : ''}${c.cad ? '⟳ ' + Math.round(c.cad.avg) + ' rpm' : ''}</small>` : '') + `</div>`
+                    + (c.sec ? `<small>${ico('time')} ${fmtTime(c.sec)}${c.mv ? ' (mov. ' + fmtTime(c.mv) + ')' : ''} · ${fmtSp(c.len / (c.mv || c.sec))}</small>` : '')
+                    + (c.hr ? `<small>${ico('heart')} ${Math.round(c.hr.avg)} ppm · máx ${Math.round(c.hr.max)}</small>` : '')
+                    + (c.pow || c.cad ? `<small>${c.pow ? ico('bolt') + ' ' + Math.round(c.pow.avg) + ' W' : ''}${c.pow && c.cad ? ' · ' : ''}${c.cad ? '⟳ ' + Math.round(c.cad.avg) + ' rpm' : ''}</small>` : '') + `</div>`
                     + `<div class="n">${c.gl ? `<span style="color:#81c784">+${Math.round(c.gl.up)} m</span><small style="color:#e57373">−${Math.round(c.gl.down)} m</small>` : ''}</div></div>`;
             });
             html += `<div class="ox-note">Segmentos tal como vienen en el GPX. Pulsa uno para verlo en el mapa; púlsalo de nuevo para quitar el resalte.</div>`;
@@ -2915,7 +2927,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
             const hsP = this._hrStats();
             const chipSt = hsP ? 'padding:2px 7px;font-size:.66rem' : 'padding:2px 9px';
             body.innerHTML = this._demWarnHtml() + `<div class="ox-legend">${BANDS.map((b) =>
-                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}${hsP ? `<button type="button" class="ox-chip${this._hrChart ? ' active' : ''}" id="ox-hr-btn" style="margin-left:auto;${chipSt}" title="Mostrar la curva de pulso sobre el perfil">♥ Pulso</button>` : ''}<button type="button" class="ox-chip${this._fillOn ? ' active' : ''}" id="ox-fill-btn" style="margin-left:${hsP ? '4px' : 'auto'};${chipSt}" title="Colorear el cuerpo de la gráfica según la pendiente">Relleno</button></div>
+                `<span><i style="background:${b.color}"></i>${b.short}</span>`).join('')}${hsP ? `<button type="button" class="ox-chip${this._hrChart ? ' active' : ''}" id="ox-hr-btn" style="margin-left:auto;${chipSt}" title="Mostrar la curva de pulso sobre el perfil">${ico('heart')} Pulso</button>` : ''}<button type="button" class="ox-chip${this._fillOn ? ' active' : ''}" id="ox-fill-btn" style="margin-left:${hsP ? '4px' : 'auto'};${chipSt}" title="Colorear el cuerpo de la gráfica según la pendiente">Relleno</button></div>
 <div class="ox-chart-wrap" id="ox-chart-wrap">
   <div class="ox-capsule" id="ox-capsule">${this._hintHtml()}</div>
   <button type="button" id="ox-zoom-btn" aria-label="Ampliar la gráfica" title="Ver la gráfica a pantalla completa"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button>
@@ -2923,7 +2935,7 @@ Esta ruta no incluye datos de altitud, así que no se puede calcular el perfil n
 </div>
 <div class="ox-range" id="ox-range-info" style="display:none"></div>
 <div class="ox-player">
-  <button type="button" class="ox-play-btn" id="ox-btn-play">${this._playing ? '⏸ Pausa' : '▶ Play'}</button>
+  <button type="button" class="ox-play-btn" id="ox-btn-play">${this._playing ? `${ico('pause')} Pausa` : `${ico('play')} Play`}</button>
   <button type="button" id="ox-btn-speed">${PLAY_SPEEDS[this._playSpeedIdx]}×</button>
 ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pace === 'time' ? 'active' : ''}" title="Ritmo de la reproducción: por distancia o a tiempo real acelerado">${this._pace === 'time' ? 'Real' : 'Dist.'}</button>\n` : ''}  <button type="button" id="ox-btn-follow" class="${this._followCamera ? 'active' : ''}">Seguir</button>
   <button type="button" id="ox-btn-measure" class="${this._measure ? 'active' : ''}">Medir</button>
@@ -3024,8 +3036,8 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             this._playLastTs = performance.now();
             this._wakeOn();
             const btn = document.getElementById('ox-btn-play');
-            if (btn) btn.textContent = '⏸ Pausa';
-            const mp = document.getElementById('ox-mini-play'); if (mp) mp.textContent = '⏸';
+            if (btn) btn.innerHTML = `${ico('pause')} Pausa`;
+            const mp = document.getElementById('ox-mini-play'); if (mp) mp.innerHTML = ico('pause');
 
             const step = (now) => {
                 if (!this._playing || !this.isOpen) return;
@@ -3059,8 +3071,8 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             this._playing = false;
             if (this._playRaf) { cancelAnimationFrame(this._playRaf); this._playRaf = null; }
             const btn = document.getElementById('ox-btn-play');
-            if (btn) btn.textContent = '▶ Play';
-            const mp = document.getElementById('ox-mini-play'); if (mp) mp.textContent = '▶';
+            if (btn) btn.innerHTML = `${ico('play')} Play`;
+            const mp = document.getElementById('ox-mini-play'); if (mp) mp.innerHTML = ico('play');
             if (!this._followCamera) this._wakeOff();
         }
 
@@ -3200,7 +3212,8 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 for (let v = Math.ceil(loY / hs2) * hs2; v <= hiY; v += hs2) {
                     hrSvg += `<text x="${(g.W - g.pr + 4).toFixed(1)}" y="${(yH(v) + 3).toFixed(1)}" text-anchor="start" font-size="9" fill="${HR_COLOR}">${Math.round(v)}</text>`;
                 }
-                hrSvg += `<text x="${(g.W - 2).toFixed(1)}" y="${(g.pt - 4).toFixed(1)}" text-anchor="end" font-size="8.5" font-weight="bold" fill="${HR_COLOR}">♥ ppm</text>`;
+                hrSvg += `<svg x="${(g.W - 30).toFixed(1)}" y="${(g.pt - 11.5).toFixed(1)}" width="8" height="8" viewBox="0 0 24 24" fill="${HR_COLOR}"><path d="${HEART_PATH}"/></svg>`;
+                hrSvg += `<text x="${(g.W - 2).toFixed(1)}" y="${(g.pt - 4).toFixed(1)}" text-anchor="end" font-size="8.5" font-weight="bold" fill="${HR_COLOR}">ppm</text>`;
             }
 
             svg.innerHTML = `<defs><linearGradient id="ox-grad" x1="0" y1="0" x2="0" y2="1">
@@ -3244,7 +3257,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 const showLeft = !(hrV != null && g.W < 460);   // en pantallas estrechas, con pulso se omite "quedan"
                 cap.innerHTML = `<b>${fmtKm(d)}</b>${clock ? ' <span style="color:#9aa">' + clock + '</span>' : ''}${showLeft ? ' · quedan ' + fmtKm(prof.total - d) : ''} | <b>${Math.round(ele)} m</b> | `
                     + (stp ? `<b style="color:#ffb300">Parada ${fmtTime(stp.dur)}</b>` : `<b style="color:${BANDS[bandOf(slope)].color}">${fmtPct(slope, true)}</b>`)
-                    + (hrV != null ? ` | <b style="color:${HR_COLOR}">♥ ${Math.round(hrV)}</b>` : '');
+                    + (hrV != null ? ` | <b style="color:${HR_COLOR}">${ico('heart')} ${Math.round(hrV)}</b>` : '');
                 cap.style.transform = 'none';
                 cap.style.left = Math.max(4, Math.min(Math.max(42, x - cap.offsetWidth / 2), g.W - cap.offsetWidth - 4)) + 'px';   // 42: hueco del botón Ampliar
                 const mt = document.getElementById('ox-mini-txt');
@@ -3359,7 +3372,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
             info.innerHTML = `<b>km ${km(lo)} → ${km(hi)}</b> · ${fmtKm(hi - lo)} | `
                 + `<span style="color:#81c784">+${Math.round(gl.up)} m</span> <span style="color:#ff8a65">−${Math.round(gl.down)} m</span><br>`
                 + `pend. media <b style="color:${BANDS[bandOf(avg)].color}">${fmtPct(avg, true)}</b> · máx ${fmtPct(mx, true)} · mín ${fmtPct(mn, false)}`
-                + (hrR ? `<br><span style="color:${HR_COLOR}">♥</span> pulso medio <b>${Math.round(hrR.avg)}</b> · máx ${Math.round(hrR.max)} ppm` : '');
+                + (hrR ? `<br><span style="color:${HR_COLOR}">${ico('heart')}</span> pulso medio <b>${Math.round(hrR.avg)}</b> · máx ${Math.round(hrR.max)} ppm` : '');
             info.style.display = 'block';
 
             if (withMap) {
@@ -3585,7 +3598,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                 out.push({ k, label, short, color, arr, lo, hi, dec: dec || 0 });
             };
             const hs = this._hrStats();
-            if (hs) add('hr', 'Pulso', '♥ Pulso', HR_COLOR, hs.sm, hs.lo - 4, hs.hi + 4);
+            if (hs) add('hr', 'Pulso', `${ico('heart')} Pulso`, HR_COLOR, hs.sm, hs.lo - 4, hs.hi + 4);
             const si = this._speedInfo();
             if (si) {
                 const v = Array.from(si.v).filter(Number.isFinite).sort((a, b) => a - b);
@@ -3936,7 +3949,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                     if (!Number.isFinite(v)) return;
                     const pace = k === 'spd' && this._unitMode(this._timeStats()) === 'pace';
                     const txt = pace ? (v >= 1 ? fmtPace(v / 3.6).replace(' min/km', ' /km') : '—')
-                        : (k === 'hr' ? '♥ ' : '') + comma(v.toFixed(l.dec)) + ({ spd: ' km/h', pow: ' W', cad: ' rpm', temp: ' °C' }[k] || '');
+                        : (k === 'hr' ? ico('heart') + ' ' : '') + comma(v.toFixed(l.dec)) + ({ spd: ' km/h', pow: ' W', cad: ' rpm', temp: ' °C' }[k] || '');
                     line.push(item(txt, l.color));
                 });
                 info.innerHTML = line.join('');
@@ -4573,7 +4586,7 @@ ${this._timeline() ? `  <button type="button" id="ox-btn-pace" class="${this._pa
                     const pct = prof.total > 0 ? (prof.bandM[i] / prof.total) * 100 : 0;
                     const parts = [];
                     if (tx && tx.bandT[i] > 0) parts.push(`${comma((tx.bandD[i] / tx.bandT[i] * 3.6).toFixed(1))} km/h · ${fmtTime(tx.bandT[i])}`);
-                    if (hb && hb[i] > 0) parts.push(`♥ ${Math.round(hb[i])} ppm`);
+                    if (hb && hb[i] > 0) parts.push(`${ico('heart')} ${Math.round(hb[i])} ppm`);
                     const sp = parts.map((x) => `<small>${x}</small>`).join('');
                     return `<div class="ox-band"><div><span style="color:${b.color};font-weight:bold">${b.name}</span><small>${b.range}</small></div>
 <div class="ox-bar"><div style="width:${pct.toFixed(1)}%;background:${b.color}"></div></div>
@@ -4706,9 +4719,9 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
             let html = `<div class="ox-chips">${tabs.map(([k, l]) => `<button type="button" class="ox-chip${mode === k ? ' active' : ''}" data-seg="${k}">${l}</button>`).join('')}</div>`;
             let items = [];
             const hs = this._hrStats();
-            const hrOf = (c) => { const r = hs ? this._hrRange(c.a, c.b) : null; return r ? `<small>♥ ${Math.round(r.avg)} ppm · máx ${Math.round(r.max)}</small>` : ''; };
+            const hrOf = (c) => { const r = hs ? this._hrRange(c.a, c.b) : null; return r ? `<small>${ico('heart')} ${Math.round(r.avg)} ppm · máx ${Math.round(r.max)}</small>` : ''; };
             const durOf = (c) => (ts && Number.isFinite(times[c.a]) && Number.isFinite(times[c.b]) && times[c.b] > times[c.a]
-                ? '⏱ ' + fmtTime((times[c.b] - times[c.a]) / 1000) : '');
+                ? ico('time') + ' ' + fmtTime((times[c.b] - times[c.a]) / 1000) : '');
 
             if (mode === 'km') {
                 const auto = this._kmStepAuto(prof.total);
@@ -4717,7 +4730,7 @@ ${isAct ? '<span class="tag">● Activa</span>' : `<button type="button" data-ac
                 html += `<div class="ox-chips">${steps.map((x) => `<button type="button" class="ox-chip${x === step ? ' active' : ''}" data-step="${x}">${x < 1000 ? x + ' m' : (x / 1000) + ' km'}</button>`).join('')}</div>`;
                 items = this._kmSplits(prof, step);
                 const rows = items.map((c, i) => {
-                    const sp = c.sec ? `<small>⏱ ${fmtTime(c.sec)} · ${fmtSp(c.len / c.sec)}</small>` : '';
+                    const sp = c.sec ? `<small>${ico('time')} ${fmtTime(c.sec)} · ${fmtSp(c.len / c.sec)}</small>` : '';
                     const col = prof.hasEle ? BANDS[bandOf(c.avg)].color : '#555';
                     return `<div class="ox-seg" data-item="${i}"><span class="badge" style="background:${col}">${i + 1}</span>
 <div class="m"><b>km ${comma((c.d0 / 1000).toFixed(1))} → ${comma((c.d1 / 1000).toFixed(1))}</b><small>${fmtKm(c.len)}${prof.hasEle ? ' · media ' + fmtPct(c.avg, true) : ''}${c.partial ? ' (último tramo)' : ''}</small>${sp}${hrOf(c)}</div>
