@@ -232,5 +232,37 @@ window.PLANNER_HELP_DATA = {
       { "icon": "ui-icons/fi-rr-danger-sign.svg", "title": "Orientativas",
         "desc": "Pendientes, orientación y curvas se calculan a partir de un modelo del terreno. Sirven para planificar, pero no sustituyen lo que veas sobre el terreno ni el boletín de aludes." }
     ]
+  },
+  "explorer": {
+    "title": "Explorador de POIs",
+    "sections": [
+      { "isHeader": true, "icon": "ui-icons/fi-rr-list-check.svg", "title": "Elegir qué buscar" },
+      { "icon": "ui-icons/fi-rr-list.svg", "title": "Categorías",
+        "desc": "Se agrupan en pestañas: Paisaje, Agua, Refugios, Patrimonio y Emergencias. Marca las que quieras, o «Todo» para el grupo entero. Se recuerda tu última elección." },
+      { "icon": "ui-icons/fi-rr-danger-sign.svg", "title": "Aviso amarillo",
+        "desc": "Esos lugares no suelen tener nombre en OpenStreetMap, así que saldrán pocos." },
+      { "icon": "ui-icons/fi-rr-expand.svg", "title": "Vista del mapa",
+        "desc": "Busca solo dentro de lo que se ve. El indicador muestra el área: hasta 250 km² es lo ideal y por encima de 800 km² no se busca. Con el mapa muy inclinado, pulsa «Enderezar mapa»." },
+      { "icon": "ui-icons/fi-rr-global-research.svg", "title": "Buscar",
+        "desc": "«Buscar en vista actual» lanza la búsqueda. Admite hasta 10 consultas a la vez y va una por una, así que los resultados aparecen poco a poco." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-marker.svg", "title": "Resultados" },
+      { "icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Ver un lugar",
+        "desc": "Toca un resultado, en la lista o en el mapa, para ver su ficha. Desde la lista, además, el mapa se centra en él." },
+      { "icon": "ui-icons/fi-rr-square-plus.svg", "title": "Guardar",
+        "desc": "Con «+» se guarda en tus POIs; con «✓» ya está guardado y al pulsarlo lo quitas. En la ficha puedes además «Guardar e incluir en ruta»." },
+      { "icon": "ui-icons/fi-rr-rotate-right.svg", "title": "Actualizar vista",
+        "desc": "Mueve el mapa y púlsalo: los nuevos resultados se suman a los anteriores, sin repetirse." },
+      { "icon": "ui-icons/fi-rr-settings-sliders.svg", "title": "Filtrar",
+        "desc": "Puedes ver una sola categoría. Con una ruta trazada, también limitar por distancia al trazado." },
+      { "icon": "ui-icons/fi-rr-trash.svg", "title": "Limpiar",
+        "desc": "Borra los resultados de la búsqueda. Los POIs que hayas guardado se conservan." },
+      { "isHeader": true, "icon": "ui-icons/fi-rr-tools.svg", "title": "Manejo del panel" },
+      { "icon": "ui-icons/fi-rr-hand-paper.svg", "title": "Subir, bajar y plegar",
+        "desc": "Arrastra la barra superior para cambiar el alto. Tócala, o usa ▾, para plegarlo." },
+      { "icon": "ui-icons/fi-rr-zoom-in.svg", "title": "Zoom",
+        "desc": "Los botones de la cabecera acercan y alejan el mapa sin cerrar el panel." },
+      { "icon": "ui-icons/fi-rr-info.svg", "title": "Cerrar",
+        "desc": "Con ✕ se cierra el panel y los resultados siguen en el mapa. Necesita conexión: los datos vienen de OpenStreetMap." }
+    ]
   }
 };

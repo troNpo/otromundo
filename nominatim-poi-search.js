@@ -1235,6 +1235,8 @@ const NominatimPoiSearch = {
             .nps-foot .nps-primary{padding:11px 16px;font-size:.86rem}
             .nps-zb{width:30px}
             .nps-title .f{display:none}
+            /* Pantallas estrechas: menos separación en la cabecera para que quepa el título junto al «?» */
+            @media (max-width:380px){.nps-acts{gap:4px}.nps-cbtn{padding:6px 8px}}
             @media (min-width:520px){.nps-title .s{display:none}.nps-title .f{display:inline}}
             /* Con la búsqueda de POIs activa se oculta el panel de herramientas del planificador (stats + botones) */
             body.nominatim-sheet-open #route-planner-bottom-panel{visibility:hidden !important;pointer-events:none !important}
@@ -1405,6 +1407,9 @@ const NominatimPoiSearch = {
                 left,
                 h("div", { class: "nps-acts" },
                     ...extras,
+                    window.HelpModal ? h("button", { type: "button", class: "nps-ib nps-zb om-help-btn", title: "Ayuda del explorador", onclick: () => window.HelpModal.open("explorer") },
+                        h("img", { src: "ui-icons/fi-rr-interrogation.svg", width: "16", height: "16", alt: "Ayuda", style: "filter:brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg); pointer-events:none;" })
+                    ) : null,
                     h("button", { type: "button", class: "nps-ib", title: "Plegar / desplegar", text: this.collapsed ? "▴" : "▾", onclick: () => this.setCollapsed(!this.collapsed) }),
                     h("button", { type: "button", class: "nps-ib", title: "Cerrar panel (los resultados siguen en el mapa)", text: "✕", onclick: () => this.closeSheet() })
                 )
