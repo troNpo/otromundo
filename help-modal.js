@@ -12,6 +12,7 @@
 //   1. Crear su clave en help-data.js (formato idéntico al de guide-data.js: cabeceras y elementos con icono, título y desc).
 //   2. Añadir una línea a TARGETS (abajo): { panel: 'id-del-panel', key: 'clave' }. La clave puede ser una función que
 //      devuelva el nombre (así «Gestión de ruta» abre una ayuda distinta según la pestaña activa).
+//   Las claves 'orux-*' (analizador de OruxMaps) se muestran en rojo Orux; el resto, en cian (ver THEMES).
 //   El botón se inserta solo: junto a la ✕ de la cabecera del panel (si la cabecera tiene título, se agrupan «?» y ✕ a la derecha).
 //
 // API: window.HelpModal = { open(clave), close(), has(clave) }
@@ -22,7 +23,12 @@
     if (window.HelpModal) return;
 
     const ICON_HELP = 'ui-icons/fi-rr-interrogation.svg';
-    const TINT = 'brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg)';
+    // Colores del modal: cian del planificador y rojo OruxMaps (el mismo ACCENT de orux-analyzer.js)
+    const THEMES = {
+        planner: { accent: '#00e5ff', border: 'rgba(0,229,255,.4)', tint: 'brightness(0) saturate(100%) invert(77%) sepia(87%) saturate(1637%) hue-rotate(155deg)' },
+        orux: { accent: '#ff3b30', border: 'rgba(255,59,48,.4)', tint: 'brightness(0) saturate(100%) invert(28%) sepia(97%) saturate(1778%) hue-rotate(343deg)' }
+    };
+    let theme = THEMES.planner;
     const TARGETS = [
         { panel: 'side-panel-maps', key: 'maps' },
         { panel: 'side-panel-profiles', key: 'profiles' },
@@ -30,7 +36,7 @@
         { panel: 'side-panel-points-list', key: () => (window.RoutePlanner && window.RoutePlanner.activeTab) || 'points' }
     ];
 
-    let overlay = null, titleEl = null, bodyEl = null;
+    let overlay = null, boxEl = null, headIcon = null, titleEl = null, bodyEl = null;
     const data = () => window.PLANNER_HELP_DATA || {};
     const has = (k) => !!data()[k];
 
@@ -43,7 +49,7 @@
     function icon(src, size) {
         const i = document.createElement('img');
         i.src = src; i.alt = ''; i.width = size; i.height = size;
-        i.style.cssText = 'flex-shrink:0;filter:' + TINT;
+        i.style.cssText = 'flex-shrink:0;filter:' + theme.tint;
         return i;
     }
 
@@ -51,19 +57,20 @@
         if (overlay) return;
         overlay = el('div', 'position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);z-index:20100;display:none;align-items:center;justify-content:center;padding:20px;');
         overlay.id = 'om-help-modal';
-        const box = el('div', 'background:#18181b;border:1px solid rgba(0,229,255,.4);border-radius:16px;width:100%;max-width:420px;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.5);');
+        boxEl = el('div', 'background:#18181b;border:1px solid ' + theme.border + ';border-radius:16px;width:100%;max-width:420px;max-height:85vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.5);');
         const head = el('div', 'padding:14px 18px;border-bottom:1px solid rgba(255,255,255,.1);display:flex;align-items:center;justify-content:space-between;gap:10px;');
         const left = el('div', 'display:flex;align-items:center;gap:10px;min-width:0;');
-        left.appendChild(icon(ICON_HELP, 20));
-        titleEl = el('h3', 'margin:0;color:#00e5ff;font-size:1.05rem;font-family:sans-serif;');
+        headIcon = icon(ICON_HELP, 20);
+        left.appendChild(headIcon);
+        titleEl = el('h3', 'margin:0;color:' + theme.accent + ';font-size:1.05rem;font-family:sans-serif;');
         left.appendChild(titleEl);
         const x = el('button', 'background:transparent;border:none;color:#fff;font-size:1.2rem;cursor:pointer;padding:4px;', '✕');
         x.type = 'button'; x.setAttribute('aria-label', 'Cerrar ayuda');
         x.addEventListener('click', close);
         head.appendChild(left); head.appendChild(x);
         bodyEl = el('div', 'padding:16px 18px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;color:#ddd;font-family:sans-serif;');
-        box.appendChild(head); box.appendChild(bodyEl);
-        overlay.appendChild(box);
+        boxEl.appendChild(head); boxEl.appendChild(bodyEl);
+        overlay.appendChild(boxEl);
         // Que ningún gesto sobre el modal llegue a los paneles o al mapa de debajo
         ['click', 'touchstart', 'pointerdown', 'mousedown'].forEach(t => overlay.addEventListener(t, (e) => e.stopPropagation()));
         overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
@@ -79,7 +86,7 @@
                 const h = el('div', 'display:flex;align-items:center;gap:8px;margin-top:6px;padding-top:12px;border-top:1px solid rgba(255,255,255,.1);');
                 h.className = 'om-help-header';
                 if (s.icon) h.appendChild(icon(s.icon, 16));
-                h.appendChild(el('span', 'color:#00e5ff;font-size:.74rem;font-weight:bold;letter-spacing:.08em;text-transform:uppercase;', s.title));
+                h.appendChild(el('span', 'color:' + theme.accent + ';font-size:.74rem;font-weight:bold;letter-spacing:.08em;text-transform:uppercase;', s.title));
                 bodyEl.appendChild(h);
                 return;
             }
@@ -98,8 +105,16 @@
         if (first && first.className === 'om-help-header') { first.style.borderTop = 'none'; first.style.paddingTop = '0'; first.style.marginTop = '0'; }
     }
 
+    function applyTheme(key) {
+        theme = String(key).startsWith('orux-') ? THEMES.orux : THEMES.planner;
+        boxEl.style.borderColor = theme.border;
+        titleEl.style.color = theme.accent;
+        headIcon.style.filter = theme.tint;
+    }
+
     function open(key) {
         build();
+        applyTheme(key);
         const entry = data()[key];
         fill(entry || { title: 'Ayuda', sections: [{ icon: ICON_HELP, title: 'Ayuda en preparación', desc: 'La explicación de esta sección estará disponible pronto.' }] });
         overlay.style.display = 'flex';
