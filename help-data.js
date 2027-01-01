@@ -389,3 +389,71 @@ window.PLANNER_HELP_DATA = {
     ]
   }
 };
+
+// ---------------- Analizador de OruxMaps: claves orux-* (las abre el «?» de orux-analyzer.js) ----------------
+(function () {
+    const common = [
+        {"isHeader": true, "icon": "ui-icons/fi-rr-tools.svg", "title": "En todas las pestañas"},
+        {"icon": "ui-icons/fi-rr-file-download.svg", "title": "PDF", "desc": "Informe con mapa, perfil y estadísticas. Puedes cambiar nombre, idioma y contenido (completo o corto), y adjuntar la ruta en GPX o KMZ, dividida o no por subidas. En Android, al compartir, el navegador no admite GPX ni KMZ: se guarda en Descargas y solo se comparte el PDF."},
+        {"icon": "ui-icons/fi-rr-share.svg", "title": "Tarjeta para compartir", "desc": "El botón de la imagen crea una foto con el mapa y los datos: plantilla, formato y JPG o PNG. Puedes ocultar el inicio y el final del track, y crear un vídeo de 15 s."},
+        {"icon": "ui-icons/fi-rr-map.svg", "title": "Botón de mapa", "desc": "Cambia el mapa base, colorea el track (pendiente, pulso o velocidad, según sus datos) y muestra marcas de km."},
+        {"icon": "ui-icons/fi-rr-hand-paper.svg", "title": "Panel", "desc": "Arrastra el tirador superior para subirlo, bajarlo o plegarlo."},
+        {"icon": "ui-icons/fi-rr-expand.svg", "title": "Reencuadrar", "desc": "Vuelve a mostrar la ruta entera y quita los resaltados."},
+        {"icon": "ui-icons/fi-rr-left.svg", "title": "Cerrar", "desc": "El botón «Cerrar ✕» termina el análisis."}
+    ];
+    const tabs = {
+        "orux-profile": { "title": "Análisis: Perfil", "sections": [
+            {"isHeader": true, "icon": "ui-icons/fi-rr-grow-graphs-box.svg", "title": "Perfil de altitud"},
+            {"icon": "ui-icons/fi-rr-hand-paper.svg", "title": "Recorrer la gráfica", "desc": "Desliza el dedo sobre ella y verás esa posición en el mapa. El color indica la pendiente."},
+            {"icon": "ui-icons/fi-rr-mountains.svg", "title": "Relleno y Pulso", "desc": "«Relleno» activa o quita el color bajo la línea. Si el track trae pulso, «Pulso» dibuja su curva sobre el perfil."},
+            {"icon": "ui-icons/fi-rr-expand.svg", "title": "Vista ampliada", "desc": "El botón de la esquina abre la gráfica a pantalla completa. Pellizca o usa + y − para acercar; «Todo» vuelve a la ruta entera y ‹ › saltan entre subidas. Puedes superponer hasta dos datos (pulso, velocidad...), medir un tramo y plegar el cuadro con «Datos»."},
+            {"icon": "ui-icons/fi-rr-play-alt.svg", "title": "Play, velocidad y Seguir", "desc": "«Play» recorre la ruta y el botón de al lado cambia la velocidad. Con «Seguir», el mapa acompaña la posición. Si el track trae horas, «Dist.» / «Real» elige entre avanzar por distancia o según el tiempo grabado, acelerado."},
+            {"icon": "ui-icons/fi-rr-measuring-tape.svg", "title": "Medir", "desc": "Arrastra sobre la gráfica de un punto a otro para ver los datos solo de ese tramo."},
+            {"icon": "ui-icons/fi-rr-square-exclamation.svg", "title": "Aviso de altitud", "desc": "Sale si la altitud da saltos o ruido. «Corregir con DEM» la sustituye por la del modelo de terreno (necesita conexión) y «Volver» recupera la del track."}
+        ] },
+        "orux-summary": { "title": "Análisis: Desglose", "sections": [
+            {"isHeader": true, "icon": "ui-icons/fi-rr-list.svg", "title": "Resumen"},
+            {"icon": "ui-icons/fi-rr-list.svg", "title": "Datos principales", "desc": "Distancia, tiempo, desniveles, cotas y pendientes. Si el GPX trae horas, los tiempos y velocidades son los reales, y puedes verlos en min/km o km/h."},
+            {"icon": "ui-icons/fi-rr-info.svg", "title": "Calidad de los datos", "desc": "Avisa de saltos del GPS, cortes de señal o altitudes dudosas. Es solo informativo. Desde aquí puedes calcular el desnivel con la altitud DEM y decidir si la usas."},
+            {"icon": "ui-icons/fi-rr-stopwatch.svg", "title": "Dificultad estimada", "desc": "Elige Senderismo, Trail o Bici. Es orientativa, según distancia y desnivel: no tiene en cuenta la técnica del terreno ni las condiciones."},
+            {"icon": "ui-icons/fi-rr-heart.svg", "title": "Zonas de pulso", "desc": "Si hay pulso, reparte la actividad en cinco zonas. Ajusta tu FC máxima para que cuadren."},
+            {"icon": "ui-icons/fi-rr-route.svg", "title": "Pendientes y paradas", "desc": "Cuánto hay de cada pendiente y, con horas, las paradas de 3 minutos o más."}
+        ] },
+        "orux-climbs": { "title": "Análisis: Subidas", "sections": [
+            {"isHeader": true, "icon": "ui-icons/fi-rr-mountains.svg", "title": "Subidas, bajadas y parciales"},
+            {"icon": "ui-icons/fi-rr-mountains.svg", "title": "Subidas y Bajadas", "desc": "Las más destacadas del track, con longitud, pendiente, desnivel y, si los hay, tiempo y pulso. El umbral se ajusta al desnivel total."},
+            {"icon": "ui-icons/fi-rr-measuring-tape.svg", "title": "Parciales km", "desc": "Divide la ruta en trozos iguales; elige cada cuánto."},
+            {"icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Ver en el mapa", "desc": "Toca una fila para resaltarla. Tócala otra vez para quitar el resalte."}
+        ] },
+        "orux-compare": { "title": "Análisis: Comparar rutas", "sections": [
+            {"isHeader": true, "icon": "ui-icons/fi-rr-route.svg", "title": "Alternativas"},
+            {"icon": "ui-icons/fi-rr-route.svg", "title": "Comparativa", "desc": "Perfiles superpuestos y diferencias de distancia, desnivel y tiempo con la ruta activa. «Activar» cambia de ruta."}
+        ] },
+        "orux-real": { "title": "Análisis: Comparar con el historial", "sections": [
+            {"isHeader": true, "icon": "ui-icons/fi-rr-list-timeline.svg", "title": "Comparar tracks"},
+            {"icon": "ui-icons/fi-rr-list-timeline.svg", "title": "Elegir del historial", "desc": "Compara este track con otro recibido desde OruxMaps o una ruta del planificador. El historial se guarda solo en este dispositivo."},
+            {"icon": "ui-icons/fi-rr-grow-graphs-box.svg", "title": "Resultados", "desc": "Diferencias («este track menos el comparado»), cuánto coinciden y gráficas superpuestas que puedes ampliar."},
+            {"icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Tramos distintos", "desc": "Toca un tramo que no coincide para verlo en el mapa. Si las rutas se parecen poco, las diferencias de tiempo no son fiables."}
+        ] },
+        "orux-effort": { "title": "Análisis: Esfuerzo", "sections": [
+            {"isHeader": true, "icon": "ui-icons/fi-rr-stopwatch.svg", "title": "Rendimiento"},
+            {"icon": "ui-icons/fi-rr-mountains.svg", "title": "VAM y ritmo ajustado", "desc": "VAM son los metros de ascenso por hora en las subidas. El GAP, en actividades a pie, es el ritmo equivalente en llano."},
+            {"icon": "ui-icons/fi-rr-heart.svg", "title": "Mitades, pulso y calorías", "desc": "Compara la primera y la segunda mitad y, con pulso, su deriva. Las calorías son una estimación: a pie necesita tu peso y en bici, potencia."},
+            {"icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Mejores tramos", "desc": "Toca uno para verlo en el mapa."}
+        ] },
+        "orux-trksegs": { "title": "Análisis: Segmentos", "sections": [
+            {"isHeader": true, "icon": "ui-icons/fi-rr-route.svg", "title": "Segmentos del track"},
+            {"icon": "ui-icons/fi-rr-list.svg", "title": "Datos de cada segmento", "desc": "Los segmentos tal como vienen en el GPX, con distancia, desnivel, tiempo, sensores y las pausas entre ellos."},
+            {"icon": "ui-icons/fi-rr-location-crosshairs.svg", "title": "Ver en el mapa", "desc": "Toca uno para resaltarlo y tócalo otra vez para quitar el resalte."}
+        ] },
+        "orux-sensors": { "title": "Análisis: Sensores", "sections": [
+            {"isHeader": true, "icon": "ui-icons/fi-rr-bolt.svg", "title": "Cadencia, potencia y temperatura"},
+            {"icon": "ui-icons/fi-rr-list.svg", "title": "Cifras principales", "desc": "Medias, máximos y mínimos del dato de la pestaña."},
+            {"icon": "ui-icons/fi-rr-grow-graphs-box.svg", "title": "Gráfica", "desc": "El dato a lo largo del recorrido. Toca sobre ella para ver el valor en cada punto, o usa «Ampliar la gráfica»."},
+            {"icon": "ui-icons/fi-rr-stopwatch.svg", "title": "Distribución", "desc": "En cadencia y potencia, cuánto has pasado en cada rango."}
+        ] }
+    };
+    Object.keys(tabs).forEach((k) => {
+        window.PLANNER_HELP_DATA[k] = { title: tabs[k].title, sections: tabs[k].sections.concat(common) };
+    });
+})();

@@ -1874,6 +1874,8 @@
 .oxi.oxi-expand{-webkit-mask-image:url('ui-icons/fi-rr-expand.svg');mask-image:url('ui-icons/fi-rr-expand.svg')}
 .oxi.oxi-heart{-webkit-mask-image:url('ui-icons/fi-rr-heart.svg');mask-image:url('ui-icons/fi-rr-heart.svg')}
 .oxi.oxi-bolt{-webkit-mask-image:url('ui-icons/fi-rr-bolt.svg');mask-image:url('ui-icons/fi-rr-bolt.svg')}
+.oxi.oxi-help{-webkit-mask-image:url('ui-icons/fi-rr-interrogation.svg');mask-image:url('ui-icons/fi-rr-interrogation.svg')}
+.ox-pdf.ox-card-btn .oxi{width:18px;height:18px}
 /* Modo análisis: aislamiento visual declarativo (clase en <body>), sin recorrer el DOM */
 body.ox-analysis-mode #top-left-banner,
 body.ox-analysis-mode #route-planner-bottom-panel,
@@ -2149,6 +2151,7 @@ body.ox-analysis-mode .maplibregl-ctrl {
 <div class="ox-tabs" id="ox-tabs"></div><div id="ox-body"></div>`;
                 this._initPanelDrag();
                 this._panel.querySelector('#ox-tabs').addEventListener('click', (e) => {
+                    if (e.target.closest('#ox-btn-help')) { this._openHelp(); return; }
                     if (e.target.closest('#ox-btn-pdf')) { this.exportPdf(); return; }
                     if (e.target.closest('#ox-btn-card')) { this.openShareCard(); return; }
                     const b = e.target.closest('.ox-tab');
@@ -2851,6 +2854,15 @@ ${lines}
             return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.google-earth.kmz', compression: 'DEFLATE' });
         }
 
+        // Ayuda «?» de la pestaña activa: el modal es help-modal.js y los textos, las claves 'orux-*' de help-data.js.
+        _openHelp() {
+            if (!window.HelpModal) return;
+            this._stopPlay();
+            const keys = { profile: 'profile', summary: 'summary', effort: 'effort', real: 'real', trksegs: 'trksegs', cad: 'sensors', pow: 'sensors', temp: 'sensors' };
+            const key = this._tab === 'segments' ? (this.planner.routesList.length > 1 ? 'compare' : 'climbs') : keys[this._tab];
+            window.HelpModal.open('orux-' + key);
+        }
+
         // ---------------------------------------------------------------- render general
         _render() {
             if (!this.isOpen) return;
@@ -2869,6 +2881,7 @@ ${lines}
             const prevLeft = prevScroll ? prevScroll.scrollLeft : 0;
             tabsEl.innerHTML = `<div class="ox-tabs-wrap"><div class="ox-tabs-scroll">${tabs.map(([k, l]) =>
                 `<button type="button" class="ox-tab${k === this._tab ? ' active' : ''}" data-tab="${k}">${l}</button>`).join('')}</div></div>`
+                + (window.HelpModal ? `<button type="button" class="ox-pdf ox-card-btn" id="ox-btn-help" aria-label="Ayuda del análisis" title="Ayuda del análisis">${ico('help')}</button>` : '')
                 + `<button type="button" class="ox-pdf" id="ox-btn-pdf"${this._pdfBusy ? ' disabled' : ''} title="Descargar PDF con gráficas y estadísticas">${this._pdfBusy ? '…' : 'PDF'}</button>`
                 + `<button type="button" class="ox-pdf ox-card-btn" id="ox-btn-card" aria-label="Tarjeta para compartir" title="Tarjeta para compartir (imagen con el mapa y los datos)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="9" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg></button>`;
             const sc = tabsEl.querySelector('.ox-tabs-scroll');
